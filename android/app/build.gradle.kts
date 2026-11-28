@@ -1,3 +1,6 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // START: FlutterFire Configuration
@@ -11,6 +14,15 @@ plugins {
 //   → 앱 ID kr.godori.stock · 이름 '고도리 재고' (패드 앱 kr.godori.pad와 따로 깔림). 값을 안 주면 지금처럼 패드 앱
 val godoriApp = (project.findProperty("godoriApp") as String?) ?: "pad"
 val isStockApp = godoriApp == "stock"
+
+// 152차: 출시용 서명 키 — android/key.properties ('앱 서명 키 만들기.ps1'이 만듦, git에 안 올라감).
+//   같은 키로 서명한 APK만 매장 태블릿에 깔린 앱 위에 업데이트됨 → 키 파일(boardpad-app\서명키)을 꼭 PC 밖에도 백업.
+//   파일이 없으면 예전처럼 개발용(debug) 키 — 배포.bat A는 이 파일이 없으면 APK를 안 만듦.
+val keyProps = Properties().apply {
+    val f = rootProject.file("key.properties")
+    if (f.exists()) FileInputStream(f).use { load(it) }
+}
+val hasReleaseKey = keyProps.getProperty("storeFile") != null
 
 android {
     namespace = "kr.godori.pad"
@@ -38,11 +50,21 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(keyProps.getProperty("storeFile"))
+                storePassword = keyProps.getProperty("storePassword")
+                keyAlias = keyProps.getProperty("keyAlias")
+                keyPassword = keyProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            // 152차: key.properties가 있으면 출시용 키, 없으면 개발용(debug) 키
+            signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
         }
     }
 }

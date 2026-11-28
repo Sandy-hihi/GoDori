@@ -6,6 +6,9 @@
     <!-- 141차: 안드로이드 10 이상은 켜질 때 앱이 스스로 화면에 뜨는 걸 막음 →
          태블릿 설정에서 고도리의 '다른 앱 위에 표시'를 켜 두면 자동 실행이 됨 (또는 고도리를 기본 홈 앱으로) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+    <!-- 152차: 매장 태블릿 앱이 새 버전 APK를 받아 설치 화면을 띄움 (AppUpdater.kt) — 태블릿마다 처음 한 번 '이 출처 허용'.
+         ★플레이 스토어에 올릴 땐 이 권한과 자체 업데이트를 빼야 함(스토어가 업데이트) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application
         android:label="${appLabel}"
         android:name="${applicationName}"
@@ -56,6 +59,16 @@
                 <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
             </intent-filter>
         </receiver>
+        <!-- 152차: 받은 업데이트 APK를 설치 화면에 넘기는 통로 (res/xml/update_paths.xml) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

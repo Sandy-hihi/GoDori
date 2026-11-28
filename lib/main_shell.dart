@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 
@@ -12,7 +13,8 @@ import 'shell/shell_messages.dart';
 /// 손님 화면은 전부 웹(https://godori-table.web.app, lib/main.dart를 웹으로 빌드)이라
 /// 화면·기능을 고치면 웹 배포만 하면 되고 태블릿 앱은 다시 안 깔아도 됨.
 /// 이 앱이 맡는 것: 전체 화면, 화면 켜 두기(MainActivity.kt), 켜질 때 자동 실행(BootReceiver.kt — 웹이 값을 알려 줌),
-/// 인터넷이 없을 때 다시 열기, 다른 사이트로 못 나가게 막기.
+/// 인터넷이 없을 때 다시 열기, 다른 사이트로 못 나가게 막기,
+/// 152차: 켜질 때 새 버전 확인(/app/version.json) → 설치 창 → 받아서 안드로이드 설치 화면(AppUpdater.kt — 직원이 '설치' 한 번).
 ///
 /// 만들기: 배포.bat 'A' (flutter build apk --release -t lib/main_shell.dart --dart-define=GODORI_SHELL_VERSION=<pubspec 버전>)
 /// 시험 주소로 띄우기: --dart-define=GODORI_PAD_URL=https://…
@@ -57,6 +59,13 @@ class _ShellScreenState extends State<ShellScreen> {
   bool _errorThisLoad = false;
   Timer? _retry;
 
+  // 152차: 앱 업데이트
+  bool _updateChecked = false;
+  AppRelease? _update; // 새 버전이 있으면
+  bool _updateLater = false; // [나중에] — 다음에 앱을 켤 때 다시
+  bool _updating = false;
+  String? _updateMsg;
+
   @override
   void initState() {
     super.initState();
@@ -73,6 +82,10 @@ class _ShellScreenState extends State<ShellScreen> {
             _loaded = true;
             _offline = false;
           });
+          if (!_updateChecked) {
+            _updateChecked = true;
+            _checkUpdate();
+          }
         },
         onWebResourceError: (e) {
           // 사진 하나 못 받은 것(하위 요청)은 무시 — 웹 안의 '인터넷 끊김' 화면이 따로 있음
@@ -116,6 +129,48 @@ class _ShellScreenState extends State<ShellScreen> {
     _web.loadRequest(_home);
   }
 
+  /// 152차: 켜질 때 한 번 — 새 버전이면 아래에 설치 창 (손님 패드가 뜬 뒤라 화면을 가리지 않게 작게)
+  Future<void> _checkUpdate() async {
+    try {
+      final info = await _device.invokeMapMethod<String, dynamic>('appInfo');
+      final installed = (info?['versionCode'] as num?)?.toInt();
+      final res = await http
+          .get(appVersionUrl(_home), headers: const {'Cache-Control': 'no-cache'})
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) return;
+      final release = parseAppRelease(res.body, _home);
+      if (!mounted || !shouldOfferUpdate(release, installed)) return;
+      setState(() => _update = release);
+    } catch (e) {
+      debugPrint('GodoriShell: 업데이트 확인 $e'); // 못 보면 다음에 켤 때 다시
+    }
+  }
+
+  Future<void> _installUpdate() async {
+    final r = _update;
+    if (r == null || _updating) return;
+    setState(() {
+      _updating = true;
+      _updateMsg = '새 버전을 받는 중이에요… / Downloading…';
+    });
+    String msg;
+    try {
+      final out = await _device.invokeMethod<String>('installUpdate', {'url': r.apkUrl.toString(), 'sha256': r.sha256});
+      msg = out == 'needPermission'
+          ? "설정 화면에서 '이 출처 허용'을 켠 뒤 돌아와서 [지금 설치]를 다시 눌러 주세요."
+          : "설치 화면에서 '설치'를 눌러 주세요. / Tap 'Install'.";
+    } on PlatformException catch (e) {
+      msg = '업데이트를 받지 못했어요. 잠시 후 다시 눌러 주세요. (${e.message ?? e.code})';
+    } catch (e) {
+      msg = '업데이트를 받지 못했어요. 잠시 후 다시 눌러 주세요.';
+    }
+    if (!mounted) return;
+    setState(() {
+      _updating = false;
+      _updateMsg = msg;
+    });
+  }
+
   Future<void> _onMessage(String raw) async {
     final cmd = parseShellMessage(raw);
     switch (cmd) {
@@ -149,7 +204,87 @@ class _ShellScreenState extends State<ShellScreen> {
               Positioned.fill(child: _OfflineView(onRetry: _reload))
             else if (!_loaded)
               const Positioned.fill(child: _LoadingView()),
+            if (_loaded && !_offline && _update != null && !_updateLater)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 24,
+                child: Center(
+                  child: _UpdateCard(
+                    release: _update!,
+                    busy: _updating,
+                    message: _updateMsg,
+                    onInstall: _installUpdate,
+                    onLater: () => setState(() => _updateLater = true),
+                  ),
+                ),
+              ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 152차: 새 버전 설치 창 — 켜질 때만(매일 아침 태블릿이 켜질 때 직원이 봄). 손님이 [나중에]를 눌러도 다음에 다시 나옴
+class _UpdateCard extends StatelessWidget {
+  final AppRelease release;
+  final bool busy;
+  final String? message;
+  final VoidCallback onInstall;
+  final VoidCallback onLater;
+  const _UpdateCard({
+    required this.release,
+    required this.busy,
+    required this.message,
+    required this.onInstall,
+    required this.onLater,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final mb = release.size > 0 ? ' · ${(release.size / 1048576).toStringAsFixed(0)}MB' : '';
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 560),
+      child: Material(
+        elevation: 8,
+        borderRadius: BorderRadius.circular(16),
+        color: Colors.white,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 20, 24, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const Icon(Icons.system_update, color: Color(0xFF2E3A8C)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text('고도리 앱 새 버전 ${release.versionName}$mb',
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+              ),
+            ]),
+            const SizedBox(height: 4),
+            const Text('직원용 · For staff — A new version of the app is available.',
+                style: TextStyle(fontSize: 13, color: Colors.black54)),
+            if (release.notes.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(release.notes, style: const TextStyle(fontSize: 15)),
+            ],
+            if (message != null) ...[
+              const SizedBox(height: 10),
+              Text(message!, style: const TextStyle(fontSize: 15, color: Color(0xFF2E3A8C))),
+            ],
+            const SizedBox(height: 12),
+            Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+              TextButton(onPressed: busy ? null : onLater, child: const Text('나중에 · Later', style: TextStyle(fontSize: 16))),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed: busy ? null : onInstall,
+                icon: busy
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                    : const Icon(Icons.download),
+                label: const Text('지금 설치 · Install', style: TextStyle(fontSize: 16)),
+              ),
+            ]),
+          ]),
         ),
       ),
     );

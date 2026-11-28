@@ -49,3 +49,58 @@ bool shellAllowsUrl(Uri url, Uri home) {
   if (url.scheme == 'about' || url.scheme == 'data' || url.scheme == 'blob') return true;
   return url.scheme == home.scheme && url.host == home.host;
 }
+
+/// 152차: 태블릿 앱(껍데기) 새 버전 정보 — 손님 패드 사이트의 /app/version.json (배포.bat A가 만듦)
+///   { "versionCode": 2, "versionName": "1.0.1", "url": "/app/godori-pad.apk", "sha256": "…64자리…", "size": 41234567, "notes": "…" }
+/// 껍데기가 켜질 때 한 번 보고, 깔린 버전(versionCode = pubspec +N)보다 크면 설치 창을 띄움.
+class AppRelease {
+  final int versionCode;
+  final String versionName;
+  final Uri apkUrl;
+  final String sha256;
+  final int size;
+  final String notes;
+  const AppRelease({
+    required this.versionCode,
+    required this.versionName,
+    required this.apkUrl,
+    required this.sha256,
+    required this.size,
+    required this.notes,
+  });
+}
+
+Uri appVersionUrl(Uri home) => home.resolve('/app/version.json');
+
+/// version.json 읽기 — 모양이 이상하거나 APK 주소가 손님 패드 사이트(https) 밖이면 null
+AppRelease? parseAppRelease(String raw, Uri home) {
+  try {
+    final d = jsonDecode(raw);
+    if (d is! Map) return null;
+    final code = d['versionCode'];
+    final sha = d['sha256'];
+    final url = d['url'];
+    if (code is! int || code <= 0) return null;
+    if (sha is! String || !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(sha.trim())) return null;
+    if (url is! String || url.isEmpty) return null;
+    final u = home.resolve(url);
+    if (u.scheme != 'https' || !shellAllowsUrl(u, home) || !u.path.endsWith('.apk')) return null;
+    final name = d['versionName'];
+    final size = d['size'];
+    final notes = d['notes'];
+    return AppRelease(
+      versionCode: code,
+      versionName: name is String ? name : '',
+      apkUrl: u,
+      sha256: sha.trim().toLowerCase(),
+      size: size is int ? size : 0,
+      notes: notes is String ? notes : '',
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+/// 설치 창을 띄울지 — 서버 버전이 깔린 버전보다 클 때만 (모르면 안 띄움)
+bool shouldOfferUpdate(AppRelease? release, int? installedCode) =>
+    release != null && installedCode != null && installedCode > 0 && release.versionCode > installedCode;

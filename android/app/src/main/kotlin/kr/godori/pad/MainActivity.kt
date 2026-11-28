@@ -27,6 +27,34 @@ class MainActivity : FlutterActivity() {
                     DeviceSettings.setAutoLaunch(this, call.argument<Boolean>("on") == true)
                     result.success(null)
                 }
+                // 152차: 앱 업데이트 (AppUpdater.kt)
+                "appInfo" -> result.success(AppUpdater.appInfo(this))
+                "installUpdate" -> {
+                    val url = call.argument<String>("url")
+                    val sha = call.argument<String>("sha256")
+                    if (url == null || sha == null) {
+                        result.error("ARGS", "url·sha256이 없어요", null)
+                    } else if (!AppUpdater.canInstall(this)) {
+                        AppUpdater.openInstallPermission(this)
+                        result.success("needPermission")
+                    } else {
+                        Thread {
+                            try {
+                                val apk = AppUpdater.download(this, url, sha)
+                                runOnUiThread {
+                                    try {
+                                        AppUpdater.install(this, apk)
+                                        result.success("started")
+                                    } catch (e: Exception) {
+                                        result.error("INSTALL", e.message, null)
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("DOWNLOAD", e.message, null) }
+                            }
+                        }.start()
+                    }
+                }
                 else -> result.notImplemented()
             }
         }
