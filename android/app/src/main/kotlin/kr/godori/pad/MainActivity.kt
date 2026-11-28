@@ -2,11 +2,22 @@ package kr.godori.pad
 
 import android.content.ComponentName
 import android.content.pm.PackageManager
+import android.os.Bundle
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
+    // 150차: 매장 태블릿(패드 앱)은 화면을 계속 켜 둠 — 꺼지는 건 태블릿 예약 전원 끄기로.
+    //   같은 코드로 만드는 재고 앱(kr.godori.stock, 직원 휴대폰)은 그대로 (화면이 저절로 꺼짐)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (packageName == "kr.godori.pad") {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     // 142차: 관리자 웹 '매장 설정 > 태블릿 자동 실행' 값을 태블릿에 저장 (lib/services/pad_device_service.dart)
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)

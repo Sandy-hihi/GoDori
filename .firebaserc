@@ -8,6 +8,9 @@
         "admin": [
           "godori-pad"
         ],
+        "pad": [
+          "godori-table"
+        ],
         "ops": [
           "godori-ops"
         ],
