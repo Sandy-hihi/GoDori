@@ -107,6 +107,16 @@ class _GameInfoFillDialogState extends State<_GameInfoFillDialog> {
 
   int _count(bool Function(GameInfoResult) f) => _results.where(f).length;
 
+  // 163차: 설명을 못 쓴 이유 → 개수
+  Map<String, int> _reasonCounts(List<GameInfoResult> list) {
+    final m = <String, int>{};
+    for (final r in list) {
+      final k = r.reason.isNotEmpty ? r.reason : (r.summary == 'noBgg' ? 'BGG에 설명이 없거나 게임을 못 찾음' : 'AI 실패');
+      m[k] = (m[k] ?? 0) + 1;
+    }
+    return m;
+  }
+
   @override
   Widget build(BuildContext context) {
     final names = _count((r) => r.name == 'filled');
@@ -177,8 +187,12 @@ class _GameInfoFillDialogState extends State<_GameInfoFillDialog> {
                 ],
                 if (noDesc.isNotEmpty) ...[
                   const SizedBox(height: 12),
-                  Text('설명을 못 쓴 게임 ${noDesc.length}개 (BGG 설명 없음·AI 실패) — 직접 쓰거나 나중에 다시',
+                  Text('설명을 못 쓴 게임 ${noDesc.length}개 — 직접 쓰거나 나중에 다시',
                       style: const TextStyle(fontWeight: FontWeight.bold)),
+                  // 163차: 이유별 개수 (모두 같은 이유면 그게 원인 — 예: AI 키가 틀림)
+                  for (final e in _reasonCounts(noDesc).entries)
+                    Text('• ${e.key}: ${e.value}개',
+                        style: TextStyle(color: e.key.startsWith('AI') ? Colors.redAccent : Colors.black54)),
                   const SizedBox(height: 4),
                   SelectableText(noDesc.map((r) => r.title).join(', '), style: const TextStyle(color: Colors.black87)),
                 ],

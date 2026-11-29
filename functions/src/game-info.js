@@ -100,6 +100,21 @@ function translateNeed(game) {
   return LANGS.some(([c]) => !(tr[c] && str(tr[c].description)));
 }
 
+// 163차: AI 실패 이유를 관리자 웹에 짧게 (모두 실패했을 때 원인을 바로 알게)
+function aiReason(e) {
+  const st = e && e.status;
+  if (st === 401 || st === 403) return 'AI 키가 틀렸거나 권한이 없어요 (ANTHROPIC_API_KEY 다시 등록)';
+  if (st === 404) return 'AI 모델 이름을 못 찾았어요';
+  if (st === 400 && /credit|billing/i.test(String(e.message))) return 'AI 크레딧이 없어요';
+  if (st === 400) return 'AI 요청이 거절됐어요 (크레딧·요청 모양 확인)';
+  if (st === 429) return 'AI 요청이 너무 많아요 (잠시 뒤 다시)';
+  if (st === 529 || st >= 500) return 'AI 서버가 바빠요 (잠시 뒤 다시)';
+  if (e && (e.name === 'AbortError' || /abort/i.test(String(e.message)))) return 'AI 답이 너무 늦어요 (시간 초과)';
+  return `AI 오류: ${String((e && e.message) || e).slice(0, 80)}`;
+}
+const retryable = (e) => e && (e.status === 429 || e.status === 529 || (e.status >= 500 && e.status < 600));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 async function pool(items, size, fn) {
   const out = new Array(items.length);
   let next = 0;
@@ -127,7 +142,7 @@ const playersOf = (g) => {
  * llm: async ({ system, user }) → text (162차: Opus, 긴 답), 없으면(null) AI 안 씀
  * translator: async (texts[], target) → texts[] (Claude → 안 되면 구글), 없으면 번역 안 함
  */
-function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpError }) {
+function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpError, retryDelays = [4000, 10000] }) {
   async function fill(storeId, body) {
     const ids = [...new Set((Array.isArray(body && body.gameIds) ? body.gameIds : []).map(str).filter(Boolean))];
     if (!ids.length) throw httpError(400, 'NO_GAMES', '게임을 골라 주세요.');
@@ -177,7 +192,7 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
 
     // 3) 영어 이름 + AI (한 게임에 한 번 — 4개 언어 묶음 + 중국어·일본어 이름)
     let aiCalls = 0;
-    await pool(games.filter((x) => x.bggId), 5, async (x) => {
+    await pool(games.filter((x) => x.bggId), 3, async (x) => { // 163차: 동시 5 → 3 (Opus 요청 한도)
       const d = details.get(x.bggId);
       if (x.needName) {
         const name = d && str(d.bggName);
@@ -203,9 +218,20 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
           weight: x.g.weight ?? d.weight ?? null,
           alternateNames: altNames,
         };
-        const text = await llm({ system: SUMMARY_SYSTEM, user: `게임 정보: ${JSON.stringify(info)}\n\nBGG 설명:\n${desc.slice(0, 3500)}` });
+        const ask = () => llm({ system: SUMMARY_SYSTEM, user: `게임 정보: ${JSON.stringify(info)}\n\nBGG 설명:\n${desc.slice(0, 3500)}` });
+        let text;
+        // 163차: 요청 한도(429)·서버 바쁨(5xx·529)은 조금 기다렸다 다시 (최대 2번)
+        for (let a = 0; ; a++) {
+          try {
+            text = await ask();
+            break;
+          } catch (e) {
+            if (!retryable(e) || a >= retryDelays.length) throw e;
+            await sleep(retryDelays[a]);
+          }
+        }
         const r = parseInfo(text, altNames);
-        if (!r) { x.result.summary = 'failed'; return; }
+        if (!r) { x.result.summary = 'failed'; x.result.reason = 'AI 답 모양이 이상해요'; return; }
         Object.assign(x.patch, r.ko);
         x.patch.descriptionSource = 'ai';
         if (r.nameZh) x.patch.nameZh = r.nameZh;
@@ -224,6 +250,7 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
       } catch (e) {
         console.warn('[게임 정보] AI 실패', x.id, e && e.message);
         x.result.summary = 'failed';
+        x.result.reason = aiReason(e);
       }
     });
 
@@ -330,4 +357,4 @@ function createMemoryGameInfoData(games = {}) {
   };
 }
 
-module.exports = { createGameInfoRoutes, createFirestoreGameInfoData, createMemoryGameInfoData, parseSummary, parseInfo, translateNeed, MAX_DESC: 600 };
+module.exports = { aiReason, createGameInfoRoutes, createFirestoreGameInfoData, createMemoryGameInfoData, parseSummary, parseInfo, translateNeed, MAX_DESC: 600 };

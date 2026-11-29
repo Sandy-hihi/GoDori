@@ -13,7 +13,8 @@ class GameInfoResult {
   final String name; // filled | had | notFound | skipped
   final String summary; // filled | had | noBgg | noAi | failed | skipped
   final bool translated;
-  const GameInfoResult(this.id, this.title, this.name, this.summary, this.translated);
+  final String reason; // 163차: AI 실패 이유 (없으면 '')
+  const GameInfoResult(this.id, this.title, this.name, this.summary, this.translated, [this.reason = '']);
 
   factory GameInfoResult.fromJson(Map<String, dynamic> j) => GameInfoResult(
         '${j['id'] ?? ''}',
@@ -21,6 +22,7 @@ class GameInfoResult {
         '${j['name'] ?? 'skipped'}',
         '${j['summary'] ?? 'skipped'}',
         j['translated'] == true,
+        '${j['reason'] ?? ''}',
       );
 }
 

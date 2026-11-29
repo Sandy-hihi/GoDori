@@ -147,3 +147,24 @@ test('/api/games/info 는 관리자만, 이용량(aiCalls·bggCalls) 기록', as
   const usage = await stores.usageSince('platform6', '2000-01-01');
   assert.equal(usage.reduce((n, d) => n + (d.aiCalls || 0), 0), 1);
 });
+
+// 163차: AI 실패 이유 + 429는 기다렸다 다시
+test('AI 실패 이유를 결과에, 429는 다시 시도', async () => {
+  const { aiReason } = require('../src/game-info');
+  assert.match(aiReason({ status: 401 }), /키/);
+  assert.match(aiReason({ status: 429 }), /너무 많/);
+  assert.match(aiReason({ name: 'AbortError' }), /시간 초과/);
+  const data = createMemoryGameInfoData({ s: { a: { title: '카탄', geekId: '13' }, b: { title: '아그리콜라', geekId: '31260' } } });
+  const bgg = fakeBgg({ 13: { bggName: 'CATAN', description: 'x' }, 31260: { bggName: 'Agricola', description: 'farm' } });
+  let n = 0;
+  const flaky = async ({ user }) => {
+    if (user.includes('CATAN') && n++ === 0) throw Object.assign(new Error('AI 응답 오류 429'), { status: 429 });
+    if (user.includes('Agricola')) throw Object.assign(new Error('AI 응답 오류 401 authentication_error'), { status: 401 });
+    return AI();
+  };
+  const r = createGameInfoRoutes({ data, bgg, llm: flaky, translator: fakeTranslator(), httpError, retryDelays: [1] });
+  const out = await r.fill('s', { gameIds: ['a', 'b'] });
+  assert.equal(out.results[0].summary, 'filled');
+  assert.equal(out.results[1].summary, 'failed');
+  assert.match(out.results[1].reason, /키/);
+});

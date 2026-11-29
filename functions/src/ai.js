@@ -191,7 +191,15 @@ async function callClaude({ apiKey, model, system, user, fetchImpl = fetch, time
         messages: [{ role: 'user', content: user }],
       }),
     });
-    if (!res.ok) throw new Error(`AI 응답 오류 ${res.status}`);
+    if (!res.ok) {
+      // 163차: 왜 실패했는지 알 수 있게 상태 번호 + Anthropic 오류 종류(authentication_error·rate_limit_error·not_found_error 등)
+      let type = '';
+      try {
+        const j = await res.json();
+        type = (j && j.error && j.error.type) || '';
+      } catch (_) { /* 본문 없음 */ }
+      throw Object.assign(new Error(`AI 응답 오류 ${res.status}${type ? ` ${type}` : ''}`), { status: res.status, type });
+    }
     const data = await res.json();
     const text = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
     return text;
