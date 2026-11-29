@@ -2057,5 +2057,21 @@ const guestMessages = <String, List<String>> {
     "Pick everything you need, then tap Call staff",
     "选好所有需要的项目后，请点击「呼叫」",
     "必要なものをすべて選んでから「呼び出す」を押してください"
+  ],
+  // 162차: 게임 상세 — 이런 분께 추천·간단 규칙
+  "이런 분께 추천": [
+    "Great for",
+    "推荐给",
+    "こんな方におすすめ"
+  ],
+  "간단 규칙": [
+    "Quick rules",
+    "简要规则",
+    "かんたんルール"
+  ],
+  "자세한 규칙은 룰 영상이나 직원에게 물어봐 주세요.": [
+    "For full rules, watch the rules video or ask our staff.",
+    "完整规则请观看规则视频或询问工作人员。",
+    "詳しいルールはルール動画をご覧いただくか、スタッフにお尋ねください。"
   ]
 };

@@ -231,3 +231,36 @@ test('게임 장르 번역: 새 장르만, 지운 장르 번역은 정리', asyn
   assert.deepEqual(tr.calls.slice(3).map((c) => c.texts), [['추리'], ['추리'], ['추리']]);
   assert.deepEqual(Object.keys(g.translations.zh).sort(), ['전략', '추리'].sort());
 });
+
+// 162차: Claude 번역기 — 40개씩, 결과 모양이 이상하면 구글로 / 엔진 표시가 바뀌면 예전 번역을 한 번 다시
+test('Claude 번역기: 묶어서 보내고, 이상하면 fallback', async () => {
+  const { createClaudeTranslator } = require('../src/translate');
+  const sent = [];
+  const llm = async ({ system, user }) => { sent.push({ system, n: JSON.parse(user).length }); return JSON.stringify(JSON.parse(user).map((t) => `C:${t}`)); };
+  const t = createClaudeTranslator({ llm, chunk: 2 });
+  assert.deepEqual(await t(['가', '나', '다'], 'ja'), ['C:가', 'C:나', 'C:다']);
+  assert.deepEqual(sent.map((x) => x.n), [2, 1]);
+  assert.match(sent[0].system, /Japanese/);
+  const fb = fakeTranslator();
+  const broken = createClaudeTranslator({ llm: async () => '["하나만"]', fallback: fb });
+  assert.deepEqual(await broken(['가', '나'], 'en'), ['[en]가', '[en]나']);
+  await assert.rejects(createClaudeTranslator({ llm: async () => 'x' })(['가'], 'en'));
+});
+
+test('엔진 표시(engine)가 바뀌면 메뉴·카테고리를 한 번 다시 번역', async () => {
+  const data = createMemoryTranslateData({ menus: MENUS, settings: { platform6: { categories: { list: ['커피'] } } } });
+  const g = fakeTranslator();
+  await createTranslateRoutes({ data, translator: g, httpError }).syncStore('platform6');
+  const n1 = g.calls.length;
+  const c = fakeTranslator();
+  const claude = createTranslateRoutes({ data, translator: c, httpError, engine: 'claude1' });
+  await claude.syncStore('platform6');
+  assert.ok(c.calls.length >= 3);
+  assert.equal(data.menus.platform6.m2.translations.en.name, '[en]레몬 에이드');
+  assert.equal(data.settings.platform6.categories.translations._engine, 'claude1');
+  const n2 = c.calls.length;
+  const r = await claude.syncStore('platform6'); // 다시 부르면 안 함
+  assert.equal(c.calls.length, n2);
+  assert.deepEqual([r.menus, r.categories], [0, 0]);
+  assert.ok(n1 > 0);
+});

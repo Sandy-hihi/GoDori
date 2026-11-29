@@ -45,7 +45,7 @@ class GameInfoService {
           headers: {'content-type': 'application/json', 'authorization': 'Bearer $token'},
           body: jsonEncode({'gameIds': ids, 'names': names, 'summaries': summaries, 'force': force}),
         )
-        .timeout(const Duration(seconds: 110));
+        .timeout(const Duration(seconds: 90));
     final body = utf8.decode(res.bodyBytes);
     Map<String, dynamic> j = {};
     try {

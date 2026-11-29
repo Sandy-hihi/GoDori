@@ -667,6 +667,9 @@ class _GameListScreenState extends State<GameListScreen> {
     final difficulty = (game['difficulty'] ?? '').toString();
     final note = guestField(context, game, 'pickNote').trim();
     final desc = guestField(context, game, 'description').trim();
+    // 162차: 간단 규칙 3줄 · 이런 분께 추천 (AI가 쓰거나 사장님이 고친 것)
+    final howTo = guestField(context, game, 'howTo').split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+    final goodFor = guestField(context, game, 'goodFor').trim();
     final tags = guestField(context, game, 'tags').trim();
     final genres = gameGenres(game);
     final hasVideo = hasRuleVideo(game);
@@ -792,11 +795,63 @@ class _GameListScreenState extends State<GameListScreen> {
                                       ],
                                     ),
                                   ),
+                                if (goodFor.isNotEmpty)
+                                  Container(
+                                    margin: const EdgeInsets.only(bottom: 12),
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                    decoration: BoxDecoration(
+                                      color: kOrange.withValues(alpha: 0.10),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const Icon(Icons.thumb_up_alt_rounded, size: 20, color: kOrange),
+                                        const SizedBox(width: 8),
+                                        const GuestText('이런 분께 추천',
+                                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: kOrange)),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(goodFor,
+                                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: kInk)),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 if (desc.isNotEmpty) ...[
                                   const GuestText('게임 소개',
                                       style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: kMuted)),
                                   const SizedBox(height: 6),
                                   Text(desc, style: const TextStyle(fontSize: 17, height: 1.6, color: kInk)),
+                                ],
+                                if (howTo.isNotEmpty) ...[
+                                  const SizedBox(height: 14),
+                                  const GuestText('간단 규칙',
+                                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: kMuted)),
+                                  const SizedBox(height: 6),
+                                  for (var i = 0; i < howTo.length; i++)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 6),
+                                      child: Row(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Container(
+                                            width: 24,
+                                            height: 24,
+                                            margin: const EdgeInsets.only(right: 10, top: 1),
+                                            alignment: Alignment.center,
+                                            decoration: const BoxDecoration(color: kInk, shape: BoxShape.circle),
+                                            child: Text('${i + 1}',
+                                                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Colors.white)),
+                                          ),
+                                          Expanded(
+                                            child: Text(howTo[i],
+                                                style: const TextStyle(fontSize: 16, height: 1.5, color: kInk)),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  const GuestText('자세한 규칙은 룰 영상이나 직원에게 물어봐 주세요.',
+                                      style: TextStyle(fontSize: 13, color: kMuted)),
                                 ],
                               ],
                             ),

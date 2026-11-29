@@ -1,52 +1,102 @@
 'use strict';
 // 159차: 게임 영어 이름 + 자세한 설명(AI 요약) + 설명 번역 — 관리자 웹 '보드게임 관리'
+// 162차: AI(Opus)가 게임 하나에 한 번 — 게임 소개·간단 규칙 3줄·이런 분께 추천을 한국어·영어·중국어(간체)·일본어로 한꺼번에,
+//        중국어·일본어 공식 이름(BGG '다른 이름' 목록 안에서만 고름 — 없으면 null → 손님 화면은 영어 이름)
 //
 //   POST /api/games/info (관리자)  { gameIds: [...최대 10개], names?: true, summaries?: true, force?: false }
 //     → { results: [{ id, title, name, summary, translated }], aiCalls, bggCalls, chars }
-//   - name(영어 이름): 'filled' 채움 | 'had' 이미 있음 | 'notFound' BGG에서 못 찾음 | 'skipped'
+//   - name(영어 이름): 'filled' | 'had' | 'notFound' | 'skipped'
 //       geekId가 있으면 그 게임의 BGG 원래 이름(primary). 없으면 한국어 이름으로 BGG 검색 → 결과가 딱 1개일 때만.
 //       (geekId는 바꾸지 않음 — 공용 룰 영상이 geekId로 붙어서, 검색으로 짐작한 번호를 저장하면 위험)
-//   - summary(자세한 설명): 'filled' AI가 새로 씀 | 'had' 이미 있음 | 'noBgg' BGG 설명 없음 | 'noAi' AI 연결 안 됨
-//       | 'failed' AI 실패 | 'skipped'. BGG 영어 설명을 읽고 한국어 2~3문장을 '새로' 씀(원문을 옮기지 않음 — 저작권)
-//   - translated: 설명(description)이 바뀌었으면 영어·중국어·일본어로 번역해 translations.{en,zh,ja}.description
-//       (손님 패드 guestField가 읽음). translations._descSrc = 번역한 원문 — 같으면 다시 번역 안 함.
-//   names:false, summaries:false 로 부르면 번역만 (관리자가 설명을 직접 고친 뒤 — game_edit_dialog.dart)
+//   - summary(설명 묶음): 'filled' AI가 씀 | 'had' 이미 있음 | 'noBgg' BGG 설명 없음 | 'noAi' AI 연결 안 됨 | 'failed' | 'skipped'
+//       force: AI가 쓴 것(descriptionSource 'ai')도 다시 씀 — 사장님이 고친 것('manual')은 그대로
+//   - translated: 사장님이 고친 설명 묶음이 바뀌었으면 translator(Claude, 안 되면 구글)로 영어·중국어·일본어
+//   names:false, summaries:false = 번역만 (관리자가 설명을 직접 고친 뒤 — game_edit_dialog.dart)
 //
-// 비용: AI(Claude Haiku) 게임 하나 약 0.3원 남짓, 번역은 설명 1개 × 3개 언어(보통 150자 × 3) — Google 번역 월 50만 자 무료 안.
+// 저장 (games/{id}): description(소개), howTo(간단 규칙 — 줄바꿈 3줄), goodFor(이런 분께), descriptionSource 'ai'|'manual',
+//   nameZh·nameJa(공식 이름, 없으면 안 씀), translations.{en,zh,ja}.{description,howTo,goodFor}, translations._descSrc(번역한 원문 묶음)
+//   손님 패드 guestField가 translations[언어][칸]을 읽음
+//
+// 비용(162차, Opus 5.5 $4/$20 per 1M): 게임 하나 입력 약 1.5천·출력 약 1.3천 토큰 ≈ $0.03. 660개 ≈ $20 (Max 월 API 크레딧 안)
 
 const MAX_IDS = 10;
-const MAX_DESC = 600; // 관리자가 직접 쓰는 설명 최대 글자 (game_form.dart와 같음)
 const LANGS = [['en', 'en'], ['zh', 'zh-CN'], ['ja', 'ja']];
+const FIELDS = ['description', 'howTo', 'goodFor'];
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
+const kanaRe = /[\u3040-\u30ff]/;
+const hanRe = /[\u4e00-\u9fff]/;
 
 const SUMMARY_SYSTEM =
-  '너는 보드게임 카페 손님 패드에 들어갈 게임 소개를 쓰는 사람이야. ' +
-  '보드게임긱(BGG)의 영어 게임 설명을 읽고, 손님이 이 게임이 어떤 게임인지 바로 알 수 있게 한국어로 2~3문장(120~200자) 소개를 새로 써. ' +
-  '배경 이야기·역사·출판 정보·수상 경력·확장판·구성물 목록은 빼고, 무엇을 하는 게임인지와 어떻게 이기는지만 쉽게 써. ' +
-  '원문 문장을 그대로 옮기지 말고 네 말로 다시 써. 설명에 없는 사실은 지어내지 마. 말투는 친근한 해요체. ' +
-  '게임 이름은 문장에 넣지 마. 답은 JSON 하나만 출력해: {"summary":"..."}';
+  '너는 한국 보드게임 카페 손님 패드에 들어갈 게임 안내를 쓰는 사람이야. 보드게임긱(BGG)의 영어 설명과 게임 정보(JSON)를 받아서 아래를 써.\n' +
+  '1) summary: 한국어 2~3문장(120~200자). 무엇을 하는 게임인지와 어떻게 이기는지. 배경 이야기·역사·출판·수상·확장판·구성물 목록은 빼. ' +
+  '원문 문장을 옮기지 말고 네 말로. 게임 이름은 넣지 마. 친근한 해요체.\n' +
+  '2) howTo: 한국어 3줄 배열 — ["목표: …", "내 차례: …", "게임 끝: …"] 각 60자 이내. 설명에 있는 것만 쓰고, 설명에 없는 세부 규칙(숫자·카드 이름 등)은 지어내지 말고 일반적으로 써.\n' +
+  '3) goodFor: 한국어 한 줄(40자 이내) "이런 분께 추천" — 인원·시간·난이도(weight 1 쉬움~5 어려움)·게임 성격을 보고. 예: "2~4명이 30분 안에 가볍게 즐기고 싶을 때".\n' +
+  '4) en·zh(간체)·ja: 위 세 가지를 그 언어로 자연스럽게 옮긴 것 (howTo는 3줄 배열 — "Goal: …", "目标：…", "目的：…" 식으로).\n' +
+  '5) nameZh·nameJa: alternateNames 목록 안에 있는 이름만 그대로 골라. nameZh = 중국어 간체 정식 이름(번체만 있으면 null), ' +
+  'nameJa = 일본어 정식 이름(가나가 들어간 이름 또는 일본판 이름). 목록에 없으면 null. 절대 새로 만들지 마.\n' +
+  '답은 JSON 하나만: {"ko":{"summary":"","howTo":["","",""],"goodFor":""},"en":{…},"zh":{…},"ja":{…},"nameZh":null,"nameJa":null}';
 
-function parseSummary(text) {
+function parseJson(text) {
   const m = /\{[\s\S]*\}/.exec(String(text || ''));
   if (!m) return null;
   try {
-    const s = str(JSON.parse(m[0]).summary);
-    if (s.length < 20 || s.length > 400) return null;
-    return s;
+    return JSON.parse(m[0]);
   } catch (_) {
     return null;
   }
 }
 
-// 번역 대상인지: 설명이 있고 지난번 번역 원문과 다르면 true. 설명이 비었는데 번역이 남아 있으면 'clear'
+// 언어 하나의 묶음 → { description, howTo(줄바꿈), goodFor } 또는 null
+function cleanPack(p, minLen = 20) {
+  if (!p || typeof p !== 'object') return null;
+  const description = str(p.summary || p.description);
+  const lines = Array.isArray(p.howTo) ? p.howTo.map(str).filter(Boolean).slice(0, 3) : str(p.howTo).split('\n').map(str).filter(Boolean).slice(0, 3);
+  const goodFor = str(p.goodFor);
+  if (description.length < minLen || description.length > 500) return null;
+  if (lines.some((l) => l.length > 160)) return null;
+  if (goodFor.length > 120) return null;
+  return { description, howTo: lines.join('\n'), goodFor };
+}
+
+// AI 답 → { ko, en, zh, ja, nameZh, nameJa } 또는 null (한국어는 꼭, 다른 언어는 없으면 빼고 나중에 번역)
+function parseInfo(text, altNames = []) {
+  const j = parseJson(text);
+  if (!j) return null;
+  const ko = cleanPack(j.ko);
+  if (!ko) return null;
+  const out = { ko };
+  for (const [c] of LANGS) {
+    const p = cleanPack(j[c], c === 'en' ? 20 : 8);
+    if (p) out[c] = p;
+  }
+  const alts = new Set(altNames.map(str));
+  const zh = str(j.nameZh);
+  const ja = str(j.nameJa);
+  // 목록에 있는 이름만 (지어낸 이름 막기) + 글자 모양 확인
+  out.nameZh = zh && alts.has(zh) && hanRe.test(zh) && !kanaRe.test(zh) ? zh : null;
+  out.nameJa = ja && alts.has(ja) && (kanaRe.test(ja) || hanRe.test(ja)) ? ja : null;
+  return out;
+}
+
+// 159차 테스트 호환 — 요약 한 줄만 꺼냄
+function parseSummary(text) {
+  const j = parseJson(text);
+  const s = j && (j.ko ? str(j.ko.summary) : str(j.summary));
+  return s && s.length >= 20 && s.length <= 400 ? s : null;
+}
+
+const srcKey = (g) => JSON.stringify(FIELDS.map((f) => str(g[f])));
+
+// 번역 대상인지: 설명 묶음이 있고 지난번 번역 원문과 다르면 true. 묶음이 비었는데 번역이 남아 있으면 'clear'
 function translateNeed(game) {
-  const desc = str(game.description);
+  const empty = FIELDS.every((f) => !str(game[f]));
   const tr = (game.translations && typeof game.translations === 'object') ? game.translations : {};
-  if (!desc) {
-    const left = LANGS.some(([c]) => tr[c] && str(tr[c].description)) || tr._descSrc;
+  if (empty) {
+    const left = LANGS.some(([c]) => tr[c] && FIELDS.some((f) => str(tr[c][f]))) || tr._descSrc;
     return left ? 'clear' : false;
   }
-  if (tr._descSrc !== desc) return true;
+  if (tr._descSrc !== srcKey(game)) return true;
   return LANGS.some(([c]) => !(tr[c] && str(tr[c].description)));
 }
 
@@ -63,12 +113,19 @@ async function pool(items, size, fn) {
   return out;
 }
 
+const playersOf = (g) => {
+  const mn = Number(g.minPlayers);
+  const mx = Number(g.maxPlayers);
+  if (mn > 0 && mx > 0) return mn === mx ? `${mn}` : `${mn}-${mx}`;
+  return str(g.players);
+};
+
 /**
  * data: { get(storeId, id) → 게임 | null, update(storeId, id, patch) }
- *   patch: { bggName?, description?, descriptionSource?, 'translations.en.description': 글|null(지우기), ... }
- * bgg: { search(q) → [{id,name}], fetchDetailsBatch(ids) → Map(id → { bggName, description }) }
- * llm: async ({ system, user }) → text, 없으면(null) 요약 안 함
- * translator: async (texts[], target) → texts[], 없으면 번역 안 함
+ *   patch: { bggName?, description?, …, 'translations.en.description': 글|null(지우기), ... }
+ * bgg: { search(q) → [{id,name}], fetchDetailsBatch(ids) → Map(id → { bggName, description, altNames }) }
+ * llm: async ({ system, user }) → text (162차: Opus, 긴 답), 없으면(null) AI 안 씀
+ * translator: async (texts[], target) → texts[] (Claude → 안 되면 구글), 없으면 번역 안 함
  */
 function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpError }) {
   async function fill(storeId, body) {
@@ -89,7 +146,8 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
     let bggCalls = 0;
     for (const x of games) {
       x.needName = wantNames && !str(x.g.bggName);
-      x.needSummary = wantSummaries && (force || !str(x.g.description));
+      const manual = x.g.descriptionSource === 'manual';
+      x.needSummary = wantSummaries && (!str(x.g.description) || (force && !manual));
       if (wantNames && !x.needName) x.result.name = 'had';
       if (wantSummaries && !x.needSummary) x.result.summary = 'had';
       if (!x.needName && !x.needSummary) continue;
@@ -109,7 +167,7 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
       }
     }
 
-    // 2) BGG 상세 (이름·설명)
+    // 2) BGG 상세 (이름·설명·다른 이름)
     const want = [...new Set(games.filter((x) => x.bggId).map((x) => x.bggId))];
     let details = new Map();
     if (want.length) {
@@ -117,9 +175,9 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
       details = await bgg.fetchDetailsBatch(want);
     }
 
-    // 3) 영어 이름 + AI 요약
+    // 3) 영어 이름 + AI (한 게임에 한 번 — 4개 언어 묶음 + 중국어·일본어 이름)
     let aiCalls = 0;
-    await pool(games.filter((x) => x.bggId), 4, async (x) => {
+    await pool(games.filter((x) => x.bggId), 5, async (x) => {
       const d = details.get(x.bggId);
       if (x.needName) {
         const name = d && str(d.bggName);
@@ -136,42 +194,68 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
       if (!llm) { x.result.summary = 'noAi'; return; }
       try {
         aiCalls++;
-        const name = str(d.bggName) || x.result.title;
-        const text = await llm({ system: SUMMARY_SYSTEM, user: `게임: ${name}\n\n설명:\n${desc.slice(0, 3000)}` });
-        const s = parseSummary(text);
-        if (!s) { x.result.summary = 'failed'; return; }
-        x.patch.description = s;
+        const altNames = (d && Array.isArray(d.altNames)) ? d.altNames : [];
+        const info = {
+          bggName: str(d.bggName) || x.result.title,
+          koreanName: x.result.title,
+          players: playersOf(x.g),
+          time: str(x.g.time),
+          weight: x.g.weight ?? d.weight ?? null,
+          alternateNames: altNames,
+        };
+        const text = await llm({ system: SUMMARY_SYSTEM, user: `게임 정보: ${JSON.stringify(info)}\n\nBGG 설명:\n${desc.slice(0, 3500)}` });
+        const r = parseInfo(text, altNames);
+        if (!r) { x.result.summary = 'failed'; return; }
+        Object.assign(x.patch, r.ko);
         x.patch.descriptionSource = 'ai';
+        if (r.nameZh) x.patch.nameZh = r.nameZh;
+        if (r.nameJa) x.patch.nameJa = r.nameJa;
+        // AI가 같이 쓴 언어는 그대로 저장, 빠진 언어는 아래 번역에서
+        let all = true;
+        for (const [c] of LANGS) {
+          if (!r[c]) { all = false; continue; }
+          for (const f of FIELDS) x.patch[`translations.${c}.${f}`] = r[c][f] || null;
+        }
+        if (all) {
+          x.patch['translations._descSrc'] = srcKey(r.ko);
+          x.result.translated = true;
+        }
         x.result.summary = 'filled';
       } catch (e) {
-        console.warn('[게임 정보] AI 요약 실패', x.id, e && e.message);
+        console.warn('[게임 정보] AI 실패', x.id, e && e.message);
         x.result.summary = 'failed';
       }
     });
 
-    // 4) 설명 번역 (바뀐 것만)
+    // 4) 번역 (설명 묶음이 바뀐 것만 — 사장님이 고쳤거나 AI가 언어를 빠뜨린 것)
     let chars = 0;
     const toTr = [];
     for (const x of games) {
-      const merged = { ...x.g, ...('description' in x.patch ? { description: x.patch.description } : {}) };
+      if (x.result.translated) continue;
+      const merged = { ...x.g };
+      for (const f of FIELDS) if (f in x.patch) merged[f] = x.patch[f];
       const need = translateNeed(merged);
       if (need === 'clear') {
-        for (const [c] of LANGS) x.patch[`translations.${c}.description`] = null;
+        for (const [c] of LANGS) for (const f of FIELDS) x.patch[`translations.${c}.${f}`] = null;
         x.patch['translations._descSrc'] = null;
       } else if (need) {
-        toTr.push({ x, text: str(merged.description) });
+        toTr.push({ x, ko: { description: str(merged.description), howTo: str(merged.howTo), goodFor: str(merged.goodFor) } });
       }
     }
     if (toTr.length && translator) {
       try {
-        const texts = toTr.map((t) => t.text);
-        for (const [code, target] of LANGS) {
-          const out = await translator(texts, target);
+        // 칸마다 글 하나씩 (빈 칸은 안 보냄)
+        const slots = [];
+        for (const t of toTr) for (const f of FIELDS) if (t.ko[f]) slots.push({ t, f, text: t.ko[f] });
+        const texts = slots.map((s2) => s2.text);
+        await Promise.all(LANGS.map(async ([code, target]) => {
+          const out = texts.length ? await translator(texts, target) : [];
           chars += texts.reduce((n, t) => n + t.length, 0);
-          toTr.forEach((t, i) => { t.x.patch[`translations.${code}.description`] = str(out[i]) || null; });
-        }
+          slots.forEach((s2, i) => { s2.t.x.patch[`translations.${code}.${s2.f}`] = str(out[i]) || null; });
+          for (const t of toTr) for (const f of FIELDS) if (!t.ko[f]) t.x.patch[`translations.${code}.${f}`] = null;
+        }));
         for (const t of toTr) {
-          t.x.patch['translations._descSrc'] = t.text;
+          t.x.patch['translations._descSrc'] = srcKey(t.ko);
           t.x.result.translated = true;
         }
       } catch (e) {
@@ -193,7 +277,7 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
   async function route(req, path, ctx) {
     if (path === '/api/games/info' && req.method === 'POST') {
       const user = await ctx.requireAdmin(req);
-      ctx.rate(`game-info:${user.store}`, 30, 60 * 1000, '게임 정보 요청');
+      ctx.rate(`game-info:${user.store}`, 60, 60 * 1000, '게임 정보 요청');
       const out = await fill(user.store, req.body || {});
       if (ctx.recordUsage && (out.aiCalls || out.bggCalls)) {
         await ctx.recordUsage(user.store, { aiCalls: out.aiCalls, bggCalls: out.bggCalls });
@@ -246,4 +330,4 @@ function createMemoryGameInfoData(games = {}) {
   };
 }
 
-module.exports = { createGameInfoRoutes, createFirestoreGameInfoData, createMemoryGameInfoData, parseSummary, translateNeed, MAX_DESC };
+module.exports = { createGameInfoRoutes, createFirestoreGameInfoData, createMemoryGameInfoData, parseSummary, parseInfo, translateNeed, MAX_DESC: 600 };

@@ -37,6 +37,8 @@ class MainActivity : FlutterActivity() {
                 }
                 // 152차: 앱 업데이트 (AppUpdater.kt)
                 "appInfo" -> result.success(AppUpdater.appInfo(this))
+                // 160차: 태블릿이 켜진 뒤 지난 시간(밀리초) — 아침에 켜질 때만 새 버전 설치 화면을 저절로 띄우려고
+                "uptimeMs" -> result.success(android.os.SystemClock.elapsedRealtime())
                 "installUpdate" -> {
                     val url = call.argument<String>("url")
                     val sha = call.argument<String>("sha256")

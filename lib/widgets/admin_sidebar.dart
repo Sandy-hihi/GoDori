@@ -12,6 +12,7 @@ import 'package:boardpad/screens/admin_stock_screen.dart';
 import 'package:boardpad/screens/admin_order_log_screen.dart';
 import 'package:boardpad/services/admin_session.dart';
 import 'package:boardpad/services/store_features.dart';
+import 'package:boardpad/services/store_scope.dart';
 
 /// currentScreen: 'menu' | 'game' | 'event' | 'notice' | 'home' | 'store' | 'rooms' | 'translate'(120차 번역 관리)
 /// 112차: 'rooms'(방 현황판)는 사이드바가 직접 엶(AdminSidebar.go) — (룰 영상 통계는 운영자 페이지로 옮김)
@@ -67,10 +68,26 @@ class AdminSidebar extends StatelessWidget {
       width: 250,
       child: Column(
         children: [
-          const Padding(
-            padding: EdgeInsets.all(24.0),
-            child: Text('고도리 관리자',
-                style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
+          // 제목: '<매장 이름> 관리자' (매장 이름이 없으면 '고도리 관리자')
+          Padding(
+            padding: const EdgeInsets.all(24.0),
+            child: ValueListenableBuilder<String>(
+              valueListenable: StoreScope.nameListenable,
+              builder: (context, name, _) {
+                if (name.isEmpty) StoreScope.ensureName();
+                return Text(
+                  name.isEmpty ? '고도리 관리자' : '$name 관리자',
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: name.length > 8 ? 20 : 24,
+                    fontWeight: FontWeight.bold,
+                  ),
+                );
+              },
+            ),
           ),
           const Divider(color: Colors.white24),
           // 112차: 메뉴가 늘어서 화면이 낮으면 넘치지 않게 스크롤

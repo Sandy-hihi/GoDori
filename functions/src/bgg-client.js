@@ -192,6 +192,12 @@ function parseThingFullXml(xml) {
     const description = descTag && descTag.text
       ? xmlUnescape(xmlUnescape(descTag.text)).replace(/\r/g, '').trim().slice(0, 4000)
       : null;
+    // 162차: BGG '다른 이름' 목록 (각 나라 판 이름 — AI가 중국어·일본어 공식 이름을 여기서만 고름). 최대 60개
+    const altNames = findTag(it.block, 'name')
+      .filter((n) => attr(n.attrs, 'type') === 'alternate')
+      .map((n) => attr(n.attrs, 'value'))
+      .filter(Boolean)
+      .slice(0, 60);
     out.set(it.id, {
       id: it.id,
       // 34차: 한글 이름이 BGG에 있으면 그걸 우선 저장하고(koreanAltName), 없으면 원래 이름(보통 영문)을 쓴다.
@@ -208,6 +214,7 @@ function parseThingFullXml(xml) {
       maxPlayTime: minutes('maxplaytime'),
       playingTime: minutes('playingtime'),
       description,
+      altNames,
     });
   }
   return out;

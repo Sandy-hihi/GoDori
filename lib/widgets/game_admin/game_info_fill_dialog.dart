@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/game_info_service.dart';
@@ -7,8 +9,9 @@ import 'package:boardpad/widgets/admin_dialog_width.dart';
 /// 159차: 관리자 웹 보드게임 관리 → 더보기 → [영어 이름·설명 채우기]
 /// 영어 이름(bggName)이 없거나, 자세한 설명이 없거나, 설명 번역이 안 된 게임만 골라 서버에 10개씩 보냄 (game-info.js).
 ///  - 영어 이름: BGG 공식 이름 (geekId가 없으면 이름 검색 결과가 하나일 때만)
-///  - 자세한 설명: BGG 영어 설명을 AI가 읽고 한국어 2~3문장으로 새로 씀 (배경 이야기 빼고 하는 법·이기는 법)
-///  - 번역: 설명을 영어·중국어·일본어로 (Google 번역, 월 50만 자 무료 안)
+///  - 설명 묶음(162차): BGG 영어 설명을 AI(Opus)가 읽고 게임 소개·간단 규칙 3줄·이런 분께 추천을
+///    한국어·영어·중국어·일본어로 새로 씀 + 중국어·일본어 공식 이름(BGG 다른 이름에서만)
+///  - 번역: 사장님이 고친 설명은 Claude 번역(안 되면 구글)
 /// 이미 있는 이름·설명은 건드리지 않음. 다시 눌러도 남은 것만 함.
 Future<void> showGameInfoFillDialog(BuildContext context, List<(String id, Map<String, dynamic> data)> games) {
   return showDialog<void>(
@@ -20,12 +23,16 @@ Future<void> showGameInfoFillDialog(BuildContext context, List<(String id, Map<S
 
 bool _needsName(Map<String, dynamic> g) => '${g['bggName'] ?? ''}'.trim().isEmpty;
 bool _needsDesc(Map<String, dynamic> g) => '${g['description'] ?? ''}'.trim().isEmpty;
+// 162차: AI가 쓴 설명(예전 Haiku 등)도 다시 쓸 수 있음 — 사장님이 고친 것(manual)은 빼고
+bool _redoable(Map<String, dynamic> g) => !_needsDesc(g) && g['descriptionSource'] != 'manual';
 bool _needsTr(Map<String, dynamic> g) {
   final d = '${g['description'] ?? ''}'.trim();
   if (d.isEmpty) return false;
   final tr = g['translations'];
   if (tr is! Map) return true;
-  if (tr['_descSrc'] != d) return true;
+  // 162차: 서버(game-info.js srcKey)와 같은 모양 — [소개, 간단 규칙, 이런 분께]
+  final key = jsonEncode([d, '${g['howTo'] ?? ''}'.trim(), '${g['goodFor'] ?? ''}'.trim()]);
+  if (tr['_descSrc'] != key) return true;
   return ['en', 'zh', 'ja'].any((c) => '${(tr[c] is Map ? tr[c]['description'] : null) ?? ''}'.trim().isEmpty);
 }
 
@@ -38,10 +45,13 @@ class _GameInfoFillDialog extends StatefulWidget {
 }
 
 class _GameInfoFillDialogState extends State<_GameInfoFillDialog> {
-  late final List<(String, Map<String, dynamic>)> _targets = [
-    for (final g in widget.games)
-      if (_needsName(g.$2) || _needsDesc(g.$2) || _needsTr(g.$2)) g,
-  ];
+  bool _force = false; // 162차: AI가 쓴 설명도 다시 쓰기
+  List<(String, Map<String, dynamic>)> get _targets => [
+        for (final g in widget.games)
+          if (_needsName(g.$2) || _needsDesc(g.$2) || _needsTr(g.$2) || (_force && _redoable(g.$2))) g,
+      ];
+  late final int _redo = widget.games.where((g) => _redoable(g.$2)).length;
+  List<(String, Map<String, dynamic>)> _runList = const [];
   late final int _noName = widget.games.where((g) => _needsName(g.$2)).length;
   late final int _noDesc = widget.games.where((g) => _needsDesc(g.$2)).length;
   late final int _noTr = widget.games.where((g) => _needsTr(g.$2)).length;
@@ -53,32 +63,45 @@ class _GameInfoFillDialogState extends State<_GameInfoFillDialog> {
   String? _error;
   final List<GameInfoResult> _results = [];
 
+  // 162차: AI(Opus)가 느려서 한 번에 4개씩, 두 묶음을 동시에 (요청 하나가 60초 안에 끝나게)
+  static const int _chunk = 4;
+  static const int _parallel = 2;
+
   Future<void> _run() async {
+    if (_processed == 0) _runList = _targets;
     setState(() {
       _running = true;
       _stop = false;
       _error = null;
     });
-    for (var i = _processed; i < _targets.length; i += GameInfoService.batchSize) {
-      if (_stop || !mounted) break;
-      final chunk = _targets.skip(i).take(GameInfoService.batchSize).map((g) => g.$1).toList();
-      try {
-        final r = await GameInfoService.fill(chunk);
-        if (!mounted) return;
-        setState(() {
-          _results.addAll(r);
-          _processed = i + chunk.length;
-        });
-      } catch (e) {
-        if (!mounted) return;
-        setState(() => _error = '$e');
-        break;
+    final chunks = <List<String>>[];
+    for (var i = _processed; i < _runList.length; i += _chunk) {
+      chunks.add(_runList.skip(i).take(_chunk).map((g) => g.$1).toList());
+    }
+    var next = 0;
+    var failures = 0;
+    Future<void> worker() async {
+      while (next < chunks.length && !_stop && mounted && failures < 3) {
+        final chunk = chunks[next++];
+        try {
+          final r = await GameInfoService.fill(chunk, force: _force);
+          if (!mounted) return;
+          setState(() {
+            _results.addAll(r);
+            _processed += chunk.length;
+          });
+        } catch (e) {
+          failures++;
+          if (!mounted) return;
+          setState(() => _error = '$e (멈춘 곳부터 [이어서 하기]를 누르면 돼요)');
+        }
       }
     }
+    await Future.wait([for (var k = 0; k < _parallel; k++) worker()]);
     if (!mounted) return;
     setState(() {
       _running = false;
-      _done = _processed >= _targets.length;
+      _done = _processed >= _runList.length;
     });
   }
 
@@ -92,8 +115,8 @@ class _GameInfoFillDialogState extends State<_GameInfoFillDialog> {
     final notFound = _results.where((r) => r.name == 'notFound').toList();
     final noDesc = _results.where((r) => r.summary == 'noBgg' || r.summary == 'failed').toList();
     final noAi = _results.any((r) => r.summary == 'noAi');
-    // 비용 어림: 설명 평균 170자 × 3개 언어
-    final estChars = (_noDesc + _noTr) * 170 * 3;
+    final targets = _running || _processed > 0 ? _runList : _targets;
+    final aiGames = _noDesc + (_force ? _redo : 0);
     return AlertDialog(
       title: const Text('영어 이름·설명 채우기', style: TextStyle(fontWeight: FontWeight.bold)),
       content: SizedBox(
@@ -104,31 +127,34 @@ class _GameInfoFillDialogState extends State<_GameInfoFillDialog> {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                '• 영어 이름: 영어·중국어·일본어 손님 화면에 보이는 게임 이름 (BGG 공식 이름)\n'
-                '• 자세한 설명: BGG 설명을 AI가 읽고 "무엇을 하는 게임인지·어떻게 이기는지"를 2~3문장으로 새로 써요\n'
-                '• 번역: 설명을 영어·중국어·일본어로 자동 번역\n'
-                '이미 있는 이름·설명은 그대로 둬요. 중간에 멈춰도 다시 누르면 남은 것만 해요.',
+                '• 영어 이름: 외국어 손님 화면에 보이는 게임 이름 (BGG 공식 이름)\n'
+                '• 설명: BGG 설명을 AI(Claude Opus)가 읽고 게임 소개·간단 규칙 3줄·이런 분께 추천을 새로 써요 '
+                '— 한국어·영어·중국어·일본어 한꺼번에, 중국어·일본어 공식 게임 이름도\n'
+                '• 사장님이 직접 쓴 설명은 그대로 두고 번역만 해요. 중간에 멈춰도 다시 누르면 남은 것만 해요.',
                 style: TextStyle(height: 1.6, color: Colors.black87),
               ),
               const SizedBox(height: 14),
               Text('전체 ${widget.games.length}개 중 — 영어 이름 없음 $_noName개 · 설명 없음 $_noDesc개 · 번역 안 됨 $_noTr개',
                   style: const TextStyle(fontWeight: FontWeight.bold)),
+              if (_redo > 0)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _force,
+                  onChanged: (_running || _processed > 0) ? null : (v) => setState(() => _force = v ?? false),
+                  title: Text('AI가 예전에 쓴 설명 $_redo개도 새로 쓰기 (사장님이 고친 설명은 그대로)'),
+                ),
               const SizedBox(height: 4),
               Text(
-                '할 게임 ${_targets.length}개 · 예상 비용: AI 약 ${(_noDesc * 0.4).ceil()}원, 번역 약 ${(estChars / 10000).round()}만 자(월 50만 자까지 무료)',
+                '할 게임 ${targets.length}개 · AI로 쓸 게임 약 $aiGames개 · 예상 비용 약 \$${(aiGames * 0.035).toStringAsFixed(1)} '
+                '(Claude API 크레딧에서 — Max 월 크레딧 안이면 따로 돈 안 나감) · 시간 약 ${(aiGames / 8).ceil()}분',
                 style: const TextStyle(fontSize: 13, color: Colors.black54),
               ),
-              if (estChars > 400000)
-                const Padding(
-                  padding: EdgeInsets.only(top: 4),
-                  child: Text('번역 글자 수가 많아요 — 무료 범위를 넘지 않게 중간에 [멈추기]를 누르고 다음 달에 이어서 해도 돼요.',
-                      style: TextStyle(fontSize: 13, color: Colors.deepOrange)),
-                ),
-              if (_targets.isNotEmpty && (_running || _processed > 0)) ...[
+              if (targets.isNotEmpty && (_running || _processed > 0)) ...[
                 const SizedBox(height: 16),
-                LinearProgressIndicator(value: _processed / _targets.length, color: kAdminAccent),
+                LinearProgressIndicator(value: _processed / targets.length, color: kAdminAccent),
                 const SizedBox(height: 6),
-                Text('$_processed / ${_targets.length}개 — 영어 이름 $names개 · 설명 $descs개 · 번역 $trs개 채움'),
+                Text('$_processed / ${targets.length}개 — 영어 이름 $names개 · 설명 $descs개 · 번역 $trs개 채움'),
               ],
               if (noAi)
                 const Padding(
@@ -171,7 +197,7 @@ class _GameInfoFillDialogState extends State<_GameInfoFillDialog> {
           )
         else
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('닫기')),
-        if (!_running && !_done && _targets.isNotEmpty)
+        if (!_running && !_done && targets.isNotEmpty)
           ElevatedButton(
             onPressed: _run,
             style: ElevatedButton.styleFrom(backgroundColor: kAdminAccent, foregroundColor: Colors.white),

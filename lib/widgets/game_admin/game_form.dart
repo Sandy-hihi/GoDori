@@ -94,7 +94,9 @@ class GameForm {
   final pickNote = TextEditingController();
   final englishName = TextEditingController(); // 159차: 영어 이름(bggName) — 외국어 손님 화면의 게임 이름
   final description = TextEditingController(); // 159차: 자세한 설명 (손님 게임 상세 화면)
-  String _descriptionBefore = ''; // 불러온 설명 — 바뀌었으면 저장 뒤 번역
+  final howTo = TextEditingController(); // 162차: 간단 규칙 (한 줄에 하나, 3줄)
+  final goodFor = TextEditingController(); // 162차: 이런 분께 추천 (한 줄)
+  String _descriptionBefore = ''; // 불러온 설명 묶음 — 바뀌었으면 저장 뒤 번역
 
   Set<String> genres = {};
   String? manualDifficulty; // weight가 없을 때만 직접 고름
@@ -104,7 +106,9 @@ class GameForm {
   String? bggInfo; // 화면 안내용
 
   /// 159차: 설명을 이 창에서 고쳤는지 (저장 뒤 영어·중국어·일본어 번역을 부름)
-  bool get descriptionChanged => description.text.trim() != _descriptionBefore;
+  bool get descriptionChanged => _descKey() != _descriptionBefore;
+  String _descKey() => [description.text.trim(), _howToText(), goodFor.text.trim()].join('\u0001');
+  String _howToText() => howTo.text.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).take(3).join('\n');
 
   Uint8List? imageBytes;
   String imageExt = 'jpg';
@@ -127,10 +131,10 @@ class GameForm {
   String? get difficulty => autoDifficulty ?? manualDifficulty;
 
   void clear() {
-    for (final c in [geekId, name, minPlayers, maxPlayers, recommended, weight, rank, time, tags, videoUrl, pickNote, englishName, description]) {
+    for (final c in [geekId, name, minPlayers, maxPlayers, recommended, weight, rank, time, tags, videoUrl, pickNote, englishName, description, howTo, goodFor]) {
       c.clear();
     }
-    _descriptionBefore = '';
+    _descriptionBefore = _descKey();
     rulebookPdfBytes = null;
     rulebookPdfName = null;
     existingRulebookPdfUrl = null;
@@ -190,7 +194,9 @@ class GameForm {
     expansion = d['expansion'] == true;
     bggName = d['bggName']?.toString();
     description.text = (d['description'] ?? '').toString();
-    _descriptionBefore = description.text.trim();
+    howTo.text = (d['howTo'] ?? '').toString();
+    goodFor.text = (d['goodFor'] ?? '').toString();
+    _descriptionBefore = _descKey();
     existingImageUrl = (d['imageUrl'] ?? '').toString();
     existingRulebookUrl = (d['rulebookImageUrl'] ?? '').toString();
     existingRulebookPdfUrl = (d['rulebookPdfUrl'] ?? '').toString();
@@ -226,6 +232,7 @@ class GameForm {
     if (en.length > 80) throw GameFormError('영어 이름은 80자까지 입력할 수 있어요.');
     final desc = description.text.trim();
     if (desc.length > 600) throw GameFormError('자세한 설명은 600자까지 입력할 수 있어요.');
+    if (goodFor.text.trim().length > 60) throw GameFormError('이런 분께 추천은 60자까지 입력할 수 있어요.');
 
     final legacy = legacyGameFields(
       genres: orderedGenres(allGenres),
@@ -251,6 +258,8 @@ class GameForm {
       'pickNote': pickNote.text.trim(),
       'expansion': expansion,
       'description': desc,
+      'howTo': _howToText(), // 162차: 간단 규칙 3줄
+      'goodFor': goodFor.text.trim(), // 162차: 이런 분께 추천
       // 사장님이 고친 설명은 'manual' (AI가 쓴 건 서버가 'ai') — 고치지 않았으면 그대로 둠
       if (descriptionChanged) 'descriptionSource': desc.isEmpty ? null : 'manual',
     };
@@ -286,7 +295,7 @@ class GameForm {
   }
 
   void dispose() {
-    for (final c in [geekId, name, minPlayers, maxPlayers, recommended, weight, rank, time, tags, videoUrl, pickNote, englishName, description]) {
+    for (final c in [geekId, name, minPlayers, maxPlayers, recommended, weight, rank, time, tags, videoUrl, pickNote, englishName, description, howTo, goodFor]) {
       c.dispose();
     }
   }
@@ -548,6 +557,19 @@ class _GameFormFieldsState extends State<GameFormFields> {
           maxLines: 6,
           decoration: adminInput('자세한 설명 (손님 상세 화면, 저장하면 자동 번역)',
               hint: '무엇을 하는 게임인지, 어떻게 이기는지 2~3문장'),
+        ),
+        // 162차: 간단 규칙 3줄 · 이런 분께 추천 — 비워 두면 [영어 이름·설명 채우기]가 AI로 써 줘요
+        TextField(
+          controller: f.howTo,
+          minLines: 3,
+          maxLines: 4,
+          decoration: adminInput('간단 규칙 (한 줄에 하나, 3줄)', hint: '목표: …\n내 차례: …\n게임 끝: …'),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: f.goodFor,
+          maxLength: 60,
+          decoration: adminInput('이런 분께 추천 (한 줄)', hint: '예: 2~4명이 30분 안에 가볍게 즐기고 싶을 때'),
         ),
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,

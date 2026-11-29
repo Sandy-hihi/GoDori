@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart';
 
 /// 지금 로그인한 매장 (47차 — 매장별 데이터)
 ///
@@ -11,6 +12,10 @@ import 'package:firebase_storage/firebase_storage.dart';
 class StoreScope {
   static String? _id;
   static String _name = '';
+  static bool _nameLoading = false;
+
+  /// 매장 이름이 바뀌면 알려 줌 (관리자 웹 사이드바 제목 — '<매장 이름> 관리자')
+  static final ValueNotifier<String> nameListenable = ValueNotifier('');
 
   /// 매장 아이디 (로그인 아이디). 로그인 전에 부르면 오류
   static String get id {
@@ -26,12 +31,34 @@ class StoreScope {
 
   static void set(String id, {String? name}) {
     _id = id;
-    if (name != null) _name = name;
+    if (name != null) {
+      _name = name.trim();
+      nameListenable.value = _name;
+    }
   }
 
   static void clear() {
     _id = null;
     _name = '';
+    nameListenable.value = '';
+  }
+
+  /// 매장 이름이 아직 없으면(새로고침으로 저장된 로그인을 불러온 경우 등) stores/{매장}.name을 한 번 읽어 옴
+  static Future<void> ensureName() async {
+    if (_id == null || _name.isNotEmpty || _nameLoading) return;
+    _nameLoading = true;
+    try {
+      final id = _id;
+      final n = ((await doc.get()).data()?['name'] ?? '').toString().trim();
+      if (id == _id && n.isNotEmpty) {
+        _name = n;
+        nameListenable.value = n;
+      }
+    } catch (_) {
+      // 못 읽으면 '고도리 관리자'로 둠
+    } finally {
+      _nameLoading = false;
+    }
   }
 
   static DocumentReference<Map<String, dynamic>> get doc =>

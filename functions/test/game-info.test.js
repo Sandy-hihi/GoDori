@@ -1,8 +1,8 @@
 'use strict';
-// 159차: 게임 영어 이름 + 자세한 설명(AI 요약) + 설명 번역 — 네트워크 없이 (가짜 BGG·AI·번역기)
+// 159·162차: 게임 영어 이름 + 설명 묶음(소개·간단 규칙·이런 분께, 4개 언어) + 중국어·일본어 이름 + 번역 — 네트워크 없이
 const test = require('node:test');
 const assert = require('node:assert');
-const { createGameInfoRoutes, createMemoryGameInfoData, parseSummary } = require('../src/game-info');
+const { createGameInfoRoutes, createMemoryGameInfoData, parseSummary, parseInfo } = require('../src/game-info');
 const { createHandler } = require('../src/app');
 const { createMemoryAttempts } = require('../src/attempts');
 const { createMemoryStores } = require('../src/stores');
@@ -27,27 +27,39 @@ function fakeTranslator() {
   return fn;
 }
 const SUMMARY = '보석 칩을 모아 카드를 사고, 카드가 주는 할인으로 더 비싼 카드를 사서 먼저 15점을 모으면 이겨요.';
+const pack = (p) => ({ summary: `${p}${SUMMARY}`, howTo: [`${p}목표: 15점`, `${p}내 차례: 칩 또는 카드`, `${p}게임 끝: 15점`], goodFor: `${p}2~4명 가볍게` });
+const AI = (extra = {}) => JSON.stringify({ ko: pack(''), en: pack('E '), zh: pack('Z '), ja: pack('J '), nameZh: null, nameJa: null, ...extra });
 
-test('parseSummary: JSON에서 summary만, 너무 짧거나 이상하면 null', () => {
+test('parseSummary·parseInfo: 한국어 필수, 이름은 BGG 다른 이름 목록 안에서만', () => {
   assert.equal(parseSummary(`여기요 {"summary":"${SUMMARY}"}`), SUMMARY);
   assert.equal(parseSummary('{"summary":"짧음"}'), null);
   assert.equal(parseSummary('그냥 글'), null);
+  const r = parseInfo(AI({ nameZh: '璀璨宝石', nameJa: '宝石の煌き', }), ['璀璨宝石', '宝石の煌き', 'Splendor: Duel']);
+  assert.equal(r.ko.description, SUMMARY);
+  assert.equal(r.ko.howTo.split('\n').length, 3);
+  assert.equal(r.ja.goodFor, 'J 2~4명 가볍게');
+  assert.equal(r.nameZh, '璀璨宝石');
+  assert.equal(r.nameJa, '宝石の煌き');
+  const made = parseInfo(AI({ nameZh: '我编的名字', nameJa: 'つくった' }), ['璀璨宝石']);
+  assert.equal(made.nameZh, null); // 목록에 없음 → 버림
+  assert.equal(made.nameJa, null);
+  assert.equal(parseInfo('{"ko":{"summary":"짧음"}}'), null);
 });
 
-test('영어 이름·AI 요약·번역을 채우고, 있는 건 건드리지 않음', async () => {
+test('영어 이름·AI 4개 언어 묶음을 채우고, 있는 건 건드리지 않음', async () => {
   const data = createMemoryGameInfoData({ s: {
-    a: { title: '스플렌더', geekId: '148228' },
-    b: { title: '딕싯', geekId: '39856', bggName: 'Dixit', description: '이미 있는 설명이에요. 사장님이 직접 썼어요.' },
+    a: { title: '스플렌더', geekId: '148228', minPlayers: 2, maxPlayers: 4 },
+    b: { title: '딕싯', geekId: '39856', bggName: 'Dixit', description: '이미 있는 설명이에요. 사장님이 직접 썼어요.', descriptionSource: 'manual' },
     c: { title: '이상한게임' },
     d: { title: '아줄' },
   } });
   const bgg = fakeBgg(
-    { 148228: { bggName: 'Splendor', description: 'Splendor is a game of chip-collecting...' },
+    { 148228: { bggName: 'Splendor', description: 'Splendor is a game of chip-collecting...', altNames: ['璀璨宝石', '宝石の煌き'] },
       230802: { bggName: 'Azul', description: 'Introduced by the Moors...' } },
     { '아줄': [{ id: '230802', name: 'Azul' }], '이상한게임': [{ id: '1' }, { id: '2' }] },
   );
   const llmCalls = [];
-  const llm = async ({ user }) => { llmCalls.push(user); return `{"summary":"${SUMMARY}"}`; };
+  const llm = async ({ user }) => { llmCalls.push(user); return AI({ nameZh: '璀璨宝石', nameJa: '宝石の煌き' }); };
   const tr = fakeTranslator();
   const r = createGameInfoRoutes({ data, bgg, llm, translator: tr, httpError });
   const out = await r.fill('s', { gameIds: ['a', 'b', 'c', 'd'] });
@@ -59,16 +71,19 @@ test('영어 이름·AI 요약·번역을 채우고, 있는 건 건드리지 않
   const g = data.games.s;
   assert.equal(g.a.bggName, 'Splendor');
   assert.equal(g.a.description, SUMMARY);
+  assert.equal(g.a.howTo.split('\n')[0], '목표: 15점');
+  assert.equal(g.a.goodFor, '2~4명 가볍게');
   assert.equal(g.a.descriptionSource, 'ai');
-  assert.equal(g.a.translations.ja.description, `[ja]${SUMMARY}`);
-  assert.equal(g.a.translations._descSrc, SUMMARY);
+  assert.equal(g.a.nameZh, '璀璨宝石');
+  assert.equal(g.a.translations.ja.description, `J ${SUMMARY}`); // AI가 같이 쓴 일본어 (번역기 안 거침)
+  assert.equal(g.a.translations.en.howTo.split('\n')[2], 'E 게임 끝: 15점');
+  assert.equal(g.d.nameZh, undefined); // 다른 이름 목록 없음
   assert.equal(g.d.geekId, undefined); // 검색으로 찾은 번호는 저장 안 함
   assert.equal(g.b.description, '이미 있는 설명이에요. 사장님이 직접 썼어요.');
-  assert.equal(llmCalls.length, 2);
-  assert.ok(llmCalls[0].includes('Splendor'));
+  assert.equal(g.b.translations.en.description, '[en]이미 있는 설명이에요. 사장님이 직접 썼어요.');
+  assert.ok(llmCalls[0].includes('Splendor') && llmCalls[0].includes('璀璨宝石'));
   assert.equal(out.aiCalls, 2);
-  assert.equal(tr.calls.length, 3); // 언어마다 한 번에
-  assert.equal(tr.calls[0].texts.length, 3);
+  assert.equal(tr.calls.length, 3); // b 하나만 번역 (언어마다 한 번)
 
   // 다시 부르면 BGG·AI·번역 모두 안 부름
   const before = bgg.calls.details.length;
@@ -76,22 +91,35 @@ test('영어 이름·AI 요약·번역을 채우고, 있는 건 건드리지 않
   assert.equal(bgg.calls.details.length, before);
   assert.equal(tr.calls.length, 3);
   assert.deepEqual(out2.results.map((x) => x.translated), [false, false]);
+
+  // force: AI가 쓴 a는 다시, 사장님이 쓴 b는 그대로
+  const out3 = await r.fill('s', { gameIds: ['a', 'b'], force: true });
+  assert.deepEqual(out3.results.map((x) => x.summary), ['filled', 'had']);
+  assert.equal(llmCalls.length, 3);
 });
 
-test('번역만(설명을 고친 뒤), 설명을 지우면 번역도 지움, AI·번역기 없으면 건너뜀', async () => {
+test('번역만(설명을 고친 뒤), 설명을 지우면 번역도 지움, AI·번역기 없으면 건너뜀, 이상한 답은 failed', async () => {
   const data = createMemoryGameInfoData({ s: {
-    a: { title: '스플렌더', description: '새로 고친 설명이에요. 칩을 모아요.', translations: { _descSrc: '옛 설명', en: { description: 'old' } } },
+    a: { title: '스플렌더', description: '새로 고친 설명이에요. 칩을 모아요.', howTo: '목표: 점수\n내 차례: 칩\n끝: 15점', translations: { _descSrc: '옛 설명', en: { description: 'old' } } },
     b: { title: '딕싯', translations: { _descSrc: '옛 설명', en: { description: 'old' }, zh: { description: 'old' } } },
     c: { title: '카탄', geekId: '13' },
+    e: { title: '아그리콜라', geekId: '31260' },
   } });
   const tr = fakeTranslator();
-  const r = createGameInfoRoutes({ data, bgg: fakeBgg({ 13: { bggName: 'CATAN', description: 'x' } }), translator: tr, httpError });
+  const bgg = fakeBgg({ 13: { bggName: 'CATAN', description: 'x' }, 31260: { bggName: 'Agricola', description: 'farm' } });
+  const r = createGameInfoRoutes({ data, bgg, translator: tr, httpError });
   await r.fill('s', { gameIds: ['a', 'b'], names: false, summaries: false });
   assert.equal(data.games.s.a.translations.en.description, '[en]새로 고친 설명이에요. 칩을 모아요.');
+  assert.equal(data.games.s.a.translations.zh.howTo, '[zh-CN]목표: 점수\n내 차례: 칩\n끝: 15점');
+  assert.equal(data.games.s.a.translations.ja.goodFor, undefined); // 빈 칸은 번역 안 함
   assert.equal((data.games.s.b.translations.en || {}).description, undefined);
   assert.equal(data.games.s.b.translations._descSrc, undefined);
   const out = await r.fill('s', { gameIds: ['c'] });
   assert.deepEqual([out.results[0].name, out.results[0].summary], ['filled', 'noAi']);
+  const bad = createGameInfoRoutes({ data, bgg, llm: async () => '몰라요', translator: tr, httpError });
+  const out2 = await bad.fill('s', { gameIds: ['e'] });
+  assert.equal(out2.results[0].summary, 'failed');
+  assert.equal(data.games.s.e.description, undefined);
   await assert.rejects(r.fill('s', { gameIds: [] }), /게임을 골라/);
   await assert.rejects(r.fill('s', { gameIds: Array.from({ length: 11 }, (_, i) => `g${i}`) }), /10개/);
 });
@@ -101,7 +129,7 @@ test('/api/games/info 는 관리자만, 이용량(aiCalls·bggCalls) 기록', as
   const data = createMemoryGameInfoData({ platform6: { a: { title: '카탄', geekId: '13' } } });
   const gameInfo = createGameInfoRoutes({
     data, bgg: fakeBgg({ 13: { bggName: 'CATAN', description: 'Trade and build.' } }),
-    llm: async () => `{"summary":"${SUMMARY}"}`, translator: fakeTranslator(), httpError,
+    llm: async () => AI(), translator: fakeTranslator(), httpError,
   });
   const tokens = { admin: { uid: 'admin-web.platform6', store: 'platform6', admin: true }, pad: { uid: 'pad.platform6.1', store: 'platform6', pad: true, room: 1 } };
   const handler = createHandler({

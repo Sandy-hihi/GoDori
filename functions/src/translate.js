@@ -23,7 +23,9 @@
 
 const LANGS = [['en', 'en'], ['zh', 'zh-CN'], ['ja', 'ja']];
 const clean = (s) => (typeof s === 'string' ? s.trim() : '');
-const srcOf = (fields) => JSON.stringify(fields);
+// 162차: engine(번역 엔진 표시, 예 'claude1')이 있으면 _src 끝에 붙임 → 엔진을 바꾸면 예전 번역이 모두 한 번 다시 번역됨
+const srcOf = (fields, engine = '') => JSON.stringify(fields) + (engine ? `#${engine}` : '');
+const engineOf = (fx) => (fx && fx.engine) || '';
 
 // 고정 번역표 (104차) — 매장이 만든 이름·상품 이름처럼 구글 번역이 틀리는 말(예: 왕메리카노 → 「王メリカノ」).
 // 원문이 표에 있으면 구글에 보내지 않고 이 번역을 씀. 띄어쓰기 무시, '뗴'는 '떼'로 봄(메뉴 이름 오타).
@@ -117,7 +119,7 @@ function addUnit(units, obj, raw, fx = glossaryOf) {
     }
     return;
   }
-  if (!(t && typeof t === 'object' && t._src === srcOf(fields)) || glossaryStale(t, fields, fx)) units.push({ obj, fields });
+  if (!(t && typeof t === 'object' && t._src === srcOf(fields, engineOf(fx))) || glossaryStale(t, fields, fx)) units.push({ obj, fields });
 }
 
 // 메뉴 문서 → { patch 재료(사본), units }
@@ -162,7 +164,10 @@ function planCategories(doc, fx = glossaryOf) {
   const list = [...new Set((Array.isArray(doc && doc.list) ? doc.list : []).map(clean).filter(Boolean))];
   const old = (doc && typeof doc.translations === 'object' && doc.translations) || {};
   const oldFixed = Array.isArray(old._fixed) ? old._fixed : [];
+  const engine = engineOf(fx);
+  const engineStale = (old._engine || '') !== engine; // 162차: 엔진이 바뀌면 모두 다시
   const need = list.filter((c) => {
+    if (engineStale && !fx(c)) return true;
     const g = fx(c);
     if (!g && oldFixed.includes(c)) return true; // 120차: 고침을 지움 → 구글 번역으로
     return LANGS.some(([code]) => {
@@ -171,7 +176,7 @@ function planCategories(doc, fx = glossaryOf) {
     });
   });
   const extra = LANGS.some(([code]) => Object.keys(old[code] || {}).some((k) => !list.includes(k)));
-  return { list, old, need, changed: need.length > 0 || extra };
+  return { list, old, need, changed: need.length > 0 || extra || (engineStale && list.length > 0) };
 }
 function applyCategories(p, cache, fx = glossaryOf) {
   if (!p.need.every((c) => cache.has(c))) return null;
@@ -179,11 +184,14 @@ function applyCategories(p, cache, fx = glossaryOf) {
   for (const [code] of LANGS) {
     tr[code] = {};
     for (const c of p.list) {
-      tr[code][c] = p.need.includes(c) ? (cache.get(c)[code] || c) : p.old[code][c];
+      tr[code][c] = p.need.includes(c)
+        ? (cache.get(c)[code] || c)
+        : ((p.old[code] && p.old[code][c]) || (fx(c) && fx(c)[code]) || c);
     }
   }
   const fixed = p.list.filter((c) => fx(c)); // 120차: 고정 번역으로 넣은 카테고리
   if (fixed.length) tr._fixed = fixed;
+  if (engineOf(fx)) tr._engine = engineOf(fx);
   return tr;
 }
 
@@ -197,7 +205,7 @@ function applyUnits(units, cache, fx = glossaryOf) {
   }
   for (const u of units) {
     if (u.removeOnly) continue;
-    const tr = { _src: srcOf(u.fields) };
+    const tr = { _src: srcOf(u.fields, engineOf(fx)) };
     for (const [code] of LANGS) {
       tr[code] = {};
       for (const [k, v] of Object.entries(u.fields)) tr[code][k] = cache.get(v)[code] || v;
@@ -238,25 +246,71 @@ function createGoogleTranslator({ getAccessToken, fetchImpl = globalThis.fetch }
   };
 }
 
+// 162차: Claude 번역기 — llm({ system, user }) → 글. 40개씩 묶어 동시에, 결과가 이상하면 fallback(구글)으로.
+// 매장 글(메뉴·옵션·카테고리·공지·이벤트·장르·룰 영상 목차·게임 설명)을 보드게임 카페 손님 패드에 맞게 자연스럽게
+const LANG_NAMES = { en: 'English', 'zh-CN': 'Simplified Chinese', ja: 'Japanese' };
+const CLAUDE_TR_SYSTEM = (lang) =>
+  `You translate Korean text shown on a customer tablet in a Korean board game cafe into ${lang}. ` +
+  'Texts are menu items, drink/food options, categories, notices, events, board game genres, rule video chapter titles and short game descriptions. ' +
+  'Write what a native menu or sign would say: short, natural, not word-for-word. Keep Korean dish names recognizable (romanize + short explanation only if needed). ' +
+  'Board game titles: use the official title in that language if well known, otherwise the official English title. ' +
+  'Keep numbers, prices, units, emoji, hashtags (#) and line breaks. Never add notes. ' +
+  'Input is a JSON array of strings. Output ONLY a JSON array of translated strings, same length and order.';
+
+function parseArray(text, n) {
+  const m = /\[[\s\S]*\]/.exec(String(text || ''));
+  if (!m) return null;
+  try {
+    const a = JSON.parse(m[0]);
+    if (!Array.isArray(a) || a.length !== n) return null;
+    return a.map((x) => (typeof x === 'string' ? x : String(x ?? '')));
+  } catch (_) {
+    return null;
+  }
+}
+
+function createClaudeTranslator({ llm, fallback = null, chunk = 40 }) {
+  return async (texts, target) => {
+    const lang = LANG_NAMES[target] || target;
+    const parts = [];
+    for (let i = 0; i < texts.length; i += chunk) parts.push(texts.slice(i, i + chunk));
+    const outs = await Promise.all(parts.map(async (part) => {
+      try {
+        const text = await llm({ system: CLAUDE_TR_SYSTEM(lang), user: JSON.stringify(part) });
+        const arr = parseArray(text, part.length);
+        if (arr && arr.every((x, i) => x.trim() || !part[i].trim())) return arr;
+        throw new Error('Claude 번역 결과 모양이 이상해요');
+      } catch (e) {
+        if (!fallback) throw e;
+        console.warn('[번역] Claude 실패 → 구글', e && e.message);
+        return fallback(part, target);
+      }
+    }));
+    return outs.flat();
+  };
+}
+
 // translator: async (texts[], target) => texts[] (없으면 503)
-function createTranslateRoutes({ data, translator = null, httpError }) {
+function createTranslateRoutes({ data, translator = null, httpError, engine = '' }) {
   // 120차: 고정 번역(고침표·GLOSSARY)이 있는 언어는 구글에 안 보냄 → { cache, chars }
   async function translateAll(texts, fx = glossaryOf) {
     const all = [...new Set(texts)];
     const cache = new Map(all.map((t) => [t, { ...(fx(t) || {}) }]));
     let chars = 0;
-    for (const [code, target] of LANGS) {
+    // 162차: 세 언어를 동시에 (Claude 번역은 느려서 — 관리자 웹 요청 60초 안에 끝나게)
+    await Promise.all(LANGS.map(async ([code, target]) => {
       const need = all.filter((t) => !cache.get(t)[code]);
-      if (!need.length) continue;
+      if (!need.length) return;
       const out = await translator(need, target);
       need.forEach((t, i) => { cache.get(t)[code] = out[i]; });
       chars += need.reduce((n, t) => n + t.length, 0);
-    }
+    }));
     return { cache, chars };
   }
 
   async function syncStore(storeId) {
     const fx = makeFixed(data.getOverrides ? await data.getOverrides(storeId) : []); // 120차: 매장 고침표
+    fx.engine = engine; // 162차
     const menus = await data.listMenus(storeId);
     const docs = {};
     for (const id of ['notices', 'events']) docs[id] = await data.getItems(storeId, id);
@@ -479,6 +533,6 @@ function createMemoryTranslateData({ menus = {}, settings = {} } = {}) {
 }
 
 module.exports = {
-  createTranslateRoutes, createGoogleTranslator, createFirestoreTranslateData, createMemoryTranslateData,
+  createTranslateRoutes, createGoogleTranslator, createClaudeTranslator, createFirestoreTranslateData, createMemoryTranslateData,
   planMenu, planItems, planCategories, LANGS, GLOSSARY, makeFixed, MAX_OVERRIDES,
 };

@@ -23,6 +23,12 @@ const AI_ENABLED = false;
 // 켜 두면 배포할 때 ANTHROPIC_API_KEY 비밀값이 있어야 함 — 없으면 "AI 비밀값 등록.ps1"을 먼저 실행.
 // 끄면(false) 영어 이름 채우기·설명 번역은 그대로 되고, AI 요약만 '연결 안 됨'으로 건너뜀.
 const SUMMARY_AI_ENABLED = true;
+// 162차: 손님 패드 번역도 Claude로 (Max 플랜 월 API 크레딧). Claude가 실패하거나 크레딧이 떨어지면 구글 번역으로 자동.
+// 엔진 표시(TRANSLATE_ENGINE)를 바꾸면 예전 번역이 모두 한 번 다시 번역됨 (관리자 웹 로그인·저장 때 /api/translate/sync)
+const CLAUDE_TRANSLATE = SUMMARY_AI_ENABLED;
+const TRANSLATE_ENGINE = CLAUDE_TRANSLATE ? 'claude1' : '';
+const GAME_INFO_MODEL = 'claude-opus-5-5'; // 게임 설명 묶음(4개 언어) — 가장 좋은 글
+const TRANSLATE_MODEL = 'claude-sonnet-5-5'; // 메뉴·공지 번역 — 빠르고 충분히 좋음 (관리자 웹 요청 60초 안에)
 const ANTHROPIC_API_KEY = AI_ENABLED || SUMMARY_AI_ENABLED ? defineSecret('ANTHROPIC_API_KEY') : null;
 
 // ── 룰 설명 영상 저장소 (Cloudflare R2) ──
@@ -115,6 +121,10 @@ function getHandle() {
         },
       })
     : null);
+  // 162차: Claude 번역(실패하면 구글). 키가 없으면 구글만
+  const { createClaudeTranslator } = require('./src/translate');
+  const trLlm = CLAUDE_TRANSLATE ? makeLlm({ model: TRANSLATE_MODEL, maxTokens: 4000, timeoutMs: 45000 }) : null;
+  const bestTranslator = () => (trLlm ? createClaudeTranslator({ llm: trLlm, fallback: googleTranslator() }) : googleTranslator());
 
   handle = createHandler({
     bgg: bggClient,
@@ -122,8 +132,8 @@ function getHandle() {
     gameInfo: createGameInfoRoutes({
       data: createFirestoreGameInfoData(db),
       bgg: bggClient,
-      llm: SUMMARY_AI_ENABLED ? makeLlm() : null,
-      translator: googleTranslator(),
+      llm: SUMMARY_AI_ENABLED ? makeLlm({ model: GAME_INFO_MODEL, maxTokens: 3000, timeoutMs: 50000 }) : null,
+      translator: bestTranslator(),
       httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
     }),
     // 매장 계정 (stores/{매장}/private/account — 서버만 읽음, 보안 규칙이 앱의 읽기를 막음)
@@ -163,14 +173,8 @@ function getHandle() {
     // 자동 번역 (83차): 관리자 웹이 저장한 뒤 /api/translate/sync
     translate: createTranslateRoutes({
       data: createFirestoreTranslateData(db),
-      translator: TRANSLATE_ENABLED
-        ? createGoogleTranslator({
-            getAccessToken: async () => {
-              const { applicationDefault } = require('firebase-admin/app');
-              return (await applicationDefault().getAccessToken()).access_token;
-            },
-          })
-        : null,
+      translator: TRANSLATE_ENABLED ? bestTranslator() : null, // 162차: Claude(실패하면 구글)
+      engine: TRANSLATE_ENGINE,
       httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
     }),
     // 운영자 페이지 (48차): _ops/account, 프로젝트 전체 사용량(Cloud Monitoring)
@@ -245,14 +249,7 @@ function getHandle() {
       intros: createIntroVideos(db),
       stats: createVideoStats(db),
       // 157차: 목차 제목 번역 (자동 번역과 같은 Google 번역, 바뀐 제목만 — 목차 하나에 보통 100자 안팎)
-      translator: TRANSLATE_ENABLED
-        ? createGoogleTranslator({
-            getAccessToken: async () => {
-              const { applicationDefault } = require('firebase-admin/app');
-              return (await applicationDefault().getAccessToken()).access_token;
-            },
-          })
-        : null,
+      translator: TRANSLATE_ENABLED ? bestTranslator() : null, // 162차: Claude(실패하면 구글)
     }),
   });
   return handle;
@@ -441,12 +438,17 @@ exports.api = onRequest(
 
 // ── AI 게임 추천 ──
 
-function makeLlm() {
+// 162차: opts { model, maxTokens, timeoutMs } — 게임 설명(Opus)·번역(Sonnet)은 모델·길이를 따로
+function makeLlm(opts = {}) {
   const { callClaude, DEFAULT_MODEL } = require('./src/ai');
   const apiKey = (ANTHROPIC_API_KEY.value() || '').trim();
   if (!apiKey) return null; // 키가 없으면 규칙 추천만
-  const model = (process.env.AI_MODEL || DEFAULT_MODEL).trim();
-  return ({ system, user }) => callClaude({ apiKey, model, system, user });
+  const model = (opts.model || process.env.AI_MODEL || DEFAULT_MODEL).trim();
+  return ({ system, user }) => callClaude({
+    apiKey, model, system, user,
+    ...(opts.maxTokens ? { maxTokens: opts.maxTokens } : {}),
+    ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
+  });
 }
 
 async function loadAvailableGames() {

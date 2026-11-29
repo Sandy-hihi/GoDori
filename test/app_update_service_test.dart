@@ -14,4 +14,12 @@ void main() {
   test('가장 새 버전보다 낮은 방만, 번호 순서로', () {
     expect(outdatedRooms({7: 2, 1: 3, 3: 1, 0: 3}), [3, 7]);
   });
+
+  // 160차: 켜질 때만 설치 화면을 저절로
+  test('켜진 지 20분 안이면 막 켜진 것', () {
+    expect(isJustBooted(const Duration(minutes: 1)), isTrue);
+    expect(isJustBooted(const Duration(minutes: 20)), isTrue);
+    expect(isJustBooted(const Duration(minutes: 21)), isFalse);
+    expect(isJustBooted(const Duration(hours: 5)), isFalse);
+  });
 }

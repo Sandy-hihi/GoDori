@@ -12,6 +12,11 @@ import 'package:boardpad/shell/shell_messages.dart';
 /// '새 버전 설치' 칸이 보임(home_common.dart _ExitDialog). 안드로이드 11 태블릿은 확인 없는 설치가 안 돼서
 /// 안드로이드 '설치' 화면이 한 번 뜸 → 설치가 끝나면 BootReceiver.kt(MY_PACKAGE_REPLACED)가 고도리를 다시 띄움.
 ///
+/// 160차 반자동: 태블릿이 켜진 지 20분 안에 고도리가 시작되면(아침 예약 전원 켜기 → 자동 실행) 새 버전을 확인해서
+/// 있으면 받아 안드로이드 설치 화면까지 저절로 띄움 → 오픈 준비하는 직원이 '설치'만 누름. 영업 중(켜진 지 20분 넘음)엔
+/// 저절로 안 뜸 — 손님 화면에 안 보이게. 와이파이가 늦게 붙을 수 있어 그 20분 동안 1분마다 다시 확인.
+/// 설치 화면에서 '취소'하면 다음에 켜질 때까지 다시 안 띄움(10번 창의 [새 버전 설치]는 언제나 됨).
+///
 /// 새 버전 정보는 손님 패드 사이트 /app/version.json (배포.bat A가 올림). 켤 때 + 1시간마다 확인
 /// (작은 파일 — 태블릿 11대 × 하루 24번도 서버 비용은 0에 가까움). 웹·윈도우 앱·재고 앱에서는 아무것도 안 함.
 class AppUpdateService {
@@ -23,6 +28,7 @@ class AppUpdateService {
       Uri.parse(const String.fromEnvironment('GODORI_PAD_URL', defaultValue: 'https://godori-table.web.app/'));
   static const _channel = MethodChannel('kr.godori.pad/device'); // MainActivity.kt
   static const _checkEvery = Duration(hours: 1);
+  static const bootWindow = Duration(minutes: 20);
 
   /// 이 기능을 쓰는 곳 — 안드로이드 앱만
   static bool get supported => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -35,13 +41,44 @@ class AppUpdateService {
 
   Timer? _timer;
   bool _started = false;
+  bool _bootTried = false;
 
   /// main.dart에서 앱이 켜질 때 한 번
   void start() {
     if (!supported || _started) return;
     _started = true;
-    unawaited(check());
+    unawaited(_startChecks());
     _timer = Timer.periodic(_checkEvery, (_) => check());
+  }
+
+  Future<void> _startChecks() async {
+    final up = await _uptime();
+    if (up == null || !isJustBooted(up)) {
+      await check();
+      return;
+    }
+    // 160차: 막 켜졌을 때 — 확인될 때까지 1분마다 (켜진 뒤 20분까지)
+    while (!await check()) {
+      await Future<void>.delayed(const Duration(minutes: 1));
+      final now = await _uptime();
+      if (now == null || !isJustBooted(now)) return;
+    }
+    if (available.value == null || _bootTried) return;
+    _bootTried = true;
+    // 첫 화면이 뜨고 나서 (설치 화면이 고도리 위에 뜨게)
+    await Future<void>.delayed(const Duration(seconds: 10));
+    final msg = await install();
+    debugPrint('AppUpdateService: 켜질 때 자동 설치 — $msg');
+  }
+
+  Future<Duration?> _uptime() async {
+    try {
+      final ms = await _channel.invokeMethod<int>('uptimeMs');
+      return ms == null ? null : Duration(milliseconds: ms);
+    } catch (e) {
+      debugPrint('AppUpdateService: uptime $e'); // 예전 앱이면 없음 → 자동 설치 안 함
+      return null;
+    }
   }
 
   Future<AppVersionInfo?> loadInstalled() async {
@@ -60,18 +97,21 @@ class AppUpdateService {
     }
   }
 
-  Future<void> check() async {
-    if (!supported) return;
+  /// 새 버전 확인 — 서버에서 version.json을 받았으면 true (새 버전이 있든 없든)
+  Future<bool> check() async {
+    if (!supported) return false;
     try {
       final v = await loadInstalled();
       final res = await http
           .get(appVersionUrl(home), headers: const {'Cache-Control': 'no-cache'})
           .timeout(const Duration(seconds: 15));
-      if (res.statusCode != 200) return;
+      if (res.statusCode != 200) return false;
       final release = parseAppRelease(res.body, home);
       available.value = shouldOfferUpdate(release, v?.code) ? release : null;
+      return true;
     } catch (e) {
       debugPrint('AppUpdateService: 확인 $e'); // 못 보면 1시간 뒤 다시
+      return false;
     }
   }
 
@@ -100,6 +140,9 @@ class AppUpdateService {
     _started = false;
   }
 }
+
+/// 160차: 태블릿이 막 켜졌는지 (켜진 지 20분 안 — 이때만 설치 화면을 저절로 띄움)
+bool isJustBooted(Duration uptime) => uptime >= Duration.zero && uptime <= AppUpdateService.bootWindow;
 
 class AppVersionInfo {
   final int code;

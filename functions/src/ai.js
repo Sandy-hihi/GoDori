@@ -171,7 +171,8 @@ const SYSTEM_PROMPT =
   '게임 규칙이나 수상 경력처럼 목록에 없는 사실은 지어내지 마. ' +
   '답은 JSON 하나만 출력해: {"picks":[{"gameId":"...","reason":"..."}]}';
 
-async function callClaude({ apiKey, model, system, user, fetchImpl = fetch, timeoutMs = 20000 }) {
+// 162차: maxTokens(기본 700) — 게임 설명 4개 언어(Opus)·번역은 더 길게
+async function callClaude({ apiKey, model, system, user, fetchImpl = fetch, timeoutMs = 20000, maxTokens = 700 }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -185,7 +186,7 @@ async function callClaude({ apiKey, model, system, user, fetchImpl = fetch, time
       },
       body: JSON.stringify({
         model,
-        max_tokens: 700,
+        max_tokens: maxTokens,
         system,
         messages: [{ role: 'user', content: user }],
       }),
