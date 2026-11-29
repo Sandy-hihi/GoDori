@@ -19,6 +19,13 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // 158차: 매장 태블릿(패드 앱)은 손님이 뒤로 가기를 눌러도 앱이 닫히지 않게 — Flutter 화면 안에서 더 돌아갈 곳이 없으면 무시.
+    //   (예전 웹 껍데기 main_shell.dart의 PopScope와 같은 역할. 재고 앱은 그대로 닫힘)
+    override fun popSystemNavigator(): Boolean {
+        if (packageName == "kr.godori.pad" || packageName == "kr.godori.pad.test") return true
+        return super.popSystemNavigator()
+    }
+
     // 142차: 관리자 웹 '매장 설정 > 태블릿 자동 실행' 값을 태블릿에 저장 (lib/services/pad_device_service.dart)
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)

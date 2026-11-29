@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/admin_session.dart';
+import 'package:boardpad/services/app_update_service.dart';
 import 'package:boardpad/services/pad_device_service.dart';
 
 /// 매장 태블릿 설정을 태블릿에 맞춰 둠 (142차)
@@ -27,6 +28,7 @@ class _PadDeviceSyncState extends State<PadDeviceSync> {
   String? _store;
   bool? _applied;
   int _gen = 0;
+  String? _reported; // 158차: 마지막으로 알린 매장:방:버전
 
   @override
   void initState() {
@@ -40,14 +42,20 @@ class _PadDeviceSyncState extends State<PadDeviceSync> {
   Future<void> _onUser(User? user) async {
     final gen = ++_gen;
     String? store;
+    int? room;
     if (user != null) {
       try {
         final claims = await tokenClaimsOf(user);
-        if (claims?['pad'] == true && claims?['store'] is String) store = claims!['store'] as String;
+        if (claims?['pad'] == true && claims?['store'] is String) {
+          store = claims!['store'] as String;
+          final r = claims['room'];
+          if (r is num) room = r.toInt();
+        }
       } catch (_) {
         return;
       }
     }
+    if (gen == _gen && store != null && room != null) unawaited(_reportVersion(store, room));
     if (gen != _gen || store == _store) return;
     _store = store;
     await _sub?.cancel();
@@ -66,6 +74,27 @@ class _PadDeviceSyncState extends State<PadDeviceSync> {
       _applied = on;
       PadDeviceService.applyToDevice(on);
     }, onError: (e) => debugPrint('PadDeviceSync: $e'));
+  }
+
+  /// 158차: 이 태블릿(방)의 앱 버전을 stores/{매장}/padTablets/{방}에 알림 → 관리자 웹 '매장 설정'에서
+  /// 업데이트 안 된 태블릿을 찾음. 앱을 켜거나 다시 로그인할 때만, 값이 같으면 다시 안 씀(쓰기 하루 몇 번)
+  Future<void> _reportVersion(String store, int room) async {
+    if (!AppUpdateService.supported) return;
+    final v = await AppUpdateService.instance.loadInstalled();
+    if (v == null) return;
+    final key = '$store:$room:${v.code}';
+    if (_reported == key) return;
+    try {
+      await FirebaseFirestore.instance
+          .collection('stores')
+          .doc(store)
+          .collection('padTablets')
+          .doc('$room')
+          .set({'versionCode': v.code, 'versionName': v.name, 'updatedAt': FieldValue.serverTimestamp()});
+      _reported = key;
+    } catch (e) {
+      debugPrint('PadDeviceSync: 버전 알림 $e'); // 규칙 배포 전이면 막힘 — 다음에 다시
+    }
   }
 
   @override

@@ -183,6 +183,20 @@ service cloud.firestore {
         allow read, write: if false;
       }
 
+      // ── 158차: 매장 태블릿 앱 버전 (패드가 켜질 때 자기 방 문서만 씀, 관리자 웹 '매장 설정'에서 봄) ──
+      match /padTablets/{room} {
+        allow read: if isAdmin();
+        allow create, update: if isPad()
+                              && room == string(padRoom())
+                              && request.resource.data.keys().hasOnly(['versionCode', 'versionName', 'updatedAt'])
+                              && request.resource.data.versionCode is int
+                              && request.resource.data.versionCode > 0
+                              && request.resource.data.versionName is string
+                              && request.resource.data.versionName.size() <= 40
+                              && request.resource.data.updatedAt == request.time;
+        allow delete: if isAdmin();
+      }
+
       // ── 설정 문서 ──
       match /settings/{docId} {
         // 147차: 그 매장으로 로그인한 패드·관리자만 읽기 (예전엔 누구나 — 매장 아이디만 알면 와이파이 정보 등이 보였음)

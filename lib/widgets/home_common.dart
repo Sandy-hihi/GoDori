@@ -8,6 +8,8 @@ import 'package:boardpad/utils/game_meta.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/admin_session.dart';
 import 'package:boardpad/screens/login_screen.dart';
+import 'package:boardpad/services/app_update_service.dart';
+import 'package:boardpad/shell/shell_messages.dart' show AppRelease;
 
 /// 메인 화면 시안들이 같이 쓰는 작은 위젯·함수 모음
 
@@ -162,6 +164,7 @@ class _ExitDialogState extends State<_ExitDialog> {
   bool _checking = false;
   bool _outsideCloses = false; // 62차: 창이 뜨고 2초 뒤부터 바깥을 누르면 닫힘
   String? _error;
+  String? _updateMsg; // 158차: 새 버전 설치 안내 (직원용)
 
   /// 창이 뜬 뒤 이 시간 동안은 바깥 터치(연타가 넘친 것)를 무시
   static const outsideGrace = Duration(seconds: 2);
@@ -170,6 +173,8 @@ class _ExitDialogState extends State<_ExitDialog> {
   void initState() {
     super.initState();
     _resetIdle();
+    // 158차: 직원 창을 열 때 새 버전을 한 번 더 확인 (안드로이드 패드 앱만 — 아니면 아무것도 안 함)
+    if (AppUpdateService.supported) AppUpdateService.instance.check();
     _armTimer = Timer(outsideGrace, () {
       if (mounted) setState(() => _outsideCloses = true);
     });
@@ -212,6 +217,96 @@ class _ExitDialogState extends State<_ExitDialog> {
     }
   }
 
+  /// 158차: 새 버전 설치 — 로그아웃과 같은 비밀번호(패드 비밀번호 또는 관리자 PIN)를 먼저 확인
+  Future<void> _installUpdate() async {
+    final pw = _controller.text.trim();
+    if (_checking) return;
+    if (pw.isEmpty) {
+      setState(() => _error = '먼저 패드 비밀번호 또는 관리자 PIN을 넣어 주세요.');
+      return;
+    }
+    setState(() {
+      _checking = true;
+      _error = null;
+      _updateMsg = '새 버전을 받는 중이에요… (1~2분)';
+    });
+    try {
+      await widget.actions.verifyPassword(pw);
+    } on AdminLoginException catch (e) {
+      if (!mounted) return;
+      _controller.clear();
+      setState(() {
+        _checking = false;
+        _error = e.message;
+        _updateMsg = null;
+      });
+      _resetIdle();
+      return;
+    }
+    final msg = await AppUpdateService.instance.install();
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _updateMsg = msg;
+    });
+    _resetIdle();
+  }
+
+  Widget _updateBox() {
+    if (!AppUpdateService.supported) return const SizedBox.shrink();
+    final svc = AppUpdateService.instance;
+    return ValueListenableBuilder<AppRelease?>(
+      valueListenable: svc.available,
+      builder: (context, release, _) {
+        final now = svc.installed.value;
+        final nowText = now == null ? '' : '지금 앱 버전 ${now.name}+${now.code}';
+        if (release == null) {
+          if (nowText.isEmpty) return const SizedBox.shrink();
+          return Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(nowText, style: const TextStyle(fontSize: 12, color: Colors.black38)),
+          );
+        }
+        final mb = release.size > 0 ? ' · ${(release.size / 1048576).toStringAsFixed(0)}MB' : '';
+        return Container(
+          width: double.infinity,
+          margin: const EdgeInsets.only(top: 16),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFFEEF2FF),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('고도리 앱 새 버전 ${release.versionName}+${release.versionCode}$mb',
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
+              if (nowText.isNotEmpty)
+                Text(nowText, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+              if (release.notes.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(release.notes, style: const TextStyle(color: Colors.black87, height: 1.35)),
+              ],
+              if (_updateMsg != null) ...[
+                const SizedBox(height: 8),
+                Text(_updateMsg!, style: const TextStyle(color: Color(0xFF2E3A8C), height: 1.35)),
+              ],
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerRight,
+                child: OutlinedButton.icon(
+                  onPressed: _checking ? null : _installUpdate,
+                  icon: const Icon(Icons.system_update_alt, size: 18),
+                  label: const Text('새 버전 설치'),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // 바깥 터치·뒤로 가기는 maybePop → canPop이 false면 무시. '닫기'·'로그아웃' 버튼(Navigator.pop)은 언제나 됨
@@ -224,6 +319,7 @@ class _ExitDialogState extends State<_ExitDialog> {
   Widget _dialog(BuildContext context) {
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      scrollable: true, // 158차: 새 버전 칸 + 키보드가 올라와도 넘치지 않게
       title: const Text(
         '패드 로그아웃',
         style: TextStyle(fontWeight: FontWeight.bold),
@@ -262,6 +358,7 @@ class _ExitDialogState extends State<_ExitDialog> {
                 errorMaxLines: 4,
               ),
             ),
+            _updateBox(), // 158차: 안드로이드 패드 앱에서 새 버전이 있을 때만 (손님 화면엔 안 보임)
           ],
         ),
       ),

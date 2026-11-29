@@ -1,12 +1,14 @@
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:boardpad/l10n/guest_language.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:firebase_core/firebase_core.dart';
 
 import 'firebase_options.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/login_screen.dart';
 import 'services/admin_session.dart';
+import 'services/app_update_service.dart';
 import 'widgets/order_ready_overlay.dart';
 import 'widgets/pad_idle_home.dart';
 import 'widgets/pad_device_sync.dart';
@@ -18,7 +20,25 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   await GuestLanguage.instance.load();
+  _padAppSetup();
   runApp(const GodoriApp());
+}
+
+/// 158차: 매장 태블릿을 웹 껍데기 대신 이 패드 앱(안드로이드)으로 씀 — 웹 껍데기(main_shell.dart)가 하던 일
+///  · 아래 상태 줄·내비게이션 줄 숨김(가장자리에서 밀면 잠깐 나왔다가 다시 숨음). 룰 영상 전체 화면을 닫으면
+///    줄이 다시 보이게 돌려놓으므로(rule_video_player.dart) 줄이 보이게 되면 1초 뒤 다시 숨김
+///  · 뒤로 가기로 앱이 닫히지 않게 — MainActivity.kt popSystemNavigator
+///  · 새 버전 확인(직원 메뉴에서만 설치) — AppUpdateService
+void _padAppSetup() {
+  if (!AppUpdateService.supported) return;
+  const mode = SystemUiMode.immersiveSticky;
+  SystemChrome.setEnabledSystemUIMode(mode);
+  SystemChrome.setSystemUIChangeCallback((visible) async {
+    if (!visible) return;
+    await Future<void>.delayed(const Duration(seconds: 1));
+    SystemChrome.setEnabledSystemUIMode(mode);
+  });
+  AppUpdateService.instance.start();
 }
 
 class GodoriApp extends StatelessWidget {

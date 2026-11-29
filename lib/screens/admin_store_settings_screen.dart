@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import 'package:boardpad/models/order_flow.dart';
 import 'package:boardpad/services/admin_session.dart';
+import 'package:boardpad/services/app_update_service.dart' show outdatedRooms;
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:boardpad/services/order_flow_service.dart';
 import 'package:boardpad/services/pad_device_service.dart';
 import 'package:boardpad/services/room_settings_service.dart';
@@ -791,10 +793,107 @@ class _PadDeviceCardState extends State<_PadDeviceCard> {
                   ],
                 ),
               ),
+              const SizedBox(height: 20),
+              const _PadTabletVersions(), // 158차
             ],
           );
         },
       ),
+    );
+  }
+}
+
+/// 158차: 태블릿(방)마다 깔린 고도리 앱 버전 — stores/{매장}/padTablets/{방} (패드 앱이 켜질 때 알림, pad_device_sync.dart)
+/// 가장 새 버전보다 낮은 방은 빨갛게 → 그 태블릿에서 로고 빠르게 10번 → PIN → [새 버전 설치]
+class _PadTabletVersions extends StatefulWidget {
+  const _PadTabletVersions();
+
+  @override
+  State<_PadTabletVersions> createState() => _PadTabletVersionsState();
+}
+
+class _PadTabletVersionsState extends State<_PadTabletVersions> {
+  // 화면을 열 때 한 번만 읽음 (방 11개 = 읽기 11회). [새로 보기]로 다시
+  late Future<QuerySnapshot<Map<String, dynamic>>> _future = _load();
+
+  Future<QuerySnapshot<Map<String, dynamic>>> _load() => StoreScope.col('padTablets').get();
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      future: _future,
+      builder: (context, snap) {
+        final rows = <({int room, int code, String name, DateTime? at})>[];
+        for (final d in snap.data?.docs ?? const <QueryDocumentSnapshot<Map<String, dynamic>>>[]) {
+          final room = int.tryParse(d.id);
+          final code = d.data()['versionCode'];
+          if (room == null || code is! int) continue;
+          final at = d.data()['updatedAt'];
+          rows.add((
+            room: room,
+            code: code,
+            name: (d.data()['versionName'] as String?) ?? '',
+            at: at is Timestamp ? at.toDate() : null,
+          ));
+        }
+        rows.sort((a, b) => a.room.compareTo(b.room));
+        final old = outdatedRooms({for (final r in rows) r.room: r.code}).toSet();
+        String when(DateTime? t) => t == null ? '' : ' · ${t.month}/${t.day} ${t.hour}:${t.minute.toString().padLeft(2, '0')}에 켜짐';
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Text('태블릿 앱 버전', style: TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: () => setState(() => _future = _load()),
+                  child: const Text('새로 보기'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            if (snap.connectionState != ConnectionState.done)
+              const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+            else if (snap.hasError)
+              Text('읽지 못했어요. Firestore 규칙(배포.bat 5번)을 확인해 주세요.',
+                  style: TextStyle(color: Colors.red.shade700))
+            else if (rows.isEmpty)
+              const Text('아직 알려 온 태블릿이 없어요. 고도리 앱(APK)으로 로그인한 태블릿이 여기에 나와요.',
+                  style: TextStyle(color: Colors.black54))
+            else ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final r in rows)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: old.contains(r.room) ? const Color(0xFFFDECEC) : const Color(0xFFF5F6F8),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '${r.room == 0 ? '관리자 패드' : '${r.room}번 방'}  ${r.name}+${r.code}${when(r.at)}',
+                        style: TextStyle(
+                          color: old.contains(r.room) ? Colors.red.shade800 : Colors.black87,
+                          fontWeight: old.contains(r.room) ? FontWeight.w600 : FontWeight.normal,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                old.isEmpty
+                    ? '모든 태블릿이 같은 버전이에요.'
+                    : '빨간 방은 예전 버전이에요. 그 태블릿에서 로고를 빠르게 10번 누르고 PIN을 넣은 뒤 [새 버전 설치]를 눌러 주세요.',
+                style: const TextStyle(color: Colors.black54, height: 1.45),
+              ),
+            ],
+          ],
+        );
+      },
     );
   }
 }

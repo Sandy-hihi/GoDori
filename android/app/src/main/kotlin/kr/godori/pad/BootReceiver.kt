@@ -19,6 +19,12 @@ import android.util.Log
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
+        // 158차: 직원 메뉴에서 새 버전을 설치하면 안드로이드가 앱을 끔 → 설치가 끝나면 다시 띄움
+        //   (자동 실행 설정과 상관없이. '다른 앱 위에 표시'가 허용 안 된 태블릿은 막힐 수 있음 → 설치 화면의 '열기'로)
+        if (action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            launch(context)
+            return
+        }
         if (action != Intent.ACTION_BOOT_COMPLETED &&
             action != "android.intent.action.QUICKBOOT_POWERON" &&
             action != "com.htc.intent.action.QUICKBOOT_POWERON"
@@ -27,6 +33,10 @@ class BootReceiver : BroadcastReceiver() {
         if (context.packageName.endsWith(".test")) return
         // 142차: 관리자 웹 '매장 설정 > 태블릿 자동 실행'을 켠 매장만 (기본 꺼짐 — 패드가 로그인해 있을 때 받아 저장해 둔 값)
         if (!DeviceSettings.autoLaunch(context)) return
+        launch(context)
+    }
+
+    private fun launch(context: Context) {
         val launch = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         }
