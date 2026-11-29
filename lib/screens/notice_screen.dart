@@ -32,6 +32,8 @@ class NoticeScreen extends StatelessWidget {
 /// items: [{type: 'text'|'image', title, content}] (image면 content가 사진 주소)
 /// 132차: 넓은 화면(폭 1000 이상)에 글이 2개 이상이면 왼쪽 제목 목록 + 오른쪽 크게 보기(오른쪽 빈 공간 없앰),
 ///   글이 하나면 화면 폭에 맞춰 크게, 좁은 화면은 예전처럼 카드 목록
+/// 155차: 크게 보기는 스크롤 없이 한 화면에 — 카드가 남은 높이를 꽉 채우고
+///   사진은 그 안에 통째로(비율 유지), 글은 길면 글자 크기를 줄여서 다 보이게
 class PadPostList extends StatefulWidget {
   final String docId;
   final IconData icon;
@@ -79,15 +81,20 @@ class _PadPostListState extends State<PadPostList> {
               itemCount: posts.length,
               itemBuilder: (context, index) => Padding(
                 padding: const EdgeInsets.only(bottom: 18),
-                child: _PostCard(item: posts[index], icon: widget.icon, accent: widget.accent),
+                child: _PostCard(
+                  item: posts[index],
+                  icon: widget.icon,
+                  accent: widget.accent,
+                  maxImageHeight: box.maxHeight.isFinite ? box.maxHeight * 0.65 : null,
+                ),
               ),
             );
           }
           // 글이 하나: 화면 폭에 맞춰 크게
           if (posts.length == 1) {
-            return SingleChildScrollView(
+            return Padding(
               padding: const EdgeInsets.fromLTRB(32, 0, 32, 32),
-              child: _PostCard(item: posts.first, icon: widget.icon, accent: widget.accent, large: true),
+              child: _PostCard(item: posts.first, icon: widget.icon, accent: widget.accent, large: true, fill: true),
             );
           }
           // 넓은 화면 + 여러 개: 왼쪽 제목 목록 + 오른쪽 크게 보기
@@ -114,9 +121,13 @@ class _PadPostListState extends State<PadPostList> {
                 ),
                 const SizedBox(width: 24),
                 Expanded(
-                  child: SingleChildScrollView(
-                    key: ValueKey(_selected), // 고르면 맨 위부터
-                    child: _PostCard(item: posts[_selected], icon: widget.icon, accent: widget.accent, large: true),
+                  child: _PostCard(
+                    key: ValueKey(_selected),
+                    item: posts[_selected],
+                    icon: widget.icon,
+                    accent: widget.accent,
+                    large: true,
+                    fill: true,
                   ),
                 ),
               ],
@@ -200,7 +211,17 @@ class _PostCard extends StatelessWidget {
   final IconData icon;
   final Color accent;
   final bool large; // 132차: 오른쪽 크게 보기 — 글자 조금 크게
-  const _PostCard({required this.item, required this.icon, required this.accent, this.large = false});
+  final bool fill; // 155차: 남은 높이를 꽉 채우고 내용을 그 안에 다 넣음(스크롤 없음)
+  final double? maxImageHeight; // 155차: 좁은 화면 목록 — 사진이 화면보다 길어지지 않게
+  const _PostCard({
+    super.key,
+    required this.item,
+    required this.icon,
+    required this.accent,
+    this.large = false,
+    this.fill = false,
+    this.maxImageHeight,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -209,10 +230,54 @@ class _PostCard extends StatelessWidget {
     final title = GuestLanguage.instance.translateExact(guestField(context, item, 'title').toString());
     final content = (guestField(context, item, 'content')).toString();
 
+    final textStyle = TextStyle(fontSize: large ? 19 : 17, height: 1.75, color: kBody);
+
+    Widget image({double? maxHeight}) => ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: AppNetworkImage(
+            imageUrl: content,
+            width: double.infinity,
+            height: maxHeight,
+            fit: BoxFit.contain,
+            placeholder: (context, url) => const SizedBox(
+              height: 200,
+              child: Center(child: CircularProgressIndicator(color: kOrange)),
+            ),
+            errorWidget: (c, u, e) => const SizedBox(
+              height: 160,
+              child: Center(child: Icon(Icons.broken_image_outlined, size: 48, color: kMuted)),
+            ),
+          ),
+        );
+
+    Widget body;
+    if (fill) {
+      // 남은 높이 안에 다 들어가게: 사진은 통째로, 글은 넘치면 글자를 줄임
+      body = Expanded(
+        child: LayoutBuilder(builder: (context, c) {
+          if (isImage) {
+            return Center(child: image(maxHeight: c.maxHeight));
+          }
+          return FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.topLeft,
+            child: SizedBox(width: c.maxWidth, child: GuestText(content, style: textStyle)),
+          );
+        }),
+      );
+    } else if (isImage) {
+      body = maxImageHeight == null
+          ? image()
+          : ConstrainedBox(constraints: BoxConstraints(maxHeight: maxImageHeight!), child: image());
+    } else {
+      body = GuestText(content, style: textStyle);
+    }
+
     return HomeCard(
       padding: const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: fill ? MainAxisSize.max : MainAxisSize.min,
         children: [
           Row(
             children: [
@@ -230,25 +295,7 @@ class _PostCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          if (isImage)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: AppNetworkImage(
-                imageUrl: content,
-                width: double.infinity,
-                fit: BoxFit.contain,
-                placeholder: (context, url) => const SizedBox(
-                  height: 200,
-                  child: Center(child: CircularProgressIndicator(color: kOrange)),
-                ),
-                errorWidget: (c, u, e) => const SizedBox(
-                  height: 160,
-                  child: Center(child: Icon(Icons.broken_image_outlined, size: 48, color: kMuted)),
-                ),
-              ),
-            )
-          else
-            GuestText(content, style: TextStyle(fontSize: large ? 19 : 17, height: 1.75, color: kBody)),
+          body,
         ],
       ),
     );

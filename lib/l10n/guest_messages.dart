@@ -104,6 +104,16 @@ const guestMessages = <String, List<String>> {
     "仅限2人",
     "2人専用"
   ],
+  "추천 인원": [
+    "Best with",
+    "推荐人数",
+    "おすすめ人数"
+  ],
+  "가능 인원": [
+    "Players",
+    "可玩人数",
+    "プレイ人数"
+  ],
   "장르": [
     "Genre",
     "类型",

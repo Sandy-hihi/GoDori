@@ -13,7 +13,8 @@ class MainActivity : FlutterActivity() {
     //   같은 코드로 만드는 재고 앱(kr.godori.stock, 직원 휴대폰)은 그대로 (화면이 저절로 꺼짐)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (packageName == "kr.godori.pad") {
+        // 156차: 성능 시험 앱(kr.godori.pad.test)도 매장 태블릿처럼 화면을 켜 둠
+        if (packageName == "kr.godori.pad" || packageName == "kr.godori.pad.test") {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }

@@ -23,6 +23,8 @@ class BootReceiver : BroadcastReceiver() {
             action != "android.intent.action.QUICKBOOT_POWERON" &&
             action != "com.htc.intent.action.QUICKBOOT_POWERON"
         ) return
+        // 156차: 성능 시험 앱은 태블릿이 켜질 때 띄우지 않음 (매장용 고도리와 둘이 같이 뜨지 않게)
+        if (context.packageName.endsWith(".test")) return
         // 142차: 관리자 웹 '매장 설정 > 태블릿 자동 실행'을 켠 매장만 (기본 꺼짐 — 패드가 로그인해 있을 때 받아 저장해 둔 값)
         if (!DeviceSettings.autoLaunch(context)) return
         val launch = Intent(context, MainActivity::class.java).apply {
