@@ -221,6 +221,15 @@ function getHandle() {
       shared: createSharedVideos(db),
       intros: createIntroVideos(db),
       stats: createVideoStats(db),
+      // 157차: 목차 제목 번역 (자동 번역과 같은 Google 번역, 바뀐 제목만 — 목차 하나에 보통 100자 안팎)
+      translator: TRANSLATE_ENABLED
+        ? createGoogleTranslator({
+            getAccessToken: async () => {
+              const { applicationDefault } = require('firebase-admin/app');
+              return (await applicationDefault().getAccessToken()).access_token;
+            },
+          })
+        : null,
     }),
   });
   return handle;

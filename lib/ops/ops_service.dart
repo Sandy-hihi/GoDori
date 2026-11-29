@@ -237,6 +237,10 @@ class OpsService {
       _call('POST', '/api/ops/intro-video/delete', body: {'storeId': storeId});
 
   /// quality '1080' / '720' / 'all'
+  /// 157차: 공용 영상 목차 저장 (빈 목록 = 지우기) → { chapters, translated }
+  static Future<Map<String, dynamic>> saveSharedVideoChapters(String bggId, List<Map<String, dynamic>> chapters) =>
+      _call('POST', '/api/ops/shared-video/chapters', body: {'bggId': bggId, 'chapters': chapters});
+
   static Future<void> deleteSharedVideo(String bggId, {String quality = 'all'}) =>
       _call('POST', '/api/ops/shared-video/delete', body: {'bggId': bggId, 'quality': quality});
 }

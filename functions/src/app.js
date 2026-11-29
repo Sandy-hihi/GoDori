@@ -572,6 +572,7 @@ function createHandler({
       'POST /api/ops/shared-video/confirm': 'sharedConfirm',
       'POST /api/ops/shared-video/delete': 'sharedRemove',
       'POST /api/ops/shared-video/move-store': 'moveStoreToShared', // 93차: 매장 영상 → 공용 { storeId, dryRun }
+      'POST /api/ops/shared-video/chapters': 'sharedChapters', // 157차: 목차 { bggId, chapters }
     };
     const sharedFn = sharedRoutes[`${req.method} ${path}`];
     if (sharedFn) {
@@ -684,6 +685,7 @@ function createHandler({
       '/api/video/upload-url': 'uploadUrl',
       '/api/video/confirm': 'confirm',
       '/api/video/delete': 'remove',
+      '/api/video/chapters': 'setChapters', // 157차: 매장 영상 목차 { gameId, chapters }
     };
     if (routes[path] && req.method === 'POST') {
       const user = await requireAdmin(req);

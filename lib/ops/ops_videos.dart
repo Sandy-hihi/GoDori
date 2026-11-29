@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../services/rule_video_service.dart' show RuleVideoChapter;
 import '../utils/mp4_info.dart';
+import '../widgets/rule_video_chapters_editor.dart';
 import '../widgets/game_admin/game_form.dart' show pickVideoFile, ruleVideoMaxBytes, PickedVideo;
 import 'ops_service.dart';
 
@@ -222,6 +224,20 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
     }
   }
 
+  // 157차: 목차 (손님 패드 재생바 구간 표시)
+  Future<void> _editChapters(Map<String, dynamic> v) async {
+    final bggId = v['bggId'].toString();
+    final x = v['q1080'] is Map ? v['q1080'] : v['q720'];
+    final saved = await showRuleVideoChaptersEditor(
+      context,
+      title: (v['title'] ?? '').toString().isEmpty ? 'BGG #$bggId' : v['title'].toString(),
+      current: RuleVideoChapter.listFrom(v['chapters']),
+      durationSec: x is Map ? (x['durationSec'] as num?)?.toDouble() : null,
+      save: (chapters) => OpsService.saveSharedVideoChapters(bggId, chapters),
+    );
+    if (saved) await _load();
+  }
+
   String _mb(num? bytes) => '${((bytes ?? 0) / 1048576).toStringAsFixed(0)}MB';
 
   String _qualityText(Map<String, dynamic> v, String q) {
@@ -342,11 +358,17 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
               for (final v in _videos)
                 ListTile(
                   title: Text("${(v['title'] ?? '').toString().isEmpty ? '(이름 없음)' : v['title']}  ·  BGG #${v['bggId']}"),
-                  subtitle: Text('${_qualityText(v, '1080')}   /   ${_qualityText(v, '720')}'),
+                  subtitle: Text('${_qualityText(v, '1080')}   /   ${_qualityText(v, '720')}'
+                      '${v['chapters'] is List && (v['chapters'] as List).isNotEmpty ? '   /   목차 ${(v['chapters'] as List).length}개' : ''}'),
                   trailing: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
                     _uploadButton(v['bggId'].toString(), (v['title'] ?? '').toString(), '1080', label: '1080p 바꾸기'),
                     _uploadButton(v['bggId'].toString(), (v['title'] ?? '').toString(), '720',
                         label: v['q720'] is Map ? '720p 바꾸기' : '720p 올리기'),
+                    TextButton.icon(
+                      onPressed: _busyKey != null ? null : () => _editChapters(v),
+                      icon: const Icon(Icons.format_list_numbered, size: 18),
+                      label: Text(v['chapters'] is List && (v['chapters'] as List).isNotEmpty ? '목차 고치기' : '목차 넣기'),
+                    ),
                     IconButton(
                       tooltip: '지우기',
                       icon: const Icon(Icons.delete_outline, color: Color(0xFFD64545)),

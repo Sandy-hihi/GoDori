@@ -1940,5 +1940,76 @@ const guestMessages = <String, List<String>> {
     "Your sign-in has expired. Please sign in again.",
     "登录已过期。请重新登录。",
     "ログインの有効期限が切れました。もう一度ログインしてください。"
+  ],
+  // 157차: 룰 영상 재생 화면 (목차 + 예전부터 있던 버튼·안내)
+  "목차": [
+    "Chapters",
+    "目录",
+    "目次"
+  ],
+  "재생 속도": [
+    "Playback speed",
+    "播放速度",
+    "再生速度"
+  ],
+  "1x (보통)": [
+    "1x (Normal)",
+    "1x（正常）",
+    "1x（標準）"
+  ],
+  "유튜브 영상으로 보기": [
+    "Watch on YouTube",
+    "在YouTube观看",
+    "YouTubeで見る"
+  ],
+  "직원에게 설명을 요청해 주세요.": [
+    "Please ask our staff to explain the rules.",
+    "请让工作人员为您讲解规则。",
+    "スタッフにルール説明をお申し付けください。"
+  ],
+  "영상을 재생하지 못했어요.": [
+    "The video couldn't be played.",
+    "无法播放视频。",
+    "動画を再生できませんでした。"
+  ],
+  "화질을 바꾸지 못했어요": [
+    "Couldn't change the video quality",
+    "无法切换画质",
+    "画質を変更できませんでした"
+  ],
+  "인터넷이 느려서 720p로 바꿨어요": [
+    "Slow connection — switched to 720p",
+    "网络较慢，已切换为720p",
+    "通信が遅いため720pに切り替えました"
+  ],
+  "1080p로 바꿨어요": [
+    "Switched to 1080p",
+    "已切换为1080p",
+    "1080pに切り替えました"
+  ],
+  "720p로 바꿨어요": [
+    "Switched to 720p",
+    "已切换为720p",
+    "720pに切り替えました"
+  ],
+  "등록된 룰 영상이 없어요.": [
+    "No rules video is available.",
+    "暂无规则视频。",
+    "ルール動画が登録されていません。"
+  ],
+  "등록된 룰 영상이 없어요. 직원에게 설명을 요청해 주세요.": [
+    "No rules video is available. Please ask our staff to explain the rules.",
+    "暂无规则视频。请让工作人员为您讲解规则。",
+    "ルール動画が登録されていません。スタッフにルール説明をお申し付けください。"
+  ],
+  "영상을 열 수 없어요. 직원에게 알려 주세요.": [
+    "The video couldn't be opened. Please let our staff know.",
+    "无法打开视频。请告知工作人员。",
+    "動画を開けませんでした。スタッフにお知らせください。"
+  ],
+  "재생 속도 보통(1배)": [
+    "Playback speed: Normal (1x)",
+    "播放速度：正常（1倍）",
+    "再生速度：標準（1倍）"
   ]
 };

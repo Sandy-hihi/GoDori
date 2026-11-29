@@ -25,6 +25,12 @@
 //   POST /api/ops/intro-video/upload-url { storeId, size, contentType } · confirm { storeId, key, meta } · delete { storeId }
 //   GET  /api/ops/intro-video/list  (운영자, app.js opsRoute)
 //
+// 157차 목차(재생바 타임스탬프): 영상마다 [{ t: 초, title, tr: { en, zh, ja } }] — 재생바에 표시·눌러서 이동
+//   매장 영상 games/{id}.ruleVideo.chapters, 공용 영상 shared/ruleVideos.videos[BGG].chapters (서버만 씀)
+//   POST /api/video/chapters (관리자) { gameId, chapters: [{ t, title }] }  · POST /api/ops/shared-video/chapters (운영자) { bggId, chapters }
+//   저장할 때 제목을 영어·중국어·일본어로 자동 번역(tr, 바뀐 제목만 — translator 없거나 실패하면 번역 없이 저장 → 패드는 한국어)
+//   play-url 응답에 chapters를 같이 줌 (따로 읽기 없음)
+//
 // 영상 규격(41차): 1080p 30fps H.264 + AAC, MP4. 720p 파일은 선택(있으면 패드가 버퍼링 때 720p로 바꿔 틂).
 // R2 설정이 없으면(아직 Cloudflare 연결 전) 모든 영상 API가 503 R2_NOT_CONNECTED.
 
@@ -40,6 +46,15 @@ const INTRO_MAX_BYTES = 50 * 1024 * 1024; // 10초 1080p면 보통 5~15MB
 const INTRO_MIN_SEC = 3;
 const INTRO_MAX_SEC = 10;
 const INTRO_SLACK_SEC = 0.5; // 인코딩하면 길이가 조금씩 달라져서 앞뒤 0.5초는 봐 줌
+
+const MAX_CHAPTERS = 30;
+const CHAPTER_TITLE_MAX = 40;
+const CHAPTER_LANGS = [['en', 'en'], ['zh', 'zh-CN'], ['ja', 'ja']]; // translate.js LANGS와 같게
+
+function fmtSec(sec) {
+  const s = Math.floor(sec);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
 
 function httpError(status, code, message) {
   const e = new Error(message);
@@ -75,6 +90,32 @@ function bggIdOf(game) {
   return BGG_ID_RE.test(id) ? id : null;
 }
 
+// 157차: 목차 검사 → [{ t, title }] 시간 순 (빈 배열 = 목차 지우기). durationSec가 있으면 영상 길이 안쪽만
+function cleanChapters(v, durationSec) {
+  if (v == null) return [];
+  if (!Array.isArray(v)) throw httpError(400, 'INVALID_CHAPTERS', '목차 형식이 올바르지 않아요.');
+  if (v.length > MAX_CHAPTERS) throw httpError(400, 'TOO_MANY_CHAPTERS', `목차는 ${MAX_CHAPTERS}개까지 넣을 수 있어요.`);
+  const out = [];
+  for (const c of v) {
+    const t = Number(c && c.t);
+    const title = String((c && c.title) == null ? '' : c.title).replace(/\s+/g, ' ').trim();
+    if (!Number.isFinite(t) || t < 0 || t > 24 * 3600) throw httpError(400, 'INVALID_CHAPTERS', '목차 시간이 올바르지 않아요.');
+    if (!title) throw httpError(400, 'INVALID_CHAPTERS', `${fmtSec(t)} 목차의 제목이 비어 있어요.`);
+    if (title.length > CHAPTER_TITLE_MAX) {
+      throw httpError(400, 'INVALID_CHAPTERS', `목차 제목은 ${CHAPTER_TITLE_MAX}자까지예요. (${fmtSec(t)} ${title.slice(0, 10)}…)`);
+    }
+    if (durationSec && t >= durationSec) {
+      throw httpError(400, 'CHAPTER_AFTER_END', `${fmtSec(t)} 목차가 영상 길이(${fmtSec(durationSec)})보다 뒤예요.`);
+    }
+    out.push({ t: Math.round(t * 10) / 10, title });
+  }
+  out.sort((a, b) => a.t - b.t);
+  for (let i = 1; i < out.length; i++) {
+    if (out[i].t === out[i - 1].t) throw httpError(400, 'INVALID_CHAPTERS', `${fmtSec(out[i].t)} 목차가 두 번 있어요.`);
+  }
+  return out;
+}
+
 const num = (v, max) => {
   const n = Number(v);
   return Number.isFinite(n) && n > 0 && n <= max ? n : null;
@@ -90,8 +131,9 @@ const num = (v, max) => {
  *          { get(bggId) -> { title, q1080?, q720? }|null, set(bggId, 'q1080'|'q720', info|null, title), list() -> { <bggId>: entry } }
  * intros:  매장 인트로 영상 기록 (146차, 없으면 인트로 안 씀)
  *          { get(storeId) -> info|null, set(storeId, info|null), list() -> { <storeId>: info } }
+ * translator: 157차 목차 제목 번역 async (texts[], target) => texts[] (translate.js createGoogleTranslator, 없으면 번역 안 함)
  */
-function createVideoApi({ storage, games, shared = null, intros = null, stats = null, now = () => Date.now() }) {
+function createVideoApi({ storage, games, shared = null, intros = null, stats = null, translator = null, now = () => Date.now() }) {
   function needStorage() {
     if (!storage) throw httpError(503, 'R2_NOT_CONNECTED', '영상 저장소(Cloudflare R2)가 아직 연결되지 않았어요.');
   }
@@ -218,6 +260,10 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
       }
       if (key) await storage.remove(key).catch((e) => console.warn('[영상] 파일 삭제 실패', key, e && e.message));
     }
+    // 157차: 영상을 다 지우면 목차도
+    if (game && rv.chapters && !QUALITIES.some((q) => rv[`q${q}`] && !fields.includes(`q${q}`))) {
+      await games.setRuleVideo(storeId, gameId, 'chapters', null);
+    }
     return { ok: true };
   }
 
@@ -241,6 +287,9 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
       }
     }
     if (!out.q1080 && !out.q720) throw httpError(404, 'NO_VIDEO', '등록된 룰 영상이 없어요.');
+    // 157차: 목차 (재생바 표시) — 영상 기록에 같이 있어서 따로 안 읽음
+    const ch = chaptersOut(rv.chapters);
+    if (ch.length) out.chapters = ch;
     // 146차: 매장 인트로 영상 (있으면 패드가 룰 영상 앞에 틂). 기록을 못 읽어도 룰 영상은 그대로
     let introBytes = 0;
     if (intros) {
@@ -263,6 +312,87 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
       }
     }
     return out;
+  }
+
+  // ── 157차 목차 ──
+
+  // 저장된 목차 → 응답용 (모양이 이상한 건 뺌)
+  function chaptersOut(v) {
+    if (!Array.isArray(v)) return [];
+    return v
+      .filter((c) => c && Number.isFinite(Number(c.t)) && typeof c.title === 'string' && c.title)
+      .map((c) => {
+        const o = { t: Number(c.t), title: c.title };
+        if (c.tr && typeof c.tr === 'object') {
+          const tr = {};
+          for (const [code] of CHAPTER_LANGS) if (typeof c.tr[code] === 'string' && c.tr[code]) tr[code] = c.tr[code];
+          if (Object.keys(tr).length) o.tr = tr;
+        }
+        return o;
+      });
+  }
+
+  // 제목 번역 붙이기 — 예전 목차에 같은 제목의 번역이 있으면 그대로 씀(번역 글자 수 아낌)
+  async function withTranslations(list, old) {
+    const prev = new Map(chaptersOut(old).filter((c) => c.tr).map((c) => [c.title, c.tr]));
+    const need = [...new Set(list.map((c) => c.title).filter((t) => !prev.has(t)))];
+    const got = new Map();
+    let translated = true;
+    if (need.length) {
+      if (!translator) {
+        translated = false;
+      } else {
+        try {
+          for (const [code, target] of CHAPTER_LANGS) {
+            const res = await translator(need, target);
+            need.forEach((t, i) => {
+              const m = got.get(t) || {};
+              const v = String((res && res[i]) || '').trim().slice(0, 100);
+              if (v) m[code] = v;
+              got.set(t, m);
+            });
+          }
+        } catch (e) {
+          console.warn('[목차] 번역 실패', e && e.message);
+          translated = false;
+        }
+      }
+    }
+    const chapters = list.map((c) => {
+      const tr = prev.get(c.title) || got.get(c.title);
+      return tr && Object.keys(tr).length ? { ...c, tr } : c;
+    });
+    return { chapters, translated };
+  }
+
+  const durationOf = (rv) => {
+    const v = (rv && (rv.q1080 || rv.q720)) || {};
+    return Number(v.durationSec) > 0 ? Number(v.durationSec) : null;
+  };
+
+  // 매장 영상 목차 (관리자) { gameId, chapters } — chapters가 비면 목차 지움
+  async function setChapters(body, storeId) {
+    needStore(storeId);
+    const gameId = cleanGameId(body.gameId);
+    const game = await needGame(storeId, gameId);
+    const rv = game.ruleVideo || {};
+    if (!rv.q1080 && !rv.q720) {
+      throw httpError(404, 'NO_VIDEO', '이 게임에 매장이 올린 룰 영상이 없어요. 영상을 먼저 올려 주세요.');
+    }
+    const { chapters, translated } = await withTranslations(cleanChapters(body.chapters, durationOf(rv)), rv.chapters);
+    await games.setRuleVideo(storeId, gameId, 'chapters', chapters.length ? chapters : null);
+    return { chapters, translated };
+  }
+
+  // 공용 영상 목차 (운영자) { bggId, chapters }
+  async function sharedChapters(body) {
+    needShared();
+    const bggId = cleanBggId(body.bggId);
+    const entry = await shared.get(bggId);
+    if (!entry || (!entry.q1080 && !entry.q720)) throw httpError(404, 'NO_VIDEO', '이 BGG 번호의 공용 영상이 없어요.');
+    const { chapters, translated } = await withTranslations(cleanChapters(body.chapters, durationOf(entry)), entry.chapters);
+    await shared.set(bggId, 'chapters', chapters.length ? chapters : null);
+    return { chapters, translated };
   }
 
   // 저장 정보 { q1080, q720 } → 재생 주소를 out에 넣음
@@ -336,6 +466,8 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
           bytes += Number(v.sizeBytes || 0);
         }
       }
+      const ch = chaptersOut(e && e.chapters); // 157차
+      if (ch.length) item.chapters = ch;
       if (item.q1080 || item.q720) out.push(item);
     }
     out.sort((a, b) => a.title.localeCompare(b.title) || a.bggId.localeCompare(b.bggId));
@@ -442,6 +574,10 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
             await stats.recordRemove(storeId, Number(rv[f].sizeBytes || 0)).catch((e) => console.warn('[영상] 용량 기록 실패', e && e.message));
           }
         }
+        if (Array.isArray(rv.chapters) && rv.chapters.length) { // 157차: 목차도 같이
+          await shared.set(bggId, 'chapters', rv.chapters);
+          await games.setRuleVideo(storeId, g.id, 'chapters', null);
+        }
       }
       moved.push(item);
     }
@@ -449,7 +585,7 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
   }
 
   return { uploadUrl, confirm, remove, playUrl, sharedUploadUrl, sharedConfirm, sharedRemove, sharedList, moveStoreToShared,
-    introUploadUrl, introConfirm, introRemove, introList };
+    introUploadUrl, introConfirm, introRemove, introList, setChapters, sharedChapters };
 }
 
 // 메모리 인트로 기록 (테스트·로컬 개발용) — Firestore 쪽은 index.js createIntroVideos
@@ -481,4 +617,4 @@ function createMemorySharedVideos() {
   };
 }
 
-module.exports = { createVideoApi, createMemorySharedVideos, createMemoryIntroVideos, INTRO_PREFIX, INTRO_MAX_BYTES, MAX_BYTES, PLAY_EXPIRES, UPLOAD_EXPIRES, SHARED_PREFIX };
+module.exports = { createVideoApi, cleanChapters, MAX_CHAPTERS, createMemorySharedVideos, createMemoryIntroVideos, INTRO_PREFIX, INTRO_MAX_BYTES, MAX_BYTES, PLAY_EXPIRES, UPLOAD_EXPIRES, SHARED_PREFIX };

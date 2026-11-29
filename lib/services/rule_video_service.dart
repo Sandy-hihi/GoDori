@@ -21,12 +21,104 @@ class RuleVideoException implements Exception {
   String toString() => message;
 }
 
+/// 157차: 룰 영상 목차 하나 (재생바에 표시, 누르면 그 시간으로)
+/// 서버 저장 모양 { t: 초, title: 한국어 제목, tr: { en, zh, ja } } — tr은 저장할 때 서버가 자동 번역
+class RuleVideoChapter {
+  final Duration at;
+  final String title;
+  final Map<String, String> tr;
+  const RuleVideoChapter(this.at, this.title, [this.tr = const {}]);
+
+  /// 손님이 고른 언어의 제목 (번역이 없으면 한국어)
+  String label(String code) {
+    final v = tr[code];
+    return v != null && v.isNotEmpty ? v : title;
+  }
+
+  static List<RuleVideoChapter> listFrom(dynamic v) {
+    if (v is! List) return const [];
+    final out = <RuleVideoChapter>[];
+    for (final c in v) {
+      if (c is! Map) continue;
+      final t = c['t'];
+      final title = (c['title'] ?? '').toString().trim();
+      if (t is! num || t < 0 || title.isEmpty) continue;
+      final tr = <String, String>{};
+      final m = c['tr'];
+      if (m is Map) {
+        for (final e in m.entries) {
+          if (e.value is String && (e.value as String).isNotEmpty) tr[e.key.toString()] = e.value as String;
+        }
+      }
+      out.add(RuleVideoChapter(Duration(milliseconds: (t * 1000).round()), title, tr));
+    }
+    out.sort((a, b) => a.at.compareTo(b.at));
+    return out;
+  }
+
+  /// '1:05', 한 시간 넘으면 '1:02:03'
+  static String fmt(Duration d) {
+    final h = d.inHours;
+    final m = d.inMinutes % 60;
+    final s = d.inSeconds % 60;
+    final ss = s.toString().padLeft(2, '0');
+    return h > 0 ? '$h:${m.toString().padLeft(2, '0')}:$ss' : '${d.inMinutes}:$ss';
+  }
+
+  /// 목차 글 → 저장할 목록. 한 줄에 하나: "0:00 준비하기", "1:25 - 게임 진행", "1:02:03 점수 계산"
+  /// (유튜브 설명란 목차와 같은 모양). 빈 줄·'#'로 시작하는 줄은 건너뜀. errors가 비어야 저장
+  static ({List<Map<String, dynamic>> chapters, List<String> errors}) parseText(String text) {
+    final chapters = <Map<String, dynamic>>[];
+    final errors = <String>[];
+    final re = RegExp(r'^\[?(\d{1,2}(?::\d{1,2}){1,2})\]?\s*[-–—·.:)|]?\s*(.*)$');
+    final lines = text.split(RegExp(r'\r?\n'));
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i].trim();
+      if (line.isEmpty || line.startsWith('#')) continue;
+      final m = re.firstMatch(line);
+      if (m == null) {
+        errors.add('${i + 1}번째 줄: 맨 앞에 시간(예: 1:25)을 적어 주세요.');
+        continue;
+      }
+      final parts = m.group(1)!.split(':').map(int.parse).toList();
+      if (parts.skip(1).any((n) => n > 59)) {
+        errors.add('${i + 1}번째 줄: 분·초는 59까지예요.');
+        continue;
+      }
+      final sec = parts.length == 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts[0] * 60 + parts[1];
+      final title = m.group(2)!.trim();
+      if (title.isEmpty) {
+        errors.add('${i + 1}번째 줄: 시간 뒤에 제목을 적어 주세요.');
+        continue;
+      }
+      if (title.length > 40) {
+        errors.add('${i + 1}번째 줄: 제목은 40자까지예요.');
+        continue;
+      }
+      if (chapters.any((c) => c['t'] == sec)) {
+        errors.add('${i + 1}번째 줄: 같은 시간이 두 번 있어요.');
+        continue;
+      }
+      chapters.add({'t': sec, 'title': title});
+    }
+    if (chapters.length > 30) errors.add('목차는 30개까지 넣을 수 있어요.');
+    chapters.sort((a, b) => (a['t'] as int).compareTo(b['t'] as int));
+    return (chapters: chapters, errors: errors);
+  }
+
+  /// 저장된 목차 → 고치기 창에 넣을 글
+  static String toText(List<RuleVideoChapter> list) =>
+      list.map((c) => '${fmt(c.at)} ${c.title}').join('\n');
+}
+
 /// 재생 주소 묶음
 class RuleVideoUrls {
   final Map<String, String> urls; // '1080' / '720' → 주소
   /// 146차: 매장 인트로 영상 주소 (운영자가 올린 3~10초 영상, 없으면 null) — 룰 영상 앞에 먼저 틂
   final String? introUrl;
-  RuleVideoUrls(this.urls, {this.introUrl});
+  /// 157차: 목차 (없으면 빈 목록)
+  final List<RuleVideoChapter> chapters;
+  RuleVideoUrls(this.urls, {this.introUrl, this.chapters = const []});
   bool has(String q) => urls.containsKey(q);
 }
 
@@ -47,6 +139,12 @@ class RuleVideoService {
   }
 
   static bool hasVideo(Map<String, dynamic> game) => videosOf(game).isNotEmpty;
+
+  /// 157차: 매장 영상의 목차 (games.ruleVideo.chapters)
+  static List<RuleVideoChapter> chaptersOf(Map<String, dynamic> game) {
+    final rv = game['ruleVideo'];
+    return rv is Map ? RuleVideoChapter.listFrom(rv['chapters']) : const [];
+  }
 
   static String _origin() {
     final base = Uri.base;
@@ -109,7 +207,7 @@ class RuleVideoService {
     if (urls.isEmpty) throw RuleVideoException('등록된 룰 영상이 없어요.', 'NO_VIDEO');
     final intro = body['intro'];
     final introUrl = intro is Map && intro['url'] is String ? intro['url'] as String : null;
-    return RuleVideoUrls(urls, introUrl: introUrl);
+    return RuleVideoUrls(urls, introUrl: introUrl, chapters: RuleVideoChapter.listFrom(body['chapters']));
   }
 
   // ── 관리자 웹 ──
@@ -143,6 +241,10 @@ class RuleVideoService {
     });
     return Map<String, dynamic>.from((done['video'] as Map?) ?? {});
   }
+
+  /// 157차: 매장 영상 목차 저장 (빈 목록 = 지우기). → { chapters, translated }
+  static Future<Map<String, dynamic>> saveChapters(String gameId, List<Map<String, dynamic>> chapters) =>
+      _call('POST', '/api/video/chapters', body: {'gameId': gameId, 'chapters': chapters});
 
   /// 영상 지우기. quality: '1080' / '720' / 'all'
   static Future<void> remove(String gameId, {String quality = 'all'}) async {

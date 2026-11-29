@@ -25,6 +25,10 @@ import 'package:boardpad/widgets/pad_idle_home.dart';
 ///  → 인트로를 먼저 틀고, 그동안 룰 영상을 멈춘 채로 미리 열어 둠 → 인트로가 끝나는 순간 룰 영상 재생 (사이에 로딩 없음)
 ///  인트로가 안 열리면(6초) 바로 룰 영상. 인트로 중에는 재생 조작 버튼 없음(닫기만)
 ///
+/// 157차 목차: 서버가 재생 주소와 같이 목차(chapters)를 주면 재생바에 구간 표시(끊긴 선) + 지금 구간 이름(재생바 위)
+///  + '목차' 버튼(펼치는 메뉴, 누르면 그 시간으로). 제목은 손님 언어로 (서버가 저장할 때 번역해 둔 tr, 없으면 한국어)
+///  인트로는 목차 시간에 안 들어감 (룰 영상 자체 시간 기준)
+///
 /// 웹(크롬에서 패드 시험)에서는 영상이 HTML <video> 요소라서 그 위의 버튼·탭이 영상에 먹힘
 /// → 조작 영역을 PointerInterceptor로 감쌈 (안드로이드 앱에서는 아무 일도 안 함)
 
@@ -153,6 +157,10 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
   Completer<void>? _introDone;
   Timer? _introGuard; // 끝 알림이 안 와도 길이 + 4초 뒤엔 넘어감
 
+  // 157차: 목차
+  List<RuleVideoChapter> _chapters = const [];
+  bool _chapterMenuOpen = false;
+
   bool get _hasBoth => _urls.containsKey('1080') && _urls.containsKey('720');
 
   @override
@@ -168,6 +176,7 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
       if (widget.gameId != null) {
         final r = await RuleVideoService.playUrls(widget.gameId!);
         _urls = r.urls;
+        _chapters = r.chapters;
         _quality = await _initialQuality();
         // 146차: 인트로를 먼저 틀기 시작 (기다리지 않음 — 그동안 아래에서 룰 영상을 미리 엶)
         if (r.introUrl != null && mounted) intro = _playIntro(r.introUrl!);
@@ -412,7 +421,39 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
   }
 
   void _toggleSpeedMenu() {
-    setState(() => _speedMenuOpen = !_speedMenuOpen);
+    setState(() {
+      _speedMenuOpen = !_speedMenuOpen;
+      _chapterMenuOpen = false;
+    });
+    _poke();
+  }
+
+  // ── 157차 목차 ──
+
+  /// 지금 위치의 목차 번호 (첫 목차 전이면 -1)
+  int _chapterIndex(Duration pos) {
+    var i = -1;
+    for (var k = 0; k < _chapters.length; k++) {
+      if (_chapters[k].at <= pos + const Duration(milliseconds: 250)) i = k;
+    }
+    return i;
+  }
+
+  void _toggleChapterMenu() {
+    setState(() {
+      _chapterMenuOpen = !_chapterMenuOpen;
+      _speedMenuOpen = false;
+    });
+    _poke();
+  }
+
+  void _jumpToChapter(RuleVideoChapter ch) {
+    final c = _c;
+    if (c == null) return;
+    _graceUntil = DateTime.now().add(const Duration(seconds: 3));
+    c.seekTo(ch.at);
+    if (!c.value.isPlaying) c.play();
+    setState(() => _chapterMenuOpen = false);
     _poke();
   }
 
@@ -476,7 +517,7 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 3), () {
       // 배속 메뉴를 펼쳐 둔 동안은 숨기지 않음
-      if (mounted && !_speedMenuOpen && (_c?.value.isPlaying ?? false)) setState(() => _showControls = false);
+      if (mounted && !_speedMenuOpen && !_chapterMenuOpen && (_c?.value.isPlaying ?? false)) setState(() => _showControls = false);
     });
   }
 
@@ -675,7 +716,12 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
                   // 메뉴 바깥을 누르면 메뉴만 닫힘
-                  if (_speedMenuOpen) setState(() => _speedMenuOpen = false);
+                  if (_speedMenuOpen || _chapterMenuOpen) {
+                    setState(() {
+                      _speedMenuOpen = false;
+                      _chapterMenuOpen = false;
+                    });
+                  }
                   _poke();
                 },
                 onDoubleTapDown: (d) => _doubleTapAt = d.localPosition,
@@ -734,35 +780,35 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
                       colors: [Color(0xAA000000), Color(0x00000000)],
                     ),
                   ),
-                  child: Row(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      GuestText(_fmt(v.position), style: const TextStyle(color: Colors.white, fontSize: 14)),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: VideoProgressIndicator(
-                          c,
-                          allowScrubbing: true,
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          colors: const VideoProgressColors(
-                            playedColor: kOrange,
-                            bufferedColor: Color(0x66FFFFFF),
-                            backgroundColor: Color(0x33FFFFFF),
+                      if (_chapters.isNotEmpty) _currentChapterLine(v),
+                      Row(
+                        children: [
+                          GuestText(_fmt(v.position), style: const TextStyle(color: Colors.white, fontSize: 14)),
+                          const SizedBox(width: 12),
+                          Expanded(child: _progressBar(c, v)),
+                          const SizedBox(width: 12),
+                          GuestText(_fmt(v.duration), style: const TextStyle(color: Colors.white, fontSize: 14)),
+                          if (_hasBoth) ...[
+                            const SizedBox(width: 12),
+                            _qualityButton(),
+                          ],
+                          if (_chapters.isNotEmpty) ...[
+                            const SizedBox(width: 12),
+                            _chapterButton(),
+                          ],
+                          const SizedBox(width: 12),
+                          _speedButton(),
+                          const SizedBox(width: 8),
+                          _iconPill(
+                            _fullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
+                            _fullscreen ? '전체화면 끄기' : '전체화면',
+                            _toggleFullscreen,
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      GuestText(_fmt(v.duration), style: const TextStyle(color: Colors.white, fontSize: 14)),
-                      if (_hasBoth) ...[
-                        const SizedBox(width: 12),
-                        _qualityButton(),
-                      ],
-                      const SizedBox(width: 12),
-                      _speedButton(),
-                      const SizedBox(width: 8),
-                      _iconPill(
-                        _fullscreen ? Icons.fullscreen_exit_rounded : Icons.fullscreen_rounded,
-                        _fullscreen ? '전체화면 끄기' : '전체화면',
-                        _toggleFullscreen,
+                        ],
                       ),
                     ],
                   ),
@@ -772,8 +818,166 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
           ),
           // 배속 메뉴 (배속 버튼 바로 위, 오른쪽에 붙여서)
           if (_speedMenuOpen && _showControls)
-            Positioned(right: 64, bottom: 66, child: _speedMenu()),
+            Positioned(right: 64, bottom: _chapters.isNotEmpty ? 96 : 66, child: _speedMenu()),
+          // 157차: 목차 메뉴 (목차 버튼 위)
+          if (_chapterMenuOpen && _showControls)
+            Positioned(right: 140, bottom: 96, child: _chapterMenu(v)),
         ],
+    );
+  }
+
+  // 157차: 재생바 + 목차 구간 경계(끊긴 선). 경계는 누름이 통과해서 재생바 끌기는 그대로
+  Widget _progressBar(VideoPlayerController c, VideoPlayerValue v) {
+    final bar = VideoProgressIndicator(
+      c,
+      allowScrubbing: true,
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      colors: const VideoProgressColors(
+        playedColor: kOrange,
+        bufferedColor: Color(0x66FFFFFF),
+        backgroundColor: Color(0x33FFFFFF),
+      ),
+    );
+    final total = v.duration.inMilliseconds;
+    if (_chapters.isEmpty || total <= 0) return bar;
+    return LayoutBuilder(
+      builder: (context, box) => Stack(
+        clipBehavior: Clip.none,
+        children: [
+          bar,
+          for (final ch in _chapters)
+            if (ch.at > Duration.zero && ch.at.inMilliseconds < total)
+              Positioned(
+                left: box.maxWidth * ch.at.inMilliseconds / total - 1.5,
+                top: 8,
+                child: const IgnorePointer(
+                  child: SizedBox(width: 3, height: 8, child: ColoredBox(color: Color(0xE6000000))),
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  // 157차: 재생바 위 '지금 구간' 줄 (누르면 목차 메뉴)
+  Widget _currentChapterLine(VideoPlayerValue v) {
+    final i = _chapterIndex(v.position);
+    final code = GuestLanguage.instance.code;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: _toggleChapterMenu,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.bookmark_rounded, color: kOrange, size: 18),
+              const SizedBox(width: 6),
+              Text(i < 0 ? '${_chapters.length}' : '${i + 1}/${_chapters.length}',
+                  style: const TextStyle(color: Colors.white70, fontSize: 14, fontWeight: FontWeight.w700)),
+              const SizedBox(width: 8),
+              if (i >= 0)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 520),
+                  child: Text(_chapters[i].label(code),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800)),
+                )
+              else
+                const GuestText('목차', style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800)),
+              const Icon(Icons.chevron_right_rounded, color: Colors.white70, size: 20),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // 157차: 목차 버튼 (배속 버튼과 같은 모양)
+  Widget _chapterButton() {
+    return Material(
+      color: _chapterMenuOpen ? kOrange : Colors.black.withValues(alpha: 0.45),
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: _toggleChapterMenu,
+        child: const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.format_list_bulleted_rounded, color: Colors.white, size: 22),
+              SizedBox(width: 4),
+              GuestText('목차', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // 157차: 목차 메뉴 — 시간 + 제목, 지금 구간은 주황색. 많으면 스크롤
+  Widget _chapterMenu(VideoPlayerValue v) {
+    final cur = _chapterIndex(v.position);
+    final code = GuestLanguage.instance.code;
+    return Material(
+      color: const Color(0xEE202020),
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 260, maxWidth: 420, maxHeight: 360),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 6),
+              child: GuestText('목차', style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w700)),
+            ),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.only(bottom: 6),
+                children: [
+                  for (var k = 0; k < _chapters.length; k++)
+                    InkWell(
+                      onTap: () => _jumpToChapter(_chapters[k]),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 10, 20, 10),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 64,
+                              child: Text(RuleVideoChapter.fmt(_chapters[k].at),
+                                  style: TextStyle(
+                                    color: k == cur ? kOrange : Colors.white70,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                  )),
+                            ),
+                            Flexible(
+                              child: Text(_chapters[k].label(code),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: k == cur ? kOrange : Colors.white,
+                                    fontSize: 17,
+                                    fontWeight: k == cur ? FontWeight.w800 : FontWeight.w600,
+                                  )),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

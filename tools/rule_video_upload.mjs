@@ -7,6 +7,8 @@
 //   720p는 고른 1080p와 같은 버전만 짝으로 씀.
 // 짝짓기: 손님 패드와 같은 게임 목록(stores/<매장>/games)의 이름과 폴더 이름(띄어쓰기·기호 무시)으로 BGG 번호를 찾음.
 //   못 찾거나 헷갈리면 "룰 영상 게임 짝.txt"에 직접 적기.
+// 157차 목차: 게임 폴더(또는 영상결과물/완성본)에 "목차.txt"가 있으면 공용 영상 목차도 올림 (손님 패드 재생바 구간 표시)
+//   한 줄에 하나 "0:00 게임 소개" / "1:25 - 준비하기" (유튜브 설명란 목차 모양, '#' 줄은 메모). 서버 목차와 같으면 건너뜀
 // 서버: /api/ops/login → 커스텀 토큰 → Firebase ID 토큰 → /api/ops/shared-video/upload-url · R2 PUT · confirm
 import fs from 'node:fs';
 import path from 'node:path';
@@ -251,6 +253,36 @@ async function api(method, p, body) {
   });
 }
 
+// ── 157차 목차.txt ──
+const CHAPTER_FILE = '목차.txt';
+function chapterFileOf(gameDir) {
+  return [path.join(gameDir, CHAPTER_FILE), path.join(gameDir, '영상결과물', '완성본', CHAPTER_FILE)].find((f) => fs.existsSync(f)) || null;
+}
+// 앱 lib/services/rule_video_service.dart RuleVideoChapter.parseText 와 같은 규칙
+function parseChapters(text) {
+  const chapters = [];
+  const errors = [];
+  const re = /^\[?(\d{1,2}(?::\d{1,2}){1,2})\]?\s*[-–—·.:)|]?\s*(.*)$/;
+  String(text).replace(/^\uFEFF/, '').split(/\r?\n/).forEach((raw, i) => {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) return;
+    const m = re.exec(line);
+    if (!m) { errors.push(`${i + 1}번째 줄: 맨 앞에 시간(예: 1:25)이 없어요`); return; }
+    const parts = m[1].split(':').map(Number);
+    if (parts.slice(1).some((n) => n > 59)) { errors.push(`${i + 1}번째 줄: 분·초는 59까지`); return; }
+    const t = parts.length === 3 ? parts[0] * 3600 + parts[1] * 60 + parts[2] : parts[0] * 60 + parts[1];
+    const title = m[2].trim();
+    if (!title) { errors.push(`${i + 1}번째 줄: 제목 없음`); return; }
+    if (title.length > 40) { errors.push(`${i + 1}번째 줄: 제목은 40자까지`); return; }
+    if (chapters.some((c) => c.t === t)) { errors.push(`${i + 1}번째 줄: 같은 시간이 두 번`); return; }
+    chapters.push({ t, title });
+  });
+  if (chapters.length > 30) errors.push('목차는 30개까지');
+  chapters.sort((a, b) => a.t - b.t);
+  return { chapters, errors };
+}
+const sameChapters = (a, b) => JSON.stringify((a || []).map((c) => [c.t, c.title])) === JSON.stringify((b || []).map((c) => [c.t, c.title]));
+
 // ── 5. 올리기 ──
 function put(url, file, size, label) {
   return new Promise((resolve, reject) => {
@@ -333,6 +365,12 @@ async function main() {
     if (m.problem) { row.status = '확인 필요'; row.why = m.problem; continue; }
     Object.assign(row, m);
     const srv = onServer.get(m.bggId) || {};
+    const chFile = chapterFileOf(path.join(ROOT, name)); // 157차
+    if (chFile) {
+      const pc = parseChapters(fs.readFileSync(chFile, 'utf8'));
+      if (pc.errors.length) row.chapterBad = pc.errors.join(' / ');
+      else if (!sameChapters(pc.chapters, srv.chapters)) row.chapters = pc.chapters;
+    }
     row.todo = [];
     for (const q of ['1080', '720']) {
       const f = row[`q${q}`];
@@ -346,19 +384,19 @@ async function main() {
     }
     const bad = ['1080', '720'].flatMap((q) => (row[`q${q}`] && row[`q${q}`].check ? row[`q${q}`].check.bad.map((b) => `${q}p: ${b}`) : []));
     if (bad.length) { row.status = '막힘'; row.why = bad.join(' / '); row.todo = []; continue; }
-    if (!row.todo.length) { row.status = '이미 올라감'; continue; }
+    if (!row.todo.length) { row.status = row.chapters ? '목차만 올림' : '이미 올라감'; continue; }
     if (row.todo.some((q) => row[`q${q}`].replace)) row.status = '바꿈'; else row.status = '새로 올림';
   }
 
   // 표
   const used = new Map();
-  for (const r of rows.filter((r) => r.todo && r.todo.length)) {
+  for (const r of rows.filter((r) => (r.todo && r.todo.length) || r.chapters)) {
     if (used.has(r.bggId)) {
-      for (const x of [r, used.get(r.bggId)]) { x.status = '확인 필요'; x.why = `BGG ${r.bggId}에 폴더 두 개(${used.get(r.bggId).folder}·${r.folder})`; x.todo = []; }
+      for (const x of [r, used.get(r.bggId)]) { x.status = '확인 필요'; x.why = `BGG ${r.bggId}에 폴더 두 개(${used.get(r.bggId).folder}·${r.folder})`; x.todo = []; x.chapters = null; }
     } else used.set(r.bggId, r);
   }
   const lines = [];
-  const order = ['새로 올림', '바꿈', '이미 올라감', '확인 필요', '막힘', '건너뜀'];
+  const order = ['새로 올림', '바꿈', '목차만 올림', '이미 올라감', '확인 필요', '막힘', '건너뜀'];
   for (const st of order) {
     const g = rows.filter((r) => r.status === st);
     if (!g.length) continue;
@@ -375,14 +413,17 @@ async function main() {
           if (f.check && f.check.faststart === false) lines.push('        빠른 시작 꺼짐 → 올릴 때 사본을 만들어 고침');
         }
       }
+      if (r.chapters) lines.push(`      목차 ${r.chapters.length}개 올림 (${CHAPTER_FILE})`);
+      if (r.chapterBad) lines.push(`      ${CHAPTER_FILE} 확인 필요 — 목차는 안 올림: ${r.chapterBad}`);
       if (r.why) lines.push(`      ${r.why}`);
       if (r.notes && r.notes.length && (st === '새로 올림' || st === '바꿈')) lines.push(`      ${r.notes.join(' · ')}`);
     }
     lines.push('');
   }
-  const todoRows = rows.filter((r) => r.todo && r.todo.length);
+  const todoRows = rows.filter((r) => (r.todo && r.todo.length) || r.chapters);
   const bytes = todoRows.reduce((s, r) => s + r.todo.reduce((t, q) => t + r[`q${q}`].size, 0), 0);
-  lines.push(`올릴 것: 게임 ${todoRows.length}개 · 파일 ${todoRows.reduce((s, r) => s + r.todo.length, 0)}개 · ${mb(bytes)}`);
+  lines.push(`올릴 것: 게임 ${todoRows.length}개 · 파일 ${todoRows.reduce((s, r) => s + r.todo.length, 0)}개 · ${mb(bytes)}` +
+    ` · 목차 ${todoRows.filter((r) => r.chapters).length}개`);
   const report = lines.join('\n');
   console.log(report);
   fs.writeFileSync(REPORT_FILE, `룰 영상 업로드 ${GO ? '결과' : '미리 보기'} (${new Date().toLocaleString('ko-KR')})\n\n${report}\n`.replace(/\n/g, '\r\n'), 'utf8');
@@ -409,6 +450,15 @@ async function main() {
         fails.push(`${r.folder} ${q}p: ${e.message}`);
       } finally {
         if (f.upload) fs.rmSync(f.upload, { force: true });
+      }
+    }
+    if (r.chapters) { // 157차: 영상을 올린 뒤에 목차 (서버가 영상 길이로 검사 + 자동 번역)
+      try {
+        const res = await api('POST', '/api/ops/shared-video/chapters', { bggId: r.bggId, chapters: r.chapters });
+        console.log(`    목차 ${r.chapters.length}개 완료${res.translated === false ? ' (번역은 못 함 — 외국어 화면에도 한국어)' : ''}`);
+      } catch (e) {
+        console.log(`    ✕ 목차 실패: ${e.message}`);
+        fails.push(`${r.folder} 목차: ${e.message}`);
       }
     }
   }

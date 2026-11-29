@@ -480,3 +480,89 @@ test('146차 인트로: 기록을 못 읽어도 룰 영상 재생 주소는 줌'
   assert.equal(p.body.intro, undefined);
   assert.ok(p.body.q1080.url);
 });
+
+test('157차 목차: 검사 — 시간 순 정렬, 빈 제목·같은 시간·영상 길이 넘음·너무 많음은 거절', () => {
+  const { cleanChapters, MAX_CHAPTERS } = require('../src/video');
+  assert.deepEqual(cleanChapters([{ t: 75.04, title: ' 게임  진행 ' }, { t: 0, title: '준비' }], 300),
+    [{ t: 0, title: '준비' }, { t: 75, title: '게임 진행' }]);
+  assert.deepEqual(cleanChapters(null), []);
+  const bad = (v, d) => assert.throws(() => cleanChapters(v, d), (e) => e.status === 400);
+  bad('0:00 준비');
+  bad([{ t: 0, title: '' }]);
+  bad([{ t: -1, title: 'a' }]);
+  bad([{ t: 10, title: 'a' }, { t: 10, title: 'b' }]);
+  bad([{ t: 300, title: '끝' }], 300);
+  bad([{ t: 0, title: 'x'.repeat(41) }]);
+  bad(Array.from({ length: MAX_CHAPTERS + 1 }, (_, i) => ({ t: i, title: `${i}` })));
+});
+
+test('157차 목차: 매장 영상 — 관리자만 저장, 번역 붙여 재생 주소에 같이, 같은 제목은 다시 번역 안 함, 영상 다 지우면 목차도', async () => {
+  const storage = fakeStorage();
+  const games = fakeGames();
+  const asked = [];
+  const translator = async (texts, target) => { asked.push([target, ...texts]); return texts.map((t) => `${target}:${t}`); };
+  let t = 1793700000000;
+  const video = createVideoApi({ storage, games, translator, now: () => t++ });
+  const h = createHandler({
+    bgg: {}, stores: createMemoryStores({ platform6: { name: '플랫폼6' } }), verifyIdToken: fakeVerify,
+    createToken: async () => 'x', attempts: createMemoryAttempts(), video,
+  });
+  const ctx = { h, storage, games };
+  const save = (chapters, token = 'admin-token') => h(req('POST', '/api/video/chapters', { token, body: { gameId: 'g1', chapters } }));
+  // 영상이 없으면 404, 손님은 403
+  assert.equal((await save([{ t: 0, title: '준비' }])).status, 404);
+  await upload(ctx, 'g1', '1080', 1000, { durationSec: 200 });
+  assert.equal((await save([{ t: 0, title: '준비' }], 'guest-token')).status, 403);
+  assert.equal((await save([{ t: 250, title: '끝' }])).status, 400); // 영상 길이(200초) 넘음
+
+  const r = await save([{ t: 0, title: '준비' }, { t: 60, title: '진행' }]);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.translated, true);
+  assert.deepEqual(games.docs.get('g1').ruleVideo.chapters[1], { t: 60, title: '진행', tr: { en: 'en:진행', zh: 'zh-CN:진행', ja: 'ja:진행' } });
+  const play = await h(req('GET', '/api/video/play-url', { token: 'guest-token', query: { gameId: 'g1' } }));
+  assert.equal(play.body.chapters.length, 2);
+  assert.equal(play.body.chapters[0].tr.en, 'en:준비');
+
+  // 제목 하나만 바꾸면 그것만 번역
+  asked.length = 0;
+  await save([{ t: 0, title: '준비' }, { t: 90, title: '점수 계산' }]);
+  assert.deepEqual(asked.map((a) => a.slice(1)), [['점수 계산'], ['점수 계산'], ['점수 계산']]);
+
+  // 번역이 실패해도 저장은 됨 (패드는 한국어)
+  const v2 = createVideoApi({ storage, games, translator: async () => { throw new Error('off'); } });
+  const r2 = await v2.setChapters({ gameId: 'g1', chapters: [{ t: 5, title: '새 제목' }] }, 'platform6');
+  assert.equal(r2.translated, false);
+  assert.deepEqual(games.docs.get('g1').ruleVideo.chapters, [{ t: 5, title: '새 제목' }]);
+
+  // 빈 목차 = 지우기, 영상을 전부 지우면 목차도 지움
+  await save([]);
+  assert.equal(games.docs.get('g1').ruleVideo.chapters, undefined);
+  await save([{ t: 0, title: '준비' }]);
+  await h(req('POST', '/api/video/delete', { body: { gameId: 'g1', quality: 'all' } }));
+  assert.equal(games.docs.get('g1').ruleVideo.chapters, undefined);
+});
+
+test('157차 목차: 공용 영상 — 운영자만, 목록·재생에 나오고, 매장 영상을 공용으로 옮기면 목차도 옮김', async () => {
+  const ctx = setupShared();
+  await sharedUpload(ctx, '13', '1080');
+  const save = (bggId, chapters, token = 'ops-token') => ctx.h(req('POST', '/api/ops/shared-video/chapters', { token, body: { bggId, chapters } }));
+  assert.equal((await save('13', [{ t: 0, title: '준비' }], 'admin-token')).status, 403);
+  assert.equal((await save('999', [{ t: 0, title: '준비' }])).status, 404);
+  const r = await save('13', [{ t: 0, title: '준비' }, { t: 30, title: '진행' }]);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.translated, false); // 번역기 없음
+  const list = await ctx.h(req('GET', '/api/ops/shared-video/list', { token: 'ops-token' }));
+  assert.equal(list.body.videos[0].chapters.length, 2);
+  const play = await ctx.h(req('GET', '/api/video/play-url', { token: 'guest-token', query: { gameId: 'g1' } }));
+  assert.deepEqual(play.body.chapters, [{ t: 0, title: '준비' }, { t: 30, title: '진행' }]);
+
+  // 스플렌더(g2) 매장 영상 + 목차 → 공용으로 옮기기
+  ctx.games.listWithVideo = async () => [...ctx.games.docs.entries()].map(([id, d]) => ({ id, ...JSON.parse(JSON.stringify(d)) }))
+    .filter((g) => g.ruleVideo && (g.ruleVideo.q1080 || g.ruleVideo.q720));
+  await upload(ctx, 'g2', '1080');
+  ctx.games.docs.get('g2').ruleVideo.chapters = [{ t: 0, title: '규칙' }];
+  const mv = await ctx.h(req('POST', '/api/ops/shared-video/move-store', { token: 'ops-token', body: { storeId: 'platform6', dryRun: false } }));
+  assert.equal(mv.status, 200, JSON.stringify(mv.body));
+  assert.deepEqual(ctx.shared.map.get('148228').chapters, [{ t: 0, title: '규칙' }]);
+  assert.equal(ctx.games.docs.get('g2').ruleVideo.chapters, undefined);
+});

@@ -10,6 +10,7 @@ import 'admin_home_layout_screen.dart';
 
 import 'package:boardpad/services/bgg_service.dart';
 import 'package:boardpad/services/rule_video_service.dart';
+import 'package:boardpad/widgets/rule_video_chapters_editor.dart';
 import 'package:boardpad/utils/mp4_info.dart';
 import 'package:boardpad/utils/game_meta.dart';
 import 'package:boardpad/utils/image_helper.dart';
@@ -860,6 +861,20 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
     );
   }
 
+  // 157차: 매장 영상 목차 (손님 패드 재생바에 구간 표시) — 서버가 저장하면서 영어·중국어·일본어 번역
+  Future<void> _editChapters(GameDoc doc) async {
+    final g = doc.data();
+    final v = RuleVideoService.videosOf(g);
+    final d = ((v['1080'] ?? v['720'])?['durationSec'] as num?)?.toDouble();
+    await showRuleVideoChaptersEditor(
+      context,
+      title: (g['title'] ?? '').toString(),
+      current: RuleVideoService.chaptersOf(g),
+      durationSec: d,
+      save: (chapters) => RuleVideoService.saveChapters(doc.id, chapters),
+    );
+  }
+
   /// quality: '1080' / '720' / 'all'
   Future<void> _removeRuleVideo(GameDoc doc, String quality) async {
     final title = (doc.data()['title'] ?? '이 게임').toString();
@@ -1402,6 +1417,9 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                     case 'video-del':
                       _removeRuleVideo(doc, 'all');
                       break;
+                    case 'video-chapters':
+                      _editChapters(doc);
+                      break;
                     case 'legacy-video-del':
                       _removeLegacyVideo(doc);
                       break;
@@ -1421,6 +1439,10 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                   PopupMenuItem(
                       value: 'video720',
                       child: Text(r2Videos.containsKey('720') ? '720p 영상 바꾸기 (느린 인터넷용)' : '720p 영상 추가 (느린 인터넷용, 선택)')),
+                  if (r2Videos.isNotEmpty)
+                    PopupMenuItem(
+                        value: 'video-chapters',
+                        child: Text(RuleVideoService.chaptersOf(g).isEmpty ? '룰 영상 목차 넣기 (재생바 구간 표시)' : '룰 영상 목차 고치기')),
                   if (r2Videos.containsKey('720')) const PopupMenuItem(value: 'video720-del', child: Text('720p 영상 삭제')),
                   if (r2Videos.isNotEmpty) const PopupMenuItem(value: 'video-del', child: Text('룰 영상 삭제 (전부)')),
                   if (hasLegacyVideo) const PopupMenuItem(value: 'legacy-video-del', child: Text('예전 매장 영상(Firebase) 삭제')),
