@@ -8,6 +8,7 @@ import 'package:boardpad/utils/game_meta.dart';
 import 'package:boardpad/widgets/home/home_theme.dart';
 import 'package:boardpad/widgets/pad_shell.dart';
 import 'package:boardpad/widgets/rule_video_player.dart';
+import 'package:boardpad/widgets/rulebook_viewer.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/game_catalog.dart';
 import 'package:boardpad/services/insight_service.dart';
@@ -49,12 +50,12 @@ class _GameListScreenState extends State<GameListScreen> {
   String? selectedTime;
   String? selectedDifficulty;
 
-  // ── 가나다순 인피니티 스크롤(끝에서 다시 처음으로) + 왼쪽 초성 줄 ──
+  // ── 가나다순 목록 + 왼쪽 초성 줄 (159차: 끝없이 반복하던 것을 끔 — 맨 아래에서 멈춤) ──
   final ScrollController _scroll = ScrollController();
   List<String> _railGroups = []; // 지금 목록에 있는 초성 (순서대로)
   Map<String, int> _groupFirstRow = {}; // 초성 → 처음 나오는 줄 번호 (한 바퀴 안)
   List<String> _rowGroup = []; // 줄 번호 → 그 줄 첫 게임의 초성
-  double _cycleH = 0; // 한 바퀴(전체 게임 + '처음으로' 표시) 높이
+  double _cycleH = 0; // 목록 전체 높이 (159차부터 한 바퀴 = 목록 전체, 반복 없음)
   // 스크롤 중 바뀌는 값은 따로 두어 목록 전체를 다시 그리지 않음 (부드러운 스크롤)
   final ValueNotifier<String?> _currentGroup = ValueNotifier(null);
   final ValueNotifier<bool> _railVisible = ValueNotifier(false);
@@ -67,10 +68,10 @@ class _GameListScreenState extends State<GameListScreen> {
   List<Map<String, dynamic>> _sortedGames = [];
   List<String> _sortedGroups = [];
 
-  static const double _cardH = 200; // 155차: 목록형 한 줄 높이 (예전 바둑판 카드 300)
+  static const double _cardH = 212; // 155차: 목록형 한 줄 높이 (예전 바둑판 카드 300) · 159차: 글자를 키워서 200 → 212
   static const double _gap = 16;
   static const double _rowStride = _cardH + _gap;
-  static const double _loopMarkH = 72;
+  static const double _endPad = 24; // 159차: 목록 맨 아래 여백
 
   Future<List<Map<String, dynamic>>>? _gamesFuture;
   late final Stream<DocumentSnapshot> _genreStream =
@@ -203,8 +204,8 @@ class _GameListScreenState extends State<GameListScreen> {
     final row = _groupFirstRow[g];
     if (row == null || _cycleH <= 0 || !_scroll.hasClients) return;
     _currentGroup.value = g;
-    final base = (_scroll.offset / _cycleH).floor() * _cycleH;
-    final target = base + row * _rowStride;
+    // 159차: 반복 없는 목록 — 끝보다 더 내려가지 않게
+    final target = (row * _rowStride).clamp(0.0, _scroll.position.maxScrollExtent).toDouble();
     if (!animate) {
       _scroll.jumpTo(target);
       return;
@@ -414,9 +415,9 @@ class _GameListScreenState extends State<GameListScreen> {
         StreamBuilder<DocumentSnapshot>(
           stream: _genreStream,
           builder: (context, genreSnap) {
-            final List<String> genreList = (genreSnap.hasData && genreSnap.data!.exists)
-                ? List<String>.from((genreSnap.data!.data() as Map? ?? {})['items'] ?? [])
-                : [];
+            final genreDoc = (genreSnap.hasData && genreSnap.data!.exists) ? (genreSnap.data!.data() as Map? ?? {}) : const {};
+            final List<String> genreList = List<String>.from(genreDoc['items'] ?? []);
+            GenreNames.update(genreDoc['translations']); // 159차: 장르 이름 번역 (서버 자동 번역)
             final List<String> allGenres = ['전체', ...genreList];
             // 선택된 장르가 목록에 없으면 '전체'로 리셋 — 장르 목록을 받은 뒤에만
             // (받기 전에 리셋하면 홈 '장르별'에서 고른 장르가 지워짐, DEF-006, 91차)
@@ -454,7 +455,7 @@ class _GameListScreenState extends State<GameListScreen> {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           child: GuestText(
-            genre == '전체' ? '# 모든 장르' : '# ${guestTr(context, genre)}',
+            genre == '전체' ? '# 모든 장르' : '# ${GenreNames.of(context, genre)}',
             style: TextStyle(
               fontSize: 14,
               fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
@@ -466,7 +467,7 @@ class _GameListScreenState extends State<GameListScreen> {
     );
   }
 
-  // 게임 목록(155차부터 한 줄에 하나) — 가나다순, 끝까지 내리면 다시 처음부터 (끝없이 반복)
+  // 게임 목록(155차부터 한 줄에 하나) — 가나다순. 159차: 끝까지 내리면 멈춤 (예전엔 다시 처음부터 반복)
   Widget _buildGameList(List<Map<String, dynamic>> data) {
     _sortAndFilter(data);
     final games = _sortedGames;
@@ -482,8 +483,8 @@ class _GameListScreenState extends State<GameListScreen> {
           padding: const EdgeInsets.fromLTRB(32, 0, 32, 10),
           child: Row(
             children: [
-              GuestText('${games.length}개의 게임 · 가나다순',
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: kMuted)),
+              GuestText('${games.length}개의 게임', // 159차: 정렬 기준 문구('가나다순') 뺌
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kMuted)),
             ],
           ),
         ),
@@ -496,7 +497,7 @@ class _GameListScreenState extends State<GameListScreen> {
               final cols = usable >= 1500 ? 2 : 1;
               final cacheW = (_GameRow.imageW * MediaQuery.devicePixelRatioOf(context)).round();
 
-              // 줄 ↔ 초성 표 (초성 줄 이동·표시에 씀). 한 바퀴 = 게임 줄들 + '처음으로' 표시 한 줄
+              // 줄 ↔ 초성 표 (초성 줄 이동·표시에 씀)
               final rows = (games.length / cols).ceil();
               _rowGroup = [for (var r = 0; r < rows; r++) gameGroups[r * cols]];
               _groupFirstRow = {};
@@ -504,7 +505,7 @@ class _GameListScreenState extends State<GameListScreen> {
                 _groupFirstRow.putIfAbsent(gameGroups[i], () => i ~/ cols);
               }
               _railGroups = [for (final g in initialGroups) if (_groupFirstRow.containsKey(g)) g];
-              _cycleH = rows * _rowStride + _loopMarkH;
+              _cycleH = rows * _rowStride + _endPad;
               if (_currentGroup.value == null || !_groupFirstRow.containsKey(_currentGroup.value)) {
                 // 그리는 중에는 값을 바꾸면 안 되어서 다음 프레임에 바꿈
                 final first = _railGroups.first;
@@ -512,7 +513,6 @@ class _GameListScreenState extends State<GameListScreen> {
                   if (mounted) _currentGroup.value = first;
                 });
               }
-              final n = rows + 1;
 
               return Stack(
                 children: [
@@ -524,18 +524,22 @@ class _GameListScreenState extends State<GameListScreen> {
                       }
                       return false;
                     },
-                    child: ListView.builder(
+                    // 159차: 맨 위·맨 아래에서 늘어나거나 더 밀리지 않게 (끝에서 딱 멈춤)
+                    child: ScrollConfiguration(
+                      behavior: ScrollConfiguration.of(context).copyWith(overscroll: false),
+                      child: ListView.builder(
                       controller: _scroll,
-                      padding: const EdgeInsets.only(left: padL, right: padR),
+                      physics: const ClampingScrollPhysics(),
+                      padding: const EdgeInsets.only(left: padL, right: padR, bottom: _endPad),
                       // 아래 몇 줄을 미리 만들어 두어 사진이 늦게 뜨는 걸 줄임
                       // (cacheExtent는 Flutter 3.44부터 '사용 중단 예정' 안내가 뜨지만 지금 버전에서 정상 동작함.
                       //  새 scrollCacheExtent로 바꿨다가 이 PC의 Flutter 3.47.7에서 빌드가 깨져서 되돌림)
                       cacheExtent: _rowStride * 3,
-                      // itemCount 없음 → 끝없이 이어짐. 줄 높이를 미리 알려 줘서 위치 계산이 정확·가벼움
-                      itemExtentBuilder: (index, _) => index % n == rows ? _loopMarkH : _rowStride,
+                      // 159차: 게임 줄 수만큼만 (반복 없음). 줄 높이를 미리 알려 줘서 위치 계산이 정확·가벼움
+                      itemCount: rows,
+                      itemExtent: _rowStride,
                       itemBuilder: (context, index) {
-                        final r = index % n;
-                        if (r == rows) return _LoopMark(firstGroup: _railGroups.first);
+                        final r = index;
                         return Padding(
                           padding: const EdgeInsets.only(bottom: _gap),
                           child: Row(
@@ -559,6 +563,7 @@ class _GameListScreenState extends State<GameListScreen> {
                           ),
                         );
                       },
+                    ),
                     ),
                   ),
                   // 왼쪽 초성 줄 — 스크롤할 때만 보임 (이 부분만 다시 그림)
@@ -649,144 +654,215 @@ class _GameListScreenState extends State<GameListScreen> {
     );
   }
 
-  // 게임 상세 팝업
+  // 게임 상세 팝업 (159차: 크게 — 왼쪽 사진은 비율 그대로 선명하게, 오른쪽 빈 곳에 자세한 설명, 룰북은 있을 때만)
   void _showDetail(Map<String, dynamic> game) {
     InsightService.gameViewed(game['_docId']?.toString()); // 매장 통계(65차) — 많이 찾는 게임
     final title = guestField(context, game, 'title');
+    final koTitle = (game['title'] ?? '').toString().trim();
+    final bggName = (game['bggName'] ?? '').toString().trim();
+    final subName = GuestLanguage.instance.code == 'ko'
+        ? (bggName.toLowerCase() != koTitle.toLowerCase() ? bggName : '')
+        : koTitle; // 외국어 화면에서는 영어 이름 아래 한국어 이름 (직원에게 말할 때)
     final imageUrl = game['imageUrl']?.toString();
     final difficulty = (game['difficulty'] ?? '').toString();
     final note = guestField(context, game, 'pickNote').trim();
+    final desc = guestField(context, game, 'description').trim();
     final tags = guestField(context, game, 'tags').trim();
     final genres = gameGenres(game);
     final hasVideo = hasRuleVideo(game);
     final ownVideo = hasStoreRuleVideo(game);
+    final rulebook = hasRulebook(game);
 
     showDialog(
       context: context,
-      builder: (ctx) => Dialog(
-        backgroundColor: kBg,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-        clipBehavior: Clip.antiAlias,
-        child: SizedBox(
-          width: 820,
-          height: 460,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                width: 360,
-                child: ColoredBox(
-                  color: Colors.white,
-                  child: hasValidImage(imageUrl)
-                      ? AppNetworkImage(
-                          imageUrl: imageUrl!,
-                          fit: BoxFit.contain,
-                          errorWidget: (c, u, e) => const Icon(Icons.casino_outlined, size: 60, color: kMuted),
-                        )
-                      : const Icon(Icons.casino_outlined, size: 60, color: kMuted),
+      builder: (ctx) {
+        final screen = MediaQuery.sizeOf(ctx);
+        final w = (screen.width - 64).clamp(600.0, 1080.0).toDouble();
+        final h = (screen.height - 64).clamp(420.0, 660.0).toDouble();
+        final imageW = (w * 0.42).clamp(260.0, 460.0).toDouble();
+        final dpr = MediaQuery.devicePixelRatioOf(ctx);
+        return Dialog(
+          backgroundColor: kBg,
+          insetPadding: const EdgeInsets.all(24),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+          clipBehavior: Clip.antiAlias,
+          child: SizedBox(
+            width: w,
+            height: h,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // 박스 사진 — 잘리거나 늘어나지 않게 통째로(contain), 원본 크기로 받아서 선명하게
+                SizedBox(
+                  width: imageW,
+                  child: ColoredBox(
+                    color: Colors.white,
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Center(
+                        child: hasValidImage(imageUrl)
+                            ? AppNetworkImage(
+                                imageUrl: imageUrl!,
+                                fit: BoxFit.contain,
+                                width: imageW - 40,
+                                height: h - 40,
+                                // 화면에 그려질 크기의 픽셀만큼만 (원본이 더 크면 줄여서 — 메모리 절약, 화질은 그대로)
+                                cacheWidth: ((imageW - 40) * dpr).round(),
+                                filterQuality: FilterQuality.high,
+                                errorWidget: (c, u, e) => const Icon(Icons.casino_outlined, size: 60, color: kMuted),
+                              )
+                            : const Icon(Icons.casino_outlined, size: 60, color: kMuted),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(28, 24, 20, 24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(28, 22, 18, 22),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  _GameBadges(game: game),
+                                  Text(title,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: kInk)),
+                                  if (subName.isNotEmpty)
+                                    Text(subName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(fontSize: 15, color: kMuted)),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              iconSize: 30,
+                              icon: const Icon(Icons.close, color: kMuted),
+                            ),
+                          ],
+                        ),
+                        if (genres.isNotEmpty || tags.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          GuestText(
+                              tags.isNotEmpty ? tags : genres.map((g) => '#${GenreNames.of(context, g)}').join('  '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: kOrange)),
+                        ],
+                        const SizedBox(height: 14),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: [
+                            _infoBox(Icons.people_alt_outlined, '인원', (game['players'] ?? '').toString()),
+                            _infoBox(Icons.schedule, '소요시간', (game['time'] ?? '').toString()),
+                            _infoBox(Icons.signal_cellular_alt, '난이도', difficulty,
+                                dot: difficulty.isEmpty ? null : difficultyColor(difficulty)),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        // 남은 자리: 추천 한마디 + 자세한 설명 (길면 스크롤)
+                        Expanded(
+                          child: SingleChildScrollView(
                             child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                _GameBadges(game: game),
-                                GuestText(title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: kInk)),
+                                if (note.isNotEmpty)
+                                  Container(
+                                    margin: const EdgeInsets.only(bottom: 12),
+                                    padding: const EdgeInsets.all(14),
+                                    decoration: BoxDecoration(color: kCreamCard, borderRadius: BorderRadius.circular(14)),
+                                    child: Row(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        const Icon(Icons.format_quote_rounded, color: kOrange),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(note,
+                                              style: const TextStyle(fontSize: 16, height: 1.45, color: kInk)),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                if (desc.isNotEmpty) ...[
+                                  const GuestText('게임 소개',
+                                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: kMuted)),
+                                  const SizedBox(height: 6),
+                                  Text(desc, style: const TextStyle(fontSize: 17, height: 1.6, color: kInk)),
+                                ],
                               ],
                             ),
                           ),
-                          IconButton(
-                            onPressed: () => Navigator.pop(ctx),
-                            icon: const Icon(Icons.close, color: kMuted),
-                          ),
-                        ],
-                      ),
-                      if (genres.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        GuestText(genres.map((g) => '#${guestTr(context, g)}').join('  '),
-                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: kOrange)),
-                      ],
-                      const SizedBox(height: 16),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 10,
-                        children: [
-                          _infoBox(Icons.people_alt_outlined, '인원', (game['players'] ?? '').toString()),
-                          _infoBox(Icons.schedule, '소요시간', (game['time'] ?? '').toString()),
-                          _infoBox(Icons.signal_cellular_alt, '난이도', difficulty,
-                              dot: difficulty.isEmpty ? null : difficultyColor(difficulty)),
-                        ],
-                      ),
-                      if (note.isNotEmpty) ...[
-                        const SizedBox(height: 16),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(color: kCreamCard, borderRadius: BorderRadius.circular(14)),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Icon(Icons.format_quote_rounded, color: kOrange),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: GuestText(note,
-                                    maxLines: 3,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 15, height: 1.4, color: kInk)),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: SizedBox(
+                                height: 58,
+                                child: FilledButton.icon(
+                                  onPressed: () => _launchVideo(ctx, game),
+                                  icon: Icon(hasVideo ? Icons.play_circle_fill : Icons.search_rounded),
+                                  label: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: GuestText(
+                                        !hasVideo
+                                            ? '유튜브에서 설명 영상 찾기'
+                                            : (ownVideo ? '매장 룰 설명 영상 보기' : '룰 설명 영상 보기 (유튜브)'),
+                                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                                  ),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: hasVideo ? kOrange : kInk,
+                                    foregroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            // 룰북은 매장이 올린 게임만 (PDF 또는 사진)
+                            if (rulebook) ...[
+                              const SizedBox(width: 10),
+                              SizedBox(
+                                height: 58,
+                                child: OutlinedButton.icon(
+                                  onPressed: () => openRulebook(ctx, game, title),
+                                  icon: const Icon(Icons.menu_book_rounded),
+                                  label: const GuestText('룰북 보기',
+                                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: kInk,
+                                    side: const BorderSide(color: kInk, width: 1.5),
+                                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                  ),
+                                ),
                               ),
                             ],
-                          ),
+                          ],
                         ),
                       ],
-                      if (tags.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        GuestText(tags,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 13, color: kMuted)),
-                      ],
-                      const Spacer(),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 56,
-                        child: FilledButton.icon(
-                          onPressed: () => _launchVideo(ctx, game),
-                          icon: const Icon(Icons.play_circle_fill),
-                          label: GuestText(!hasVideo ? '룰 영상 준비 중' : (ownVideo ? '매장 룰 설명 영상 보기' : '룰 설명 영상 보기 (유튜브)'),
-                              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: hasVideo ? kOrange : kMuted,
-                            foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
   Widget _infoBox(IconData icon, String label, String value, {Color? dot}) {
     return Container(
-      width: 128,
+      width: 140,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
       child: Column(
@@ -795,7 +871,7 @@ class _GameListScreenState extends State<GameListScreen> {
           Row(children: [
             Icon(icon, size: 16, color: kMuted),
             const SizedBox(width: 4),
-            GuestText(label, style: const TextStyle(fontSize: 12, color: kMuted)),
+            GuestText(label, style: const TextStyle(fontSize: 13, color: kMuted)),
           ]),
           const SizedBox(height: 4),
           Row(
@@ -808,7 +884,7 @@ class _GameListScreenState extends State<GameListScreen> {
                 child: GuestText(value.isEmpty ? '-' : value,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kInk)),
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kInk)),
               ),
             ],
           ),
@@ -870,6 +946,7 @@ class _GameRow extends StatelessWidget {
     final bggName = (game['bggName'] ?? '').toString().trim();
     final showBggName = bggName.isNotEmpty && bggName.toLowerCase() != title.trim().toLowerCase();
     final note = guestField(context, game, 'pickNote').trim();
+    final desc = guestField(context, game, 'description').trim(); // 159차: 자세한 설명(AI 요약·사장님이 씀)
     final tags = guestField(context, game, 'tags').trim();
     final genres = gameGenres(game);
     final hasVideo = hasRuleVideo(game);
@@ -877,7 +954,9 @@ class _GameRow extends StatelessWidget {
     final recommended = (game['recommendedPlayers'] ?? '').toString().trim();
 
     // 해시태그 줄: 매장이 적은 해시태그가 있으면 그것, 없으면 장르를 #으로
-    final tagLine = tags.isNotEmpty ? tags : genres.map((g) => '#${guestTr(context, g)}').join('  ');
+    final tagLine = tags.isNotEmpty ? tags : genres.map((g) => '#${GenreNames.of(context, g)}').join('  ');
+    // 159차: 간단한 설명 = 매장 추천 한마디, 없으면 자세한 설명 앞부분 (2줄)
+    final shortLine = note.isNotEmpty ? note : desc;
 
     return HomeCard(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
@@ -935,35 +1014,47 @@ class _GameRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 20),
-          // 가운데: 이름·영문 이름·추천 한마디·해시태그
+          // 가운데 (159차 순서): 게임 이름(+영문 이름 작게) → 태그 → 간단한 설명
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 _GameBadges(game: game),
-                GuestText(title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: kInk)),
-                if (showBggName)
-                  Text(bggName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13, color: kMuted)),
-                if (note.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  GuestText(note,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 15, height: 1.4, color: kBody)),
-                ],
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Flexible(
+                      child: Text(title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: kInk)),
+                    ),
+                    if (showBggName && GuestLanguage.instance.code == 'ko') ...[
+                      const SizedBox(width: 10),
+                      Flexible(
+                        child: Text(bggName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 14, color: kMuted)),
+                      ),
+                    ],
+                  ],
+                ),
                 if (tagLine.isNotEmpty) ...[
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   GuestText(tagLine,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: kBlue)),
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: kBlue)),
+                ],
+                if (shortLine.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(shortLine,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 16, height: 1.4, color: kBody)),
                 ],
               ],
             ),
@@ -977,7 +1068,7 @@ class _GameRow extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                _info(context, '장르', genres.isEmpty ? '' : genres.take(2).map((g) => guestTr(context, g)).join(' · ')),
+                _info(context, '장르', genres.isEmpty ? '' : genres.take(2).map((g) => GenreNames.of(context, g)).join(' · ')),
                 _info(context, '소요시간', guestField(context, game, 'time')),
                 _info(context, '추천 인원', recommended),
                 _info(context, '가능 인원', guestField(context, game, 'players')),
@@ -1000,7 +1091,7 @@ class _GameRow extends StatelessWidget {
             child: GuestText(label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13, color: kMuted)),
+                style: const TextStyle(fontSize: 14, color: kMuted)),
           ),
           if (dot != null) ...[
             Container(width: 9, height: 9, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
@@ -1010,7 +1101,7 @@ class _GameRow extends StatelessWidget {
             child: GuestText(value.isEmpty ? '-' : value,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: kInk)),
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kInk)),
           ),
         ],
       ),
@@ -1114,35 +1205,6 @@ class _InitialRail extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// 한 바퀴 끝 '처음부터 다시' 표시
-class _LoopMark extends StatelessWidget {
-  final String firstGroup;
-  const _LoopMark({required this.firstGroup});
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Row(
-        children: [
-          const Expanded(child: Divider(color: kLine, thickness: 1)),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Row(
-              children: [
-                const Icon(Icons.replay_rounded, size: 18, color: kMuted),
-                const SizedBox(width: 6),
-                GuestText('$firstGroup부터 다시',
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: kMuted)),
-              ],
-            ),
-          ),
-          const Expanded(child: Divider(color: kLine, thickness: 1)),
-        ],
       ),
     );
   }

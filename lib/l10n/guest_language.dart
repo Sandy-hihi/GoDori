@@ -129,6 +129,7 @@ final _patterns = <(RegExp, List<String>)>[
   // 106차: 옵션 그룹 최대 고르기 개수
   (RegExp(r'^최대 (\d+)개$'), ['Up to {1}', '最多{1}个', '最大{1}個']),
   (RegExp(r'^최대 (\d+)개까지 고를 수 있어요$'), ['You can choose up to {1}.', '最多可选{1}个。', '最大{1}個まで選べます。']),
+  (RegExp(r'^(\d+)개의 게임$'), ['{1} games', '{1}款游戏', '{1}件のゲーム']), // 159차: 정렬 기준 문구 뺌
   (RegExp(r'^(\d+)개의 게임 · 가나다순$'), ['{1} games · Korean name order', '{1}款游戏 · 韩文名称排序', '{1}件のゲーム・韓国語名順']),
   (RegExp(r'^이 테이블에 맞는 게임 (\d+)개를 골랐어요$'), ['Found {1} games for your table', '为本桌挑选了{1}款游戏', 'このテーブルに合うゲームを{1}件選びました']),
   (RegExp(r'^(\d+)순위$'), ['Rank {1}', '第{1}名', '{1}位']),
@@ -140,6 +141,16 @@ final _patterns = <(RegExp, List<String>)>[
   (RegExp(r'^(\d+)인$'), ['{1} players', '{1}人', '{1}人']),
   (RegExp(r'^(\d+)분$'), ['{1} min', '{1}分钟', '{1}分']),
   (RegExp(r'^(\d+)시간$'), ['{1} hr', '{1}小时', '{1}時間']),
+  // 159차: 게임 소요시간 '10~25분', '10 ~ 25분', '10-25분', '30분~1시간', '1~2시간', '1시간 30분', '60분 이상'
+  (RegExp(r'^(\d+)\s*[~\-–～]\s*(\d+)\s*분$'), ['{1}–{2} min', '{1}～{2}分钟', '{1}～{2}分']),
+  (RegExp(r'^(\d+)\s*분\s*[~\-–～]\s*(\d+)\s*시간$'), ['{1} min – {2} hr', '{1}分钟～{2}小时', '{1}分～{2}時間']),
+  (RegExp(r'^(\d+)\s*[~\-–～]\s*(\d+)\s*시간$'), ['{1}–{2} hr', '{1}～{2}小时', '{1}～{2}時間']),
+  (RegExp(r'^(\d+)\s*시간\s*(\d+)\s*분$'), ['{1} hr {2} min', '{1}小时{2}分钟', '{1}時間{2}分']),
+  (RegExp(r'^(\d+)\s*분\s*이상$'), ['{1}+ min', '{1}分钟以上', '{1}分以上']),
+  (RegExp(r'^(\d+)\s*시간\s*이상$'), ['{1}+ hr', '{1}小时以上', '{1}時間以上']),
+  (RegExp(r'^(\d+)\s*분\s*이하$'), ['Up to {1} min', '{1}分钟以内', '{1}分以内']),
+  (RegExp(r'^(\d+)\s*분\s*내외$'), ['About {1} min', '约{1}分钟', '約{1}分']),
+  (RegExp(r'^약\s*(\d+)\s*분$'), ['About {1} min', '约{1}分钟', '約{1}分']),
 
   (RegExp(r'^(\d+)번 방$'), ['Room {1}', '{1}号房', '{1}号室']),
   (RegExp(r'^(\d+)인이상$'), ['{1}+ players', '{1}人以上', '{1}人以上']),
@@ -233,13 +244,35 @@ String guestField(BuildContext context, Map data, String field) {
   final localized = translations is Map
       ? translations[GuestLanguage.instance.code]
       : null;
-  final value = localized is Map ? localized[field] : null;
-  if (value is String && value.trim().isNotEmpty) return value;
-  if (field == 'title' && GuestLanguage.instance.code == 'en') {
+  // 159차: 게임 이름은 한국어가 아니면(영어·중국어·일본어 모두) BGG 공식 영어 이름(bggName) — 번역하지 않음
+  if (field == 'title' && GuestLanguage.instance.code != 'ko') {
     final bggName = data['bggName'];
     if (bggName is String && bggName.trim().isNotEmpty) return bggName;
   }
+  final value = localized is Map ? localized[field] : null;
+  if (value is String && value.trim().isNotEmpty) return value;
+  // 159차: 소요시간 '10~25분' 같은 글은 아래 패턴 번역 (게임 문서에는 번역이 없음)
+  if (field == 'time') return GuestLanguage.instance.translate((data[field] ?? '').toString());
   return (data[field] ?? '').toString();
+}
+
+/// 159차: 매장이 만든 게임 장르 이름 번역 — settings/genres.translations[언어][장르] (서버 자동 번역, translate.js).
+/// 손님 게임 목록이 장르 문서를 받을 때 [GenreNames.update]로 넣음. 없으면 고정 번역표(guestMessages), 그것도 없으면 원래 이름
+class GenreNames {
+  static Map<String, dynamic> _tr = const {};
+  static void update(Object? translations) {
+    _tr = translations is Map ? Map<String, dynamic>.from(translations) : const {};
+  }
+
+  static String of(BuildContext context, String genre) {
+    GuestLocaleScope.maybeWatch(context);
+    final code = GuestLanguage.instance.code;
+    if (code == 'ko') return genre;
+    final m = _tr[code];
+    final v = m is Map ? m[genre] : null;
+    if (v is String && v.trim().isNotEmpty) return v;
+    return GuestLanguage.instance.translate(genre);
+  }
 }
 
 class GuestLocaleScope extends InheritedNotifier<GuestLanguage> {

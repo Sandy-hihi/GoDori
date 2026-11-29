@@ -14,6 +14,7 @@
 //   settings/notices·events.items[]  translations: { en: { title, content }, … }  (사진 글(type image)은 title만)
 //   _src = 번역할 때의 원문(JSON). 원문이 같으면 다시 번역하지 않음 — 관리자가 글을 고치면 _src가 달라져 다시 번역됨.
 //   settings/categories        translations: { en: { 카테고리: 번역 }, zh, ja }  (104차 — 순서만 바뀌면 다시 번역 안 함)
+//   settings/genres            translations: { en: { 장르: 번역 }, zh, ja }  (159차 — 게임 장르, 카테고리와 같은 방식. items는 안 건드림)
 //   120차: 사장님이 번역을 직접 고치는 화면(관리자 웹 '번역 관리') — 매장마다 고침표 settings/translationOverrides
 //     { items: [{ src: 원문, en?, zh?, ja? }] } (최대 1000개). 고정 번역표(GLOSSARY)처럼 쓰임: 같은 원문이 쓰인 모든 곳(메뉴·옵션·
 //     카테고리·공지·이벤트)에 들어가고, 구글보다·GLOSSARY보다 먼저. 비운 언어는 GLOSSARY·구글 번역.
@@ -262,9 +263,14 @@ function createTranslateRoutes({ data, translator = null, httpError }) {
 
     const catDoc = data.getCategories ? await data.getCategories(storeId) : null;
     const catPlan = catDoc ? planCategories(catDoc, fx) : null;
+    // 159차: 게임 장르 (settings/genres { items, translations }) — 카테고리와 같은 방식
+    const genreDoc = data.getGenres ? await data.getGenres(storeId) : null;
+    const genreOf = (d) => ({ list: d && d.items, translations: d && d.translations });
+    const genrePlan = genreDoc ? planCategories(genreOf(genreDoc), fx) : null;
 
     const texts = [];
     if (catPlan) texts.push(...catPlan.need);
+    if (genrePlan) texts.push(...genrePlan.need);
     for (const m of menus) texts.push(...textsOf(planMenu(m, fx).units));
     for (const id of Object.keys(docs)) if (docs[id]) texts.push(...textsOf(planItems(docs[id], fx).units));
     const { cache, chars } = await translateAll(texts, fx);
@@ -276,6 +282,15 @@ function createTranslateRoutes({ data, translator = null, httpError }) {
         return p.changed ? applyCategories(p, cache, fx) : null;
       });
       if (wrote) categories = 1;
+    }
+
+    let genres = 0;
+    if (genrePlan && genrePlan.changed) {
+      const wrote = await data.updateGenres(storeId, (fresh) => {
+        const p = planCategories(genreOf(fresh), fx);
+        return p.changed ? applyCategories(p, cache, fx) : null;
+      });
+      if (wrote) genres = 1;
     }
 
     let menuCount = 0;
@@ -302,7 +317,7 @@ function createTranslateRoutes({ data, translator = null, httpError }) {
       });
       if (wrote) counts[id] = 1;
     }
-    return { ok: true, menus: menuCount, notices: counts.notices, events: counts.events, categories, chars };
+    return { ok: true, menus: menuCount, notices: counts.notices, events: counts.events, categories, genres, chars };
   }
 
   async function route(req, path, ctx) {
@@ -349,6 +364,21 @@ function createFirestoreTranslateData(db) {
     // mutator(fresh) → translations 또는 null. list는 건드리지 않음(관리자가 그사이 바꾼 순서 유지)
     async updateCategories(s, mutator) {
       const ref = store(s).collection('settings').doc('categories');
+      return db.runTransaction(async (tx) => {
+        const d = await tx.get(ref);
+        if (!d.exists) return false;
+        const translations = mutator(d.data());
+        if (!translations) return false;
+        tx.update(ref, { translations });
+        return true;
+      });
+    },
+    async getGenres(s) {
+      const d = await store(s).collection('settings').doc('genres').get();
+      return d.exists ? d.data() : null;
+    },
+    async updateGenres(s, mutator) {
+      const ref = store(s).collection('settings').doc('genres');
       return db.runTransaction(async (tx) => {
         const d = await tx.get(ref);
         if (!d.exists) return false;
@@ -419,6 +449,18 @@ function createMemoryTranslateData({ menus = {}, settings = {} } = {}) {
     },
     async updateCategories(s, mutator) {
       const cur = (st[s] || {}).categories;
+      if (cur === undefined) return false;
+      const translations = mutator(JSON.parse(JSON.stringify(cur)));
+      if (!translations) return false;
+      cur.translations = translations;
+      return true;
+    },
+    async getGenres(s) {
+      const v = (st[s] || {}).genres;
+      return v === undefined ? null : JSON.parse(JSON.stringify(v));
+    },
+    async updateGenres(s, mutator) {
+      const cur = (st[s] || {}).genres;
       if (cur === undefined) return false;
       const translations = mutator(JSON.parse(JSON.stringify(cur)));
       if (!translations) return false;

@@ -137,19 +137,21 @@ Widget buildGridWidget(BuildContext context, GridItem item, int? roomNumber, {bo
         ),
       );
     case 'room':
+      // 159차: 위아래 정확히 가운데 (예전엔 아래쪽으로 붙어 있었음) — 글자 위아래 여백도 줄여서(height) 정말 가운데로
       return HomeCard(
         color: const Color(0xFF2A2420),
-        padding: item.h == 1 ? const EdgeInsets.symmetric(horizontal: 20, vertical: 8) : const EdgeInsets.all(18),
+        padding: item.h == 1 ? const EdgeInsets.symmetric(horizontal: 20, vertical: 6) : const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.end,
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const GuestText('지금 이용 중인 방', style: TextStyle(fontSize: 12, color: Color(0xA6F4EBDC))),
+            const GuestText('지금 이용 중인 방',
+                style: TextStyle(fontSize: 13, height: 1.2, color: Color(0xA6F4EBDC))),
             FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
               child: GuestText('${roomNumber ?? '-'}번 룸',
-                  style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: Color(0xFFF4EBDC))),
+                  style: const TextStyle(fontSize: 30, height: 1.15, fontWeight: FontWeight.w800, color: Color(0xFFF4EBDC))),
             ),
           ],
         ),
@@ -222,7 +224,8 @@ Widget buildGridWidget(BuildContext context, GridItem item, int? roomNumber, {bo
               child: LatestItemTitle(
                 docId: 'events',
                 emptyText: '진행 중인 이벤트가 없어요',
-                style: TextStyle(fontSize: 15, color: Color(0xFF4E4466), height: 1.5),
+                showAll: true, // 159차: 진행 중인 이벤트를 모두 (예전엔 첫 번째 하나만)
+                style: TextStyle(fontSize: 16, color: Color(0xFF4E4466), height: 1.45),
               ),
             ),
           ],

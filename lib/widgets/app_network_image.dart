@@ -19,6 +19,9 @@ class AppNetworkImage extends StatelessWidget {
   /// 메모리에 올릴 때 줄일 가로 픽셀 (큰 원본 사진을 카드 크기로 줄여 스크롤을 가볍게). 없으면 원본 그대로
   final int? cacheWidth;
 
+  /// 159차: 크게 보여 줄 사진(게임 상세·룰북)은 high — 줄이거나 키울 때 더 매끄럽게
+  final FilterQuality? filterQuality;
+
   const AppNetworkImage({
     super.key,
     required this.imageUrl,
@@ -28,6 +31,7 @@ class AppNetworkImage extends StatelessWidget {
     this.placeholder,
     this.errorWidget,
     this.cacheWidth,
+    this.filterQuality,
   });
 
   @override
@@ -40,6 +44,7 @@ class AppNetworkImage extends StatelessWidget {
         width: width,
         height: height,
         cacheWidth: cacheWidth,
+        filterQuality: filterQuality ?? FilterQuality.medium,
         gaplessPlayback: true,
         loadingBuilder: placeholder == null
             ? null
@@ -55,6 +60,7 @@ class AppNetworkImage extends StatelessWidget {
       placeholder: placeholder,
       errorWidget: errorWidget,
       memCacheWidth: cacheWidth,
+      filterQuality: filterQuality ?? FilterQuality.low,
     );
   }
 }

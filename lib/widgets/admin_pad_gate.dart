@@ -51,5 +51,13 @@ const _gateRouteName = 'admin-pad-dashboard';
 /// 패드 관리자 대시보드 라우트 (이름을 붙여 두어야 대시보드가 꺼졌을 때 여기까지 닫힘)
 MaterialPageRoute<Object?> adminPadRoute(Widget dashboard) => MaterialPageRoute<Object?>(
       settings: const RouteSettings(name: _gateRouteName),
-      builder: (_) => AdminPadGate(child: dashboard),
+      builder: (_) => AdminPadGate(child: adminPadTextSize(dashboard)),
+    );
+
+/// 159차: 손님 패드는 글자를 1.1배로 키웠지만(main.dart guestTextScale) 관리자 화면은 원래 크기 그대로
+Widget adminPadTextSize(Widget child) => Builder(
+      builder: (context) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.noScaling),
+        child: child,
+      ),
     );

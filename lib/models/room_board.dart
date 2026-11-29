@@ -35,11 +35,15 @@ class RoomBoardOrder {
 
 class RoomBoardCall {
   final String reason; // '' = 사유 없음
+  final List<String> reasons; // 159차: 한 번에 여러 사유 (없으면 reason 하나)
   final DateTime? at;
-  const RoomBoardCall({this.reason = '', this.at});
+  const RoomBoardCall({this.reason = '', this.reasons = const [], this.at});
 
   /// 139차: 손님 패드 사유 고르기 창과 같은 이름 (lib/models/staff_call_reason.dart — firestore.rules 목록과 같은 키)
-  String get label => staffCallReasonOf(reason)?.label ?? '직원 호출';
+  String get label {
+    final list = staffCallReasonsOf({'reason': reason, if (reasons.isNotEmpty) 'reasons': reasons});
+    return list.isEmpty ? '직원 호출' : list.map((r) => r.label).join(' · ');
+  }
 }
 
 class RoomBoardEntry {
@@ -140,7 +144,12 @@ List<RoomBoardEntry> buildRoomBoard({
     final v = c['roomNumber'];
     final room = v is num ? v.toInt() : int.tryParse('$v');
     if (room == null || room < 1) continue;
-    callsBy.putIfAbsent(room, () => []).add(RoomBoardCall(reason: (c['reason'] ?? '').toString(), at: _time(c['timestamp'])));
+    final rs = c['reasons'];
+    callsBy.putIfAbsent(room, () => []).add(RoomBoardCall(
+          reason: (c['reason'] ?? '').toString(),
+          reasons: rs is List ? rs.map((e) => '$e').toList() : const [],
+          at: _time(c['timestamp']),
+        ));
   }
   final statusBy = <int, Map<String, dynamic>>{};
   roomStatus.forEach((k, v) {

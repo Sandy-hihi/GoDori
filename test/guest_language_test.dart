@@ -91,11 +91,15 @@ void main() {
                 'title': 'Original',
                 'bggName': 'BGG title',
               }, 'title'), 'BGG title');
+              // 159차: 게임 이름은 외국어면 언제나 BGG 공식 영어 이름 (번역이 있어도)
               expect(guestField(context, {
                 'title': 'Original',
                 'bggName': 'BGG title',
                 'translations': {'en': {'title': 'Localized title'}},
-              }, 'title'), 'Localized title');
+              }, 'title'), 'BGG title');
+              // 159차: 소요시간 '10~25분'도 번역
+              expect(guestField(context, {'time': '10~25분'}, 'time'), '10–25 min');
+              expect(guestField(context, {'time': '30분~1시간'}, 'time'), '30 min – 1 hr');
               return const SizedBox();
             },
           ),
@@ -103,6 +107,19 @@ void main() {
       );
     },
   );
+
+  // 159차: 중국어·일본어도 게임 이름은 영어 이름, 소요시간 물결 번역
+  test('game names stay English and play time with a tilde is translated', () async {
+    final l = GuestLanguage.instance;
+    await l.select('ja');
+    expect(l.translate('10~25분'), '10～25分');
+    expect(l.translate('10 ~ 25분'), '10～25分');
+    expect(l.translate('1~2시간'), '1～2時間');
+    expect(l.translate('60분 이상'), '60分以上');
+    await l.select('zh');
+    expect(l.translate('15-30분'), '15～30分钟');
+    expect(l.translate('648개의 게임'), '648款游戏');
+  });
 
   // 81차: 시계·매장 글
   test('clock date and time are translated', () async {

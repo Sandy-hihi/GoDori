@@ -29,9 +29,12 @@ class PadShell extends StatelessWidget {
 
   /// 홈 화면까지 돌아감 (위에 뜬 창·내부 화면을 모두 닫음)
   static void goHome() {
+    FocusManager.instance.primaryFocus?.unfocus();
     PadShell.navigatorKey.currentState?.popUntil(
       (r) => r.settings.name == PadShell.homeRouteName || r.isFirst,
     );
+    // 159차: 홈으로 돌아오면 홈 화면이 예전 입력칸(게임 이름 검색)에 포커스를 되돌려 키보드가 열렸음 → 한 번 더 지움
+    WidgetsBinding.instance.addPostFrameCallback((_) => FocusManager.instance.primaryFocus?.unfocus());
   }
 
   /// 지금 화면: 'games' | 'food' | 'tools' | 'event' | 'notice' | 'orders'(84차 주문 내역)
@@ -65,6 +68,8 @@ class PadShell extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: kBg,
+      // 159차: 키보드가 떠도 화면을 위로 밀어 올리지 않음 — 키보드만 화면 위에 겹쳐 뜸
+      resizeToAvoidBottomInset: false,
       body: SafeArea(
         // 사이드바가 홈과 같은 배율을 쓰도록 화면 전체 크기를 재서 넘겨줌
         child: LayoutBuilder(
@@ -207,11 +212,14 @@ void padNavigate(
   int? roomNumber,
 ) {
   if (target == current) return;
+  // 159차: 화면을 옮길 때 입력 포커스를 지움 (홈으로 돌아와 키보드가 저절로 열리지 않게)
+  FocusManager.instance.primaryFocus?.unfocus();
   if (target == 'home') {
     Navigator.popUntil(
       context,
       (r) => r.settings.name == PadShell.homeRouteName || r.isFirst,
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) => FocusManager.instance.primaryFocus?.unfocus());
     return;
   }
   if (current == 'home') {

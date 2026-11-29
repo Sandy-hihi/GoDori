@@ -5,6 +5,7 @@ import 'package:boardpad/services/bgg_service.dart';
 import 'game_form.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/services/store_scope.dart';
+import 'package:boardpad/services/game_info_service.dart';
 
 /// 등록된 게임 정보 수정 팝업. 저장하면 true를 돌려줌.
 class GameEditDialog extends StatefulWidget {
@@ -84,7 +85,11 @@ class _GameEditDialogState extends State<GameEditDialog> {
     });
     try {
       final (imageFields, toDelete) = await _form.uploadImages();
+      final descChanged = _form.descriptionChanged;
       await StoreScope.col('games').doc(widget.docId).update({...fields, ...imageFields});
+      // 159차: 설명을 고쳤으면 영어·중국어·일본어로 번역 (영어 이름이 비었으면 BGG에서 채움 — AI 요약은 안 함)
+      final noName = (_form.bggName ?? '').isEmpty;
+      if (descChanged || noName) GameInfoService.kick(widget.docId, names: noName, summaries: false);
       for (final url in toDelete) {
         await deleteStorageUrl(url);
       }

@@ -109,10 +109,16 @@ service cloud.firestore {
         // 손님 패드의 호출 생성 (staff_call_service.dart) — 자기 방 번호로만
         // reason(호출 사유)은 있어도 되고 없어도 됨(예전 패드 앱과 호환). 있으면 정해진 값만 —
         // 목록은 lib/models/staff_call_reason.dart 와 같아야 함 (팀원 staff-call-reason 브랜치, 98차에 이 부분만 먼저 배포됨 → 106차에 main에도 같게)
+        // 159차: 손님이 사유를 여러 개 골라 한 번에 호출 → reasons(목록, 1~6개, 같은 값만). reason = 첫 번째
         allow create: if isPad()
-                      && request.resource.data.keys().hasOnly(['roomNumber', 'timestamp', 'isAcknowledged', 'reason'])
+                      && request.resource.data.keys().hasOnly(['roomNumber', 'timestamp', 'isAcknowledged', 'reason', 'reasons'])
                       && (!('reason' in request.resource.data)
                           || request.resource.data.reason in ['rule', 'swap', 'water', 'clean', 'pay', 'staff'])
+                      && (!('reasons' in request.resource.data)
+                          || (request.resource.data.reasons is list
+                              && request.resource.data.reasons.size() >= 1
+                              && request.resource.data.reasons.size() <= 6
+                              && request.resource.data.reasons.hasOnly(['rule', 'swap', 'water', 'clean', 'pay', 'staff'])))
                       && request.resource.data.roomNumber == padRoom()
                       && roomOk(padRoom())
                       && request.resource.data.isAcknowledged == false

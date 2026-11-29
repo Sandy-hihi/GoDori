@@ -279,11 +279,14 @@ class HomeSidebar extends StatelessWidget {
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center, // 159차: 위아래 가운데
+            mainAxisSize: MainAxisSize.min,
             children: [
               GuestText(
                 '지금 이용 중인 방',
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: 13,
+                  height: 1.2,
                   color: fg.withValues(alpha: 0.65),
                 ),
               ),
@@ -291,6 +294,7 @@ class HomeSidebar extends StatelessWidget {
                 '${roomNumber ?? '-'}번 룸',
                 style: TextStyle(
                   fontSize: 28,
+                  height: 1.15,
                   fontWeight: FontWeight.w800,
                   color: fg,
                 ),

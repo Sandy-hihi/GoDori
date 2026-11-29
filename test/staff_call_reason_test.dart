@@ -38,55 +38,77 @@ void main() {
     expect(allowed, staffCallReasons.map((r) => r.key).toSet());
   });
 
-  Future<void> pumpDialog(WidgetTester tester, Future<void> Function(StaffCallReason) onSend) async {
+  test('firestore.rules allows the same keys for the reasons list (159차)', () {
+    final rules = File('firestore.rules').readAsStringSync();
+    final match = RegExp(r"request\.resource\.data\.reasons\.hasOnly\(\[([^\]]*)\]\)").firstMatch(rules);
+    expect(match, isNotNull, reason: 'staff_calls 규칙에 reasons 허용 목록이 있어야 함');
+    final allowed = RegExp(r"'([^']+)'").allMatches(match!.group(1)!).map((m) => m.group(1)!).toSet();
+    expect(allowed, staffCallReasons.map((r) => r.key).toSet());
+  });
+
+  test('staffCallReasonsOf reads reasons list or the old single reason', () {
+    expect(staffCallReasonsOf({'reason': 'rule', 'reasons': ['rule', 'water', 'nope']}).map((r) => r.key), ['rule', 'water']);
+    expect(staffCallReasonsOf({'reason': 'pay'}).map((r) => r.key), ['pay']);
+    expect(staffCallReasonsOf({}), isEmpty);
+  });
+
+  Future<void> pumpDialog(WidgetTester tester, Future<void> Function(List<StaffCallReason>) onSend) async {
     tester.view.physicalSize = const Size(1180, 820);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: StaffCallDialog(onSend: onSend))));
   }
 
-  testWidgets('tapping a reason sends it once and shows the confirmation', (tester) async {
-    final sent = <String>[];
-    await pumpDialog(tester, (r) async => sent.add(r.key));
+  testWidgets('picking several reasons and pressing call sends them once together', (tester) async {
+    final sent = <List<String>>[];
+    await pumpDialog(tester, (rs) async => sent.add([for (final r in rs) r.key]));
 
     for (final r in staffCallReasons) {
       expect(find.text(r.label), findsOneWidget);
     }
     expect(find.text('직원에게 전달했어요. 잠시만 기다려 주세요.'), findsNothing);
 
+    // 고르기만 해서는 안 보냄
     await tester.tap(find.text('게임 설명'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-    expect(sent, ['rule']);
-    expect(find.text('직원에게 전달했어요. 잠시만 기다려 주세요.'), findsOneWidget);
-
-    // 같은 사유는 다시 눌러도 또 보내지 않음 (타일의 글자는 그대로, 알림 줄에도 같은 글자가 하나 더 있음)
-    await tester.tap(find.text('게임 설명').first);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-    expect(sent, ['rule']);
-
-    // 다른 사유는 이어서 보낼 수 있음
     await tester.tap(find.text('물·컵'));
     await tester.pump();
+    await tester.tap(find.text('테이블 정리'));
+    await tester.pump();
+    await tester.tap(find.text('테이블 정리')); // 다시 누르면 빠짐
+    await tester.pump();
+    expect(sent, isEmpty);
+
+    await tester.tap(find.text('호출하기'));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    expect(sent, ['rule', 'water']);
+    expect(sent, [
+      ['rule', 'water']
+    ]);
+    expect(find.text('직원에게 전달했어요. 잠시만 기다려 주세요.'), findsOneWidget);
+
+    // 보낸 뒤에는 또 보내지 않음
+    await tester.tap(find.text('호출했어요'));
+    await tester.pump();
+    expect(sent.length, 1);
   });
 
   testWidgets('a failed call shows an error and can be retried', (tester) async {
     var attempts = 0;
-    await pumpDialog(tester, (r) async {
+    await pumpDialog(tester, (rs) async {
       attempts++;
       if (attempts == 1) throw Exception('offline');
     });
 
     await tester.tap(find.text('테이블 정리'));
     await tester.pump();
+    await tester.tap(find.text('호출하기'));
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     expect(find.text('직원 호출을 보내지 못했어요. 인터넷 연결을 확인해 주세요.'), findsOneWidget);
     expect(find.text('직원에게 전달했어요. 잠시만 기다려 주세요.'), findsNothing);
 
-    await tester.tap(find.text('테이블 정리'));
+    await tester.tap(find.text('호출하기'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     expect(attempts, 2);

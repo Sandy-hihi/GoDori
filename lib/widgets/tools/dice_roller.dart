@@ -211,9 +211,15 @@ class _DiceRollerState extends State<DiceRoller> with SingleTickerProviderStateM
   Widget build(BuildContext context) {
     final sum = _final.take(_count).fold<int>(0, (a, b) => a + b);
     return LayoutBuilder(builder: (context, box) {
-      final size = min(180.0, min(box.maxWidth / (_count * 1.85 + 0.3), box.maxHeight * 0.26));
+      // 159차: 주사위 칸 높이는 size × 2 — 나머지(개수 줄·결과·버튼 ≈ 280)를 빼고 남는 높이로 정해서
+      //   '주사위 굴리기' 버튼이 아래에서 잘리지 않게. 그래도 넘치면 통째로 조금 줄임(FittedBox)
+      final size = min(180.0, min(box.maxWidth / (_count * 1.85 + 0.3), max(60.0, (box.maxHeight - 290) / 2)));
       return Center(
-        child: Column(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             // 주사위 개수
@@ -293,6 +299,8 @@ class _DiceRollerState extends State<DiceRoller> with SingleTickerProviderStateM
               ),
             ),
           ],
+        ),
+        ),
         ),
       );
     });

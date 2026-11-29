@@ -41,6 +41,9 @@ void _padAppSetup() {
   AppUpdateService.instance.start();
 }
 
+/// 159차: 손님 패드 글자 배율 (Pretendard 기준 크기 × 1.1). 더 키우거나 줄이려면 이 값만 바꾸면 됨
+const double guestTextScale = 1.1;
+
 class GodoriApp extends StatelessWidget {
   const GodoriApp({super.key});
 
@@ -79,7 +82,11 @@ class GodoriApp extends StatelessWidget {
           // 120차: 비밀번호가 바뀌면 패드 강제 로그아웃 (PadSessionGuard)
           // 140차: 토스 연동 안 한 매장은 30분 동안 안 만지면 홈으로 (PadIdleHome)
           // 142차: 관리자 웹 '태블릿 자동 실행' 값을 태블릿(안드로이드 앱)에 저장 (PadDeviceSync)
-          GuestLocaleScope(child: PadSessionGuard(child: PadDeviceSync(child: PadIdleHome(child: OrderReadyOverlay(child: child ?? const SizedBox.shrink()))))),
+          // 159차: 손님 패드 글자를 전체적으로 조금 크게 (1.1배 — 가독성). 관리자 대시보드(방 0)는 AdminOrderScreen이 원래 크기로 되돌림
+          MediaQuery(
+            data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(guestTextScale)),
+            child: GuestLocaleScope(child: PadSessionGuard(child: PadDeviceSync(child: PadIdleHome(child: OrderReadyOverlay(child: child ?? const SizedBox.shrink()))))),
+          ),
       home: const StartupScreen(),
     ));
   }

@@ -37,3 +37,16 @@ StaffCallReason? staffCallReasonOf(Object? key) {
   }
   return null;
 }
+
+/// 159차: 호출 문서의 사유 목록 — 여러 개를 한 번에 고른 호출은 reasons: [key…], 예전 호출은 reason 하나.
+/// 모르는 값은 빼고, 순서는 손님이 고른 순서(= 목록 순서). 사유가 없으면 빈 목록 → 화면은 '직원 호출'
+List<StaffCallReason> staffCallReasonsOf(Map<String, dynamic> data) {
+  final raw = data['reasons'];
+  final keys = raw is List ? raw.map((e) => '$e').toList() : <String>[if (data['reason'] is String) data['reason'] as String];
+  final out = <StaffCallReason>[];
+  for (final k in keys) {
+    final r = staffCallReasonOf(k);
+    if (r != null && !out.contains(r)) out.add(r);
+  }
+  return out;
+}

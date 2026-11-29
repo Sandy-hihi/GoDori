@@ -177,8 +177,7 @@ class _GameToolsScreenState extends State<GameToolsScreen> {
       child: PadShell(
         current: 'tools',
         roomNumber: widget.roomNumber,
-        title: '게임도구',
-        subtitle: '타이머 · 주사위 · 팀 나누기',
+        title: '게임도구', // 159차: 부제('타이머 · 주사위 · 팀 나누기') 뺌 — 화면을 위로
         headerBottom: const PadTabBar(
           tabs: [
             Tab(height: 46, child: _ToolTabLabel(Icons.timer, '타이머')),
@@ -187,7 +186,7 @@ class _GameToolsScreenState extends State<GameToolsScreen> {
           ],
         ),
         body: Padding(
-          padding: const EdgeInsets.fromLTRB(32, 0, 32, 24),
+          padding: const EdgeInsets.fromLTRB(32, 0, 32, 16),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(24),
             child: ColoredBox(
@@ -345,28 +344,21 @@ class _GameToolsScreenState extends State<GameToolsScreen> {
   late bool _isTeamMode = !widget.pickFirst; // true: 팀 나누기 / false: 선 뽑기
 
   Widget _buildTeamTab() {
-    return Column(
-      children: [
-        // 모드 토글
-        Container(
-          color: Colors.white,
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _buildTeamModeButton('팀 나누기', Icons.group, true),
-              const SizedBox(width: 16),
-              _buildTeamModeButton('선 뽑기', Icons.touch_app, false),
-            ],
-          ),
-        ),
-        const Divider(height: 1),
-        Expanded(
-          // 126차: 팀 나누기 = 손가락을 꾹 대면 같은 팀끼리 같은 색 원 (lib/widgets/tools/finger_team_picker.dart)
-          // 127차: 선 뽑기도 손가락 — 꾹 댄 손가락 중 하나에 불빛 (예전 이름 입력·뽑기 순서 화면은 지움)
-          child: FingerTeamPicker(key: ValueKey(_isTeamMode), colors: _teamColors, pickOne: !_isTeamMode),
-        ),
-      ],
+    // 126차: 팀 나누기 = 손가락을 꾹 대면 같은 팀끼리 같은 색 원 (lib/widgets/tools/finger_team_picker.dart)
+    // 127차: 선 뽑기도 손가락 — 꾹 댄 손가락 중 하나에 불빛 (예전 이름 입력·뽑기 순서 화면은 지움)
+    // 159차: 모드 버튼을 팀 수 줄 왼쪽에 합침 — 줄 하나만큼 손가락 대는 칸이 넓어짐
+    return FingerTeamPicker(
+      key: ValueKey(_isTeamMode),
+      colors: _teamColors,
+      pickOne: !_isTeamMode,
+      header: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildTeamModeButton('팀 나누기', Icons.group, true),
+          const SizedBox(width: 10),
+          _buildTeamModeButton('선 뽑기', Icons.touch_app, false),
+        ],
+      ),
     );
   }
 
@@ -378,7 +370,7 @@ class _GameToolsScreenState extends State<GameToolsScreen> {
       }),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 9),
         decoration: BoxDecoration(
           color: selected ? kInk : Colors.grey.shade200,
           borderRadius: BorderRadius.circular(24),

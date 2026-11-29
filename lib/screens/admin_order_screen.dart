@@ -9,6 +9,7 @@ import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/widgets/toss_send_badge.dart';
 import 'package:boardpad/screens/admin_room_board_screen.dart';
+import 'package:boardpad/widgets/admin_pad_gate.dart';
 
 class AdminOrderScreen extends StatefulWidget {
   const AdminOrderScreen({super.key});
@@ -103,20 +104,51 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
         .update({'isAcknowledged': true});
   }
 
+  // 159차: 뒤로 가기 대신 로그아웃 버튼 — 눌러서 확인하면 대시보드를 닫음(닫히면 login_screen.dart가 로그아웃)
+  Future<void> _confirmLogout() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('로그아웃할까요?', style: TextStyle(fontWeight: FontWeight.bold)),
+        content: const Text('관리자 화면을 닫고 로그인 화면으로 가요.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('로그아웃')),
+        ],
+      ),
+    );
+    if (ok == true && mounted) Navigator.of(context).pop();
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    // 159차: 안드로이드 뒤로 가기로 관리자 화면이 닫히지 않게 (나가기는 로그아웃 버튼으로만)
+    return PopScope(
+      canPop: false,
+      child: Scaffold(
       backgroundColor: const Color(0xFF1E2B3C),
       appBar: AppBar(
         backgroundColor: const Color(0xFF1E2B3C),
-        title: const Text('주문현황', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        automaticallyImplyLeading: false, // 159차: 뒤로 가기 화살표 없앰
+        titleSpacing: 8,
+        title: Row(
+          children: [
+            TextButton.icon(
+              onPressed: _confirmLogout,
+              icon: const Icon(Icons.logout, color: Colors.white70),
+              label: const Text('로그아웃', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold)),
+            ),
+            const SizedBox(width: 12),
+            const Text('주문현황', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          ],
+        ),
         iconTheme: const IconThemeData(color: Colors.white),
         actions: [
           // 112차: 방 현황판 (방마다 이용 중·주문·결제 대기 — 읽기 전용, 뒤로 가기로 돌아옴)
           TextButton.icon(
             onPressed: () => Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => const AdminRoomBoardScreen(pad: true)),
+              MaterialPageRoute(builder: (_) => adminPadTextSize(const AdminRoomBoardScreen(pad: true))),
             ),
             icon: const Icon(Icons.meeting_room_outlined, color: Colors.white),
             label: const Text('방 현황판', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
@@ -176,7 +208,9 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
                     final data = doc.data() as Map<String, dynamic>;
                     final room = data['roomNumber']?.toString() ?? '?';
                     // 139차: 손님이 고른 호출 사유 (없으면 예전 호출 — 그냥 '직원 호출')
-                    final reason = staffCallReasonOf(data['reason']);
+                    // 159차: 여러 개를 한 번에 고른 호출(reasons)은 '게임 설명 · 물·컵'처럼 모두
+                    final reasons = staffCallReasonsOf(data);
+                    final reason = reasons.isEmpty ? null : reasons.first;
                     final ts = data['timestamp'];
                     String timeStr = '';
                     if (ts != null && ts is Timestamp) {
@@ -224,7 +258,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
                                   const SizedBox(width: 8),
                                   Flexible(
                                     child: Text(
-                                      reason?.label ?? '직원 호출',
+                                      reasons.isEmpty ? '직원 호출' : reasons.map((r) => r.label).join(' · '),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Colors.black87),
@@ -405,6 +439,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 

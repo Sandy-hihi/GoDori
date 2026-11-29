@@ -66,12 +66,12 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
   List<SoldOutRule> _soldOutRules = const [];
   StreamSubscription<List<SoldOutRule>>? _soldOutSub;
 
-  // ── 인피니티 스크롤: 모든 카테고리를 한 목록에 이어 붙이고, 마지막 카테고리 다음에 다시 처음 카테고리가
-  //    끝없이 반복됨. 위 버튼과 스크롤 위치를 서로 맞춤 ──
+  // ── 모든 카테고리를 한 목록에 이어 붙임. 위 버튼과 스크롤 위치를 서로 맞춤 ──
+  //    (159차: 끝없이 반복하던 것을 끔 — 맨 아래에서 멈춤)
   final ScrollController _scroll = ScrollController();
   List<String> _sections = []; // 메뉴가 있는 카테고리 (화면 순서)
   List<double> _sectionTops = []; // 한 바퀴 안에서 각 카테고리 제목의 위치
-  double _cycleH = 0; // 한 바퀴(모든 카테고리 한 번)의 높이
+  double _cycleH = 0; // 목록 전체 높이 (159차부터 반복 없음)
   bool _jumping = false; // 버튼을 눌러 이동하는 중에는 스크롤 감지로 버튼을 바꾸지 않음
   final Map<String, GlobalKey> _pillKeys = {};
 
@@ -80,7 +80,7 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
   static const double _cardH = 250;
   static const double _cardMinW = 220;
   static const double _gridGap = 16;
-  static const double _loopMarkH = 64; // 한 바퀴 끝 '처음으로' 표시
+  static const double _endPad = 24; // 159차: 목록 맨 아래 여백 (예전 '처음으로' 표시 자리)
 
   // 장바구니 (메뉴명(옵션) : {단가, 수량, + 포스용 메뉴 ID·이름·카테고리·기본가·옵션 목록(64차)})
   Map<String, Map<String, dynamic>> cart = {};
@@ -544,11 +544,13 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
   // 스크롤하면 지금 보고 있는 카테고리 버튼을 켬 (몇 바퀴째든 한 바퀴 안의 위치로 계산)
   void _onScroll() {
     if (_jumping || _sectionTops.isEmpty || _cycleH <= 0 || !_scroll.hasClients) return;
-    final y = (_scroll.offset + 12) % _cycleH;
+    final y = _scroll.offset + 12;
     var idx = 0;
     for (var i = 0; i < _sectionTops.length; i++) {
       if (_sectionTops[i] <= y) idx = i;
     }
+    // 159차: 맨 아래까지 내리면 마지막 카테고리 (짧은 카테고리는 맨 위까지 못 올라와서)
+    if (_scroll.position.pixels >= _scroll.position.maxScrollExtent - 2) idx = _sectionTops.length - 1;
     final c = _sections[idx];
     if (c != _selectedCategory) {
       setState(() => _selectedCategory = c);
@@ -562,8 +564,8 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
     if (idx < 0 || _cycleH <= 0 || !_scroll.hasClients) return;
     setState(() => _selectedCategory = category);
     _revealPill(category);
-    final base = (_scroll.offset / _cycleH).floor() * _cycleH;
-    final target = base + _sectionTops[idx];
+    // 159차: 반복 없는 목록 — 끝보다 더 내려가지 않게
+    final target = _sectionTops[idx].clamp(0.0, _scroll.position.maxScrollExtent).toDouble();
     _jumping = true;
     _scroll
         .animateTo(target, duration: const Duration(milliseconds: 380), curve: Curves.easeOutCubic)
@@ -656,7 +658,7 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
     );
   }
 
-  // 모든 카테고리를 이어 붙인 메뉴 목록 — 끝없이 반복 (한 바퀴 = 제목·카드 줄·'처음으로' 표시)
+  // 모든 카테고리를 이어 붙인 메뉴 목록 (제목·카드 줄). 159차: 끝에서 멈춤 — 반복 없음
   Widget _menuScroll(Map<String, List<Map<String, dynamic>>> byCategory) {
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -665,7 +667,7 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
         final cols = ((usable + _gridGap) / (_cardMinW + _gridGap)).floor().clamp(2, 6).toInt();
 
         // 한 바퀴를 줄 단위로 펼침. 줄마다 높이가 정해져 있어 위치 계산·이동이 정확함
-        final items = <({int kind, String cat, int row, double h})>[]; // kind 0 제목, 1 카드 줄, 2 처음으로
+        final items = <({int kind, String cat, int row, double h})>[]; // kind 0 제목, 1 카드 줄, 2 맨 아래 여백
         final tops = <double>[];
         var y = 0.0;
         for (final c in _sections) {
@@ -679,19 +681,24 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
             y += h;
           }
         }
-        items.add((kind: 2, cat: '', row: 0, h: _loopMarkH));
-        y += _loopMarkH;
+        items.add((kind: 2, cat: '', row: 0, h: _endPad));
+        y += _endPad;
         _sectionTops = tops;
         _cycleH = y;
         final n = items.length;
 
-        return ListView.builder(
+        // 159차: 맨 위·맨 아래에서 늘어나거나 더 밀리지 않게 (끝에서 딱 멈춤)
+        return ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(overscroll: false),
+          child: ListView.builder(
           controller: _scroll,
+          physics: const ClampingScrollPhysics(),
           padding: const EdgeInsets.only(left: padL, right: padR),
-          // itemCount 없음 → 끝없이 이어짐. 높이를 미리 알려 줘서 멀리 이동해도 정확·가벼움
-          itemExtentBuilder: (index, _) => items[index % n].h,
+          itemCount: n,
+          // 높이를 미리 알려 줘서 멀리 이동해도 정확·가벼움
+          itemExtentBuilder: (index, _) => index < n ? items[index].h : null,
           itemBuilder: (context, index) {
-            final it = items[index % n];
+            final it = items[index];
             switch (it.kind) {
               case 0:
                 return Align(
@@ -729,28 +736,10 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
                   ),
                 );
               default:
-                return const Align(
-                  alignment: Alignment.topCenter,
-                  child: Row(
-                    children: [
-                      Expanded(child: Divider(color: kLine, thickness: 1)),
-                      Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 14),
-                        child: Row(
-                          children: [
-                            Icon(Icons.replay_rounded, size: 18, color: kMuted),
-                            SizedBox(width: 6),
-                            GuestText('메뉴 처음부터 다시',
-                                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: kMuted)),
-                          ],
-                        ),
-                      ),
-                      Expanded(child: Divider(color: kLine, thickness: 1)),
-                    ],
-                  ),
-                );
+                return const SizedBox.shrink(); // 맨 아래 여백
             }
           },
+          ),
         );
       },
     );

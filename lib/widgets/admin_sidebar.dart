@@ -9,6 +9,7 @@ import 'package:boardpad/screens/admin_store_settings_screen.dart';
 import 'package:boardpad/screens/admin_room_board_screen.dart';
 import 'package:boardpad/screens/admin_translation_screen.dart';
 import 'package:boardpad/screens/admin_stock_screen.dart';
+import 'package:boardpad/screens/admin_order_log_screen.dart';
 import 'package:boardpad/services/admin_session.dart';
 import 'package:boardpad/services/store_features.dart';
 
@@ -22,7 +23,7 @@ class AdminSidebar extends StatelessWidget {
 
   const AdminSidebar({super.key, required this.currentScreen, required this.onNavigate});
 
-  static const _selfOpened = {'rooms', 'translate', 'stock'};
+  static const _selfOpened = {'rooms', 'translate', 'stock', 'orderLog'}; // orderLog = 주문 기록(159차)
 
   /// 관리자 웹 화면 바꾸기 (애니메이션 없이 바꿔 끼움)
   static void go(BuildContext context, String screen) {
@@ -36,6 +37,7 @@ class AdminSidebar extends StatelessWidget {
       'rooms' => const AdminRoomBoardScreen(),
       'translate' => const AdminTranslationScreen(),
       'stock' => const AdminStockScreen(),
+      'orderLog' => const AdminOrderLogScreen(),
       _ => null,
     };
     if (target == null) return;
@@ -85,6 +87,7 @@ class AdminSidebar extends StatelessWidget {
               _buildItem(Icons.translate_rounded, '번역 관리', 'translate'),
               const Divider(color: Colors.white24),
               _buildItem(Icons.meeting_room_outlined, '방 현황판', 'rooms'),
+              _buildItem(Icons.receipt_long_outlined, '주문 기록', 'orderLog'), // 159차
               _StockGate(child: _buildItem(Icons.inventory_2_outlined, '재고관리', 'stock')),
               ],
             ),
@@ -159,6 +162,7 @@ class AdminSidebar extends StatelessWidget {
                   item(Icons.translate_rounded, '번역 관리', 'translate'),
                   const Divider(color: Colors.white24, height: 1),
                   item(Icons.meeting_room_outlined, '방 현황판', 'rooms'),
+                  item(Icons.receipt_long_outlined, '주문 기록', 'orderLog'), // 159차
                   _StockGate(child: item(Icons.inventory_2_outlined, '재고관리', 'stock')),
                       ],
                 ),

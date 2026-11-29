@@ -8,17 +8,17 @@ import 'package:boardpad/services/store_scope.dart';
 
 class StaffCallService {
   /// 139차(팀원 staff-call-reason 브랜치에서 가져옴): '직원 호출'을 누르면 사유 고르기 창.
-  /// 직원 호출 창을 띄움. 손님이 사유를 누르면 바로 호출이 가고, 창 안에서 '전달했어요'를 보여 줌.
-  /// (예전: "직원을 호출하시겠습니까?" 확인만 — 왜 불렀는지 직원이 모르고, 보냈는지 손님도 확인이 안 됐음)
+  /// 159차: 사유를 여러 개 고른 뒤 [호출하기]를 한 번 누르면 호출 한 건으로 감 (예전엔 누를 때마다 한 건씩 → 관리자 패드에 여러 건)
   static Future<void> callStaff(BuildContext context, int roomNumber) {
     return showDialog<void>(
       context: context,
-      builder: (ctx) => StaffCallDialog(onSend: (reason) => sendCall(roomNumber, reason.key)),
+      builder: (ctx) => StaffCallDialog(onSend: (reasons) => sendCall(roomNumber, [for (final r in reasons) r.key])),
     );
   }
 
   /// 호출 문서 만들기 — 보안 규칙: 로그인한 그 방 패드만, 자기 방 번호로 호출 가능
-  static Future<void> sendCall(int roomNumber, String reasonKey) async {
+  /// reasons(159차) = 고른 사유 전부, reason = 첫 번째 (예전 관리자 화면·방 현황판도 읽을 수 있게)
+  static Future<void> sendCall(int roomNumber, List<String> reasonKeys) async {
     await AdminSession.ensureSignedIn();
     final col = StoreScope.col('staff_calls');
     final base = <String, dynamic>{
@@ -26,52 +26,74 @@ class StaffCallService {
       'timestamp': FieldValue.serverTimestamp(),
       'isAcknowledged': false,
     };
+    if (reasonKeys.isEmpty) {
+      await col.add(base);
+      return;
+    }
     try {
-      await col.add({...base, 'reason': reasonKey});
+      await col.add({...base, 'reason': reasonKeys.first, if (reasonKeys.length > 1) 'reasons': reasonKeys});
     } on FirebaseException catch (e) {
-      // 보안 규칙이 아직 reason 필드를 모르면(규칙 배포 전) 거절됨 → 사유 없이 예전 모양으로 다시 보냄.
+      // 보안 규칙이 아직 reasons 필드를 모르면(규칙 배포 전) 거절됨 → 예전처럼 사유마다 한 건씩.
       // 앱과 규칙의 배포 순서가 어긋나도 호출 자체는 끊기지 않게 하려는 것. 규칙이 배포된 뒤에는 이 길로 오지 않음
       if (e.code != 'permission-denied') rethrow;
-      await col.add(base);
+      for (final k in reasonKeys) {
+        try {
+          await col.add({...base, 'reason': k});
+        } on FirebaseException catch (e2) {
+          if (e2.code != 'permission-denied') rethrow;
+          await col.add(base);
+          return;
+        }
+      }
     }
   }
 }
 
-/// 직원 호출 창 — 사유 타일을 누르면 [onSend] 로 보내고 결과를 창 안에 보여 줌.
+/// 직원 호출 창 — 사유 타일을 눌러 여러 개 고르고(다시 누르면 빼기) [호출하기]로 한 번에 보냄 (159차).
 /// [onSend] 를 밖에서 받는 건 화면 테스트에서 서버 없이 확인하려는 것 (test/staff_call_reason_test.dart)
 class StaffCallDialog extends StatefulWidget {
   const StaffCallDialog({super.key, required this.onSend});
 
-  final Future<void> Function(StaffCallReason reason) onSend;
+  final Future<void> Function(List<StaffCallReason> reasons) onSend;
 
   @override
   State<StaffCallDialog> createState() => _StaffCallDialogState();
 }
 
 class _StaffCallDialogState extends State<StaffCallDialog> {
-  final Set<String> _sent = {}; // 이 창에서 이미 보낸 사유 — 같은 걸 두 번 못 누르게
-  String? _sending; // 보내는 중인 사유 key
-  StaffCallReason? _lastSent;
+  final Set<String> _picked = {}; // 고른 사유 key
+  bool _sending = false;
+  List<StaffCallReason>? _lastSent; // 보낸 사유 (보낸 뒤에는 고르기 막음 — 또 부르려면 창을 다시 열기)
   String? _error;
 
-  Future<void> _send(StaffCallReason reason) async {
-    if (_sending != null || _sent.contains(reason.key)) return;
+  List<StaffCallReason> get _pickedList => [for (final r in staffCallReasons) if (_picked.contains(r.key)) r];
+
+  void _toggle(StaffCallReason r) {
+    if (_sending || _lastSent != null) return;
     setState(() {
-      _sending = reason.key;
+      _error = null;
+      if (!_picked.remove(r.key)) _picked.add(r.key);
+    });
+  }
+
+  Future<void> _send() async {
+    if (_sending || _lastSent != null || _picked.isEmpty) return;
+    final list = _pickedList;
+    setState(() {
+      _sending = true;
       _error = null;
     });
     try {
-      await widget.onSend(reason);
+      await widget.onSend(list);
       if (!mounted) return;
       setState(() {
-        _sent.add(reason.key);
-        _lastSent = reason;
-        _sending = null;
+        _lastSent = list;
+        _sending = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _sending = null;
+        _sending = false;
         _error = e is AdminLoginException ? e.message : '직원 호출을 보내지 못했어요. 인터넷 연결을 확인해 주세요.';
       });
     }
@@ -79,6 +101,7 @@ class _StaffCallDialogState extends State<StaffCallDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final sent = _lastSent != null;
     return Dialog(
       backgroundColor: Colors.white,
       insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
@@ -113,17 +136,44 @@ class _StaffCallDialogState extends State<StaffCallDialog> {
                 _statusBanner(),
               ],
               const SizedBox(height: 18),
-              Align(
-                alignment: Alignment.centerRight,
-                child: FilledButton(
-                  onPressed: () => Navigator.pop(context),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: kInk,
-                    minimumSize: const Size(140, 50),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 56,
+                      child: FilledButton.icon(
+                        onPressed: (_picked.isEmpty || _sending || sent) ? null : _send,
+                        icon: _sending
+                            ? const SizedBox(
+                                width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 3, color: Colors.white))
+                            : Icon(sent ? Icons.check_circle_rounded : Icons.notifications_active_rounded),
+                        label: GuestText(
+                          sent ? '호출했어요' : (_picked.isEmpty ? '필요한 것을 골라 주세요' : '호출하기'),
+                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                        ),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: kOrange,
+                          disabledBackgroundColor: sent ? const Color(0xFF1E7B4F) : const Color(0xFFE9E3D8),
+                          disabledForegroundColor: sent ? Colors.white : kMuted,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                      ),
+                    ),
                   ),
-                  child: const GuestText('닫기', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-                ),
+                  const SizedBox(width: 12),
+                  SizedBox(
+                    height: 56,
+                    child: FilledButton(
+                      onPressed: () => Navigator.pop(context),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: kInk,
+                        minimumSize: const Size(140, 56),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                      ),
+                      child: const GuestText('닫기', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -150,7 +200,7 @@ class _StaffCallDialogState extends State<StaffCallDialog> {
               GuestText('직원 호출', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: kInk)),
               SizedBox(height: 2),
               GuestText(
-                '필요한 걸 누르면 바로 직원에게 전달돼요',
+                '필요한 것을 모두 고른 뒤 호출하기를 눌러 주세요',
                 style: TextStyle(fontSize: 15, color: kMuted, height: 1.35),
               ),
             ],
@@ -161,16 +211,15 @@ class _StaffCallDialogState extends State<StaffCallDialog> {
   }
 
   Widget _tile(StaffCallReason r) {
-    final sent = _sent.contains(r.key);
-    final sending = _sending == r.key;
-    final enabled = _sending == null && !sent;
-    final fg = sent ? Colors.white : kInk;
+    final picked = _picked.contains(r.key);
+    final enabled = !_sending && _lastSent == null;
+    final fg = picked ? Colors.white : kInk;
     return Material(
-      color: sent ? kOrange : kBg,
+      color: picked ? kOrange : kBg,
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: enabled ? () => _send(r) : null,
+        onTap: enabled ? () => _toggle(r) : null,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
           child: Column(
@@ -178,13 +227,7 @@ class _StaffCallDialogState extends State<StaffCallDialog> {
             children: [
               SizedBox(
                 height: 32,
-                child: sending
-                    ? const SizedBox(
-                        width: 26,
-                        height: 26,
-                        child: CircularProgressIndicator(strokeWidth: 3, color: kOrange),
-                      )
-                    : Icon(sent ? Icons.check_circle_rounded : r.icon, size: 30, color: sent ? Colors.white : kOrange),
+                child: Icon(picked ? Icons.check_circle_rounded : r.icon, size: 30, color: picked ? Colors.white : kOrange),
               ),
               const SizedBox(height: 8),
               // 번역문이 길어도 잘리지 않게 한 줄 안에서 글자를 줄임
@@ -202,7 +245,7 @@ class _StaffCallDialogState extends State<StaffCallDialog> {
                 textAlign: TextAlign.center,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 13, height: 1.3, color: sent ? Colors.white70 : kMuted),
+                style: TextStyle(fontSize: 13, height: 1.3, color: picked ? Colors.white70 : kMuted),
               ),
             ],
           ),
@@ -225,7 +268,12 @@ class _StaffCallDialogState extends State<StaffCallDialog> {
           Icon(isError ? Icons.error_outline_rounded : Icons.check_circle_rounded, color: color, size: 22),
           const SizedBox(width: 10),
           if (!isError) ...[
-            GuestText(_lastSent!.label, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: color)),
+            Flexible(
+              child: Text(_lastSent!.map((r) => guestTr(context, r.label)).join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: color)),
+            ),
             const SizedBox(width: 8),
           ],
           Expanded(

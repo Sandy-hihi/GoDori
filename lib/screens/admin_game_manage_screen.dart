@@ -20,6 +20,9 @@ import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/game_admin/game_edit_dialog.dart';
 import 'package:boardpad/widgets/game_admin/game_form.dart';
 import 'package:boardpad/widgets/game_admin/p6_sync_dialog.dart';
+import 'package:boardpad/widgets/game_admin/game_info_fill_dialog.dart';
+import 'package:boardpad/services/game_info_service.dart';
+import 'package:boardpad/services/translate_sync.dart';
 import 'package:boardpad/services/store_features.dart';
 import 'admin_event_manage_screen.dart';
 import 'admin_menu_manage_screen.dart';
@@ -285,10 +288,12 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
       {'items': FieldValue.arrayUnion([name.trim()])},
       SetOptions(merge: true),
     );
+    TranslateSync.kick(); // 159차: 장르 이름도 손님 패드 자동 번역
   }
 
   Future<void> _deleteGenre(String name) async {
     await StoreScope.col('settings').doc('genres').update({'items': FieldValue.arrayRemove([name])});
+    TranslateSync.kick(); // 159차: 지운 장르의 번역 정리
   }
 
   Future<void> _editGenre(String oldName, String newName) async {
@@ -303,6 +308,7 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
       items[idx] = nn;
       transaction.update(genresRef, {'items': items});
     });
+    TranslateSync.kick(); // 159차: 바뀐 장르 이름 번역
 
     // 그 장르를 가진 게임도 같이 바꿈 (새 방식 genres 목록 + 예전 방식 genre 하나 모두)
     final byList = await _gamesRef.where('genres', arrayContains: oldName).get();
@@ -521,7 +527,7 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
     });
     try {
       final (imageFields, _) = await _addForm.uploadImages();
-      await _gamesRef.add({
+      final newDoc = await _gamesRef.add({
         ...fields,
         'imageUrl': '',
         'rulebookImageUrl': '',
@@ -531,6 +537,8 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
         'newHidden': false,
         'timestamp': FieldValue.serverTimestamp(),
       });
+      // 159차: 새 게임의 영어 이름·자세한 설명(비어 있으면 AI가 씀)·번역을 서버가 채움 (기다리지 않음)
+      GameInfoService.kick(newDoc.id);
       _addForm.clear();
       if (!mounted) return;
       setState(() {
@@ -1627,6 +1635,11 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                           MenuItemButton(
                             onPressed: () => _openPanel(() => _buildTimeFillCard(_lastAll)),
                             child: const Text('소요시간 BGG로 채우기'),
+                          ),
+                          // 159차: 영어 이름(외국어 화면) + 자세한 설명(AI 요약) + 설명 번역
+                          MenuItemButton(
+                            onPressed: () => showGameInfoFillDialog(context, [for (final d in _lastAll) (d.id, d.data())]),
+                            child: const Text('영어 이름·설명 채우기 (AI)'),
                           ),
                         ],
                         builder: (context, controller, child) => OutlinedButton.icon(

@@ -413,12 +413,16 @@ class LatestItemTitle extends StatelessWidget {
   final TextStyle style;
   final int maxLines;
 
+  /// 159차: true면 첫 글 하나가 아니라 글 제목을 모두 (칸에 들어가는 만큼, 넘치면 '외 N개') — 홈 '진행 중인 이벤트'
+  final bool showAll;
+
   const LatestItemTitle({
     super.key,
     required this.docId,
     required this.emptyText,
     required this.style,
     this.maxLines = 2,
+    this.showAll = false,
   });
 
   @override
@@ -426,23 +430,50 @@ class LatestItemTitle extends StatelessWidget {
     return StreamBuilder<DocumentSnapshot>(
       stream: StoreScope.col('settings').doc(docId).snapshots(),
       builder: (context, snapshot) {
-        String title = '';
+        final titles = <String>[];
         final data = snapshot.data?.data();
         if (data is Map<String, dynamic>) {
           final items = data['items'];
-          if (items is List && items.isNotEmpty && items.first is Map) {
-            // 매장이 넣은 번역(translations) → 없으면 번역표에 같은 문장이 있을 때만 (81차)
-            title = GuestLanguage.instance.translateExact(
-              guestField(context, items.first as Map, 'title'),
-            );
+          if (items is List) {
+            for (final it in items) {
+              if (it is! Map) continue;
+              // 매장이 넣은 번역(translations) → 없으면 번역표에 같은 문장이 있을 때만 (81차)
+              final t = GuestLanguage.instance.translateExact(guestField(context, it, 'title')).trim();
+              if (t.isNotEmpty) titles.add(t);
+              if (!showAll) break;
+            }
           }
         }
-        return Text(
-          title.isEmpty ? guestTr(context, emptyText) : title,
-          maxLines: maxLines,
-          overflow: TextOverflow.ellipsis,
-          style: style,
-        );
+        if (titles.isEmpty || !showAll) {
+          return Text(
+            titles.isEmpty ? guestTr(context, emptyText) : titles.first,
+            maxLines: maxLines,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          );
+        }
+        // 여러 개: 한 줄에 하나 (• 제목), 칸에 들어가는 줄 수만큼
+        return LayoutBuilder(builder: (context, box) {
+          final lineH = (style.fontSize ?? 15) * (style.height ?? 1.4) + 2;
+          final fit = box.maxHeight.isFinite ? (box.maxHeight / lineH).floor().clamp(1, 20).toInt() : titles.length;
+          final more = titles.length > fit ? titles.length - (fit - 1) : 0;
+          final shown = more > 0 ? titles.take(fit - 1).toList() : titles;
+          Widget line(String t, {bool muted = false}) => Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: Text(t,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: muted ? style.copyWith(fontWeight: FontWeight.w700) : style),
+              );
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final t in shown) line('• $t'),
+              if (more > 0) line(guestTr(context, '외 $more개'), muted: true),
+            ],
+          );
+        });
       },
     );
   }
@@ -462,6 +493,7 @@ const List<String> homePlayerOptions = [
 Future<List<String>> loadGenres() async {
   try {
     final doc = await StoreScope.col('settings').doc('genres').get();
+    GenreNames.update((doc.data() ?? {})['translations']); // 159차: 장르 이름 번역
     final items = (doc.data() ?? {})['items'];
     if (items is List) return items.map((e) => e.toString()).toList();
   } catch (_) {}
@@ -521,7 +553,8 @@ Future<void> showFilterPicker({
                               radius: 7,
                             )
                           : null,
-                      label: GuestText(value, style: const TextStyle(fontSize: 17)),
+                      // 159차: 장르는 매장이 만든 이름이라 서버 번역(GenreNames), 그 밖에는 고정 번역
+                      label: Text(GenreNames.of(context, value), style: const TextStyle(fontSize: 17)),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
                         vertical: 8,

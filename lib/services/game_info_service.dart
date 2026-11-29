@@ -1,0 +1,70 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+
+import 'package:boardpad/services/admin_session.dart';
+
+/// 159차: 게임 영어 이름 + 자세한 설명(AI 요약) + 설명 번역 — 서버 functions/src/game-info.js POST /api/games/info
+/// 관리자 웹 '보드게임 관리'의 [영어 이름·설명 채우기](10개씩 나눠 부름), 게임 추가·수정 뒤(그 게임 하나)
+class GameInfoResult {
+  final String id;
+  final String title;
+  final String name; // filled | had | notFound | skipped
+  final String summary; // filled | had | noBgg | noAi | failed | skipped
+  final bool translated;
+  const GameInfoResult(this.id, this.title, this.name, this.summary, this.translated);
+
+  factory GameInfoResult.fromJson(Map<String, dynamic> j) => GameInfoResult(
+        '${j['id'] ?? ''}',
+        '${j['title'] ?? ''}',
+        '${j['name'] ?? 'skipped'}',
+        '${j['summary'] ?? 'skipped'}',
+        j['translated'] == true,
+      );
+}
+
+class GameInfoException implements Exception {
+  final String message;
+  GameInfoException(this.message);
+  @override
+  String toString() => message;
+}
+
+class GameInfoService {
+  static const int batchSize = 10; // 서버 한 번 최대 (game-info.js MAX_IDS)
+
+  /// 게임 몇 개(최대 10개) 채우기. names/summaries를 false로 주면 번역만
+  static Future<List<GameInfoResult>> fill(List<String> ids,
+      {bool names = true, bool summaries = true, bool force = false}) async {
+    final token = await AdminSession.idToken();
+    if (token == null) throw GameInfoException('관리자 로그인이 필요해요. 다시 로그인해 주세요.');
+    final res = await http
+        .post(
+          Uri.parse('${AdminSession.apiOrigin()}/api/games/info'),
+          headers: {'content-type': 'application/json', 'authorization': 'Bearer $token'},
+          body: jsonEncode({'gameIds': ids, 'names': names, 'summaries': summaries, 'force': force}),
+        )
+        .timeout(const Duration(seconds: 110));
+    final body = utf8.decode(res.bodyBytes);
+    Map<String, dynamic> j = {};
+    try {
+      j = Map<String, dynamic>.from(jsonDecode(body) as Map);
+    } catch (_) {}
+    if (res.statusCode != 200) {
+      throw GameInfoException((j['message'] ?? '게임 정보를 채우지 못했어요. (${res.statusCode})').toString());
+    }
+    return [
+      for (final r in (j['results'] as List? ?? const []))
+        if (r is Map) GameInfoResult.fromJson(Map<String, dynamic>.from(r)),
+    ];
+  }
+
+  /// 저장한 뒤 조용히 (기다리지 않음, 실패해도 저장은 그대로 — 다음에 [영어 이름·설명 채우기]로 다시)
+  static void kick(String id, {bool names = true, bool summaries = true}) {
+    fill([id], names: names, summaries: summaries).then(
+      (r) => debugPrint('게임 정보 채우기: ${r.map((x) => '${x.title} ${x.name}/${x.summary}/${x.translated}').join(', ')}'),
+      onError: (Object e) => debugPrint('게임 정보 채우기 실패(나중에 다시): $e'),
+    );
+  }
+}

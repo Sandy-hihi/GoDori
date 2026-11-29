@@ -27,6 +27,14 @@ service firebase.storage {
                             && request.resource.size < 20 * 1024 * 1024;
     }
 
+    // 159차: 룰북 PDF (관리자 웹 보드게임 관리 → 손님 패드 '룰북 보기') — rulebook_pdfs 폴더에만, 30MB 이하
+    //   (위 규칙과 겹치는 경로 — 둘 중 하나라도 허용하면 허용. 보기·지우기는 위 규칙 그대로)
+    match /stores/{storeId}/rulebook_pdfs/{file} {
+      allow create, update: if adminOf(storeId)
+                            && request.resource.contentType == 'application/pdf'
+                            && request.resource.size < 30 * 1024 * 1024;
+    }
+
     // 47차 전에 올린 파일 (예전 매장 1곳 시절) — 새로 올리기는 막음
     match /{folder}/{allPaths=**} {
       allow read: if folder != 'stores';

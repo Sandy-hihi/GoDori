@@ -92,7 +92,20 @@ Future<void> openRuleVideo(BuildContext context, Map<String, dynamic> game) asyn
     await _openLink(context, yt);
     return;
   }
+  // 159차: 영상이 준비 안 된 게임은 유튜브에서 '<게임 이름> 설명 영상'을 검색해서 엶
+  final search = youtubeSearchUrlOf(game);
+  if (search != null) {
+    await _openLink(context, search);
+    return;
+  }
   padSnack(context, '등록된 룰 영상이 없어요. 직원에게 설명을 요청해 주세요.');
+}
+
+/// 159차: 유튜브 검색 주소 — 매장에 적힌 한국어 이름 + ' 설명 영상' (이름이 없으면 null)
+String? youtubeSearchUrlOf(Map<String, dynamic> game) {
+  final name = _clean(game['title']);
+  if (name.isEmpty) return null;
+  return Uri.https('www.youtube.com', '/results', {'search_query': '$name 설명 영상'}).toString();
 }
 
 /// 매장 영상 재생 팝업 (가로 영상 기준)

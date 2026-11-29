@@ -8,6 +8,7 @@ import 'package:boardpad/widgets/admin_dialog_width.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'package:boardpad/services/bgg_service.dart';
+import 'package:boardpad/services/pdf_picker.dart';
 import 'package:boardpad/utils/game_meta.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
@@ -28,6 +29,15 @@ Future<String> uploadGameImage(Uint8List bytes, String folder, {String ext = 'jp
   final task = await ref.putData(bytes, SettableMetadata(contentType: contentType));
   return task.ref.getDownloadURL();
 }
+
+/// 159차: 룰북 PDF 올리기 (Storage stores/{매장}/rulebook_pdfs/ — storage.rules가 PDF 30MB 이하만 받음)
+Future<String> uploadRulebookPdf(Uint8List bytes) async {
+  final ref = StoreScope.storage.child('rulebook_pdfs/${DateTime.now().millisecondsSinceEpoch}.pdf');
+  final task = await ref.putData(bytes, SettableMetadata(contentType: 'application/pdf'));
+  return task.ref.getDownloadURL();
+}
+
+const int rulebookPdfMaxBytes = 30 * 1024 * 1024;
 
 Future<void> deleteStorageUrl(String? url) async {
   if (url == null || url.isEmpty) return;
@@ -82,12 +92,19 @@ class GameForm {
   final tags = TextEditingController();
   final videoUrl = TextEditingController();
   final pickNote = TextEditingController();
+  final englishName = TextEditingController(); // 159차: 영어 이름(bggName) — 외국어 손님 화면의 게임 이름
+  final description = TextEditingController(); // 159차: 자세한 설명 (손님 게임 상세 화면)
+  String _descriptionBefore = ''; // 불러온 설명 — 바뀌었으면 저장 뒤 번역
 
   Set<String> genres = {};
   String? manualDifficulty; // weight가 없을 때만 직접 고름
   bool expansion = false;
-  String? bggName;
+  String? get bggName => englishName.text.trim().isEmpty ? null : englishName.text.trim();
+  set bggName(String? v) => englishName.text = v ?? '';
   String? bggInfo; // 화면 안내용
+
+  /// 159차: 설명을 이 창에서 고쳤는지 (저장 뒤 영어·중국어·일본어 번역을 부름)
+  bool get descriptionChanged => description.text.trim() != _descriptionBefore;
 
   Uint8List? imageBytes;
   String imageExt = 'jpg';
@@ -98,15 +115,26 @@ class GameForm {
   String? existingRulebookUrl;
   bool removeRulebook = false;
 
+  // 159차: 룰북 PDF
+  Uint8List? rulebookPdfBytes;
+  String? rulebookPdfName;
+  String? existingRulebookPdfUrl;
+  bool removeRulebookPdf = false;
+
   String? existingPlayersText; // 인원 숫자 없이 예전 방식으로 적힌 문자열(예: "2~4인") 보존용
 
   String? get autoDifficulty => difficultyFromWeight(asDouble(weight.text));
   String? get difficulty => autoDifficulty ?? manualDifficulty;
 
   void clear() {
-    for (final c in [geekId, name, minPlayers, maxPlayers, recommended, weight, rank, time, tags, videoUrl, pickNote]) {
+    for (final c in [geekId, name, minPlayers, maxPlayers, recommended, weight, rank, time, tags, videoUrl, pickNote, englishName, description]) {
       c.clear();
     }
+    _descriptionBefore = '';
+    rulebookPdfBytes = null;
+    rulebookPdfName = null;
+    existingRulebookPdfUrl = null;
+    removeRulebookPdf = false;
     genres = {};
     manualDifficulty = null;
     expansion = false;
@@ -133,7 +161,8 @@ class GameForm {
     rank.text = g.rank != null ? '${g.rank}' : '';
     final t = g.playTimeText;
     if (t != null) time.text = t; // BGG 플레이 시간 (없으면 적힌 값 그대로)
-    bggName = g.bggName;
+    // BGG에 한국어 이름이 없으면 g.name이 곧 원래(영어) 이름 — 159차: 그때도 영어 이름 칸을 채움
+    bggName = g.bggName ?? (RegExp(r'[가-힣]').hasMatch(g.name) ? null : g.name);
     bggInfo = bggInfoText(g);
   }
 
@@ -160,8 +189,11 @@ class GameForm {
     manualDifficulty = difficultyLabels.contains(diff) ? diff : null;
     expansion = d['expansion'] == true;
     bggName = d['bggName']?.toString();
+    description.text = (d['description'] ?? '').toString();
+    _descriptionBefore = description.text.trim();
     existingImageUrl = (d['imageUrl'] ?? '').toString();
     existingRulebookUrl = (d['rulebookImageUrl'] ?? '').toString();
+    existingRulebookPdfUrl = (d['rulebookPdfUrl'] ?? '').toString();
   }
 
   List<String> orderedGenres(List<String> all) => [
@@ -190,6 +222,10 @@ class GameForm {
     if (rText.isNotEmpty && (r == null || r < 1)) throw GameFormError('긱 순위를 확인해 주세요.');
     final gid = geekId.text.trim();
     if (gid.isNotEmpty && !RegExp(r'^\d+$').hasMatch(gid)) throw GameFormError('BGG geek ID는 숫자로 입력해 주세요.');
+    final en = englishName.text.trim();
+    if (en.length > 80) throw GameFormError('영어 이름은 80자까지 입력할 수 있어요.');
+    final desc = description.text.trim();
+    if (desc.length > 600) throw GameFormError('자세한 설명은 600자까지 입력할 수 있어요.');
 
     final legacy = legacyGameFields(
       genres: orderedGenres(allGenres),
@@ -214,6 +250,9 @@ class GameForm {
       'videoUrl': videoUrl.text.trim(),
       'pickNote': pickNote.text.trim(),
       'expansion': expansion,
+      'description': desc,
+      // 사장님이 고친 설명은 'manual' (AI가 쓴 건 서버가 'ai') — 고치지 않았으면 그대로 둠
+      if (descriptionChanged) 'descriptionSource': desc.isEmpty ? null : 'manual',
     };
   }
 
@@ -235,11 +274,19 @@ class GameForm {
       fields['rulebookImageUrl'] = '';
       if ((existingRulebookUrl ?? '').isNotEmpty) toDelete.add(existingRulebookUrl!);
     }
+    // 159차: 룰북 PDF
+    if (rulebookPdfBytes != null) {
+      fields['rulebookPdfUrl'] = await uploadRulebookPdf(rulebookPdfBytes!);
+      if ((existingRulebookPdfUrl ?? '').isNotEmpty) toDelete.add(existingRulebookPdfUrl!);
+    } else if (removeRulebookPdf) {
+      fields['rulebookPdfUrl'] = '';
+      if ((existingRulebookPdfUrl ?? '').isNotEmpty) toDelete.add(existingRulebookPdfUrl!);
+    }
     return (fields, toDelete);
   }
 
   void dispose() {
-    for (final c in [geekId, name, minPlayers, maxPlayers, recommended, weight, rank, time, tags, videoUrl, pickNote]) {
+    for (final c in [geekId, name, minPlayers, maxPlayers, recommended, weight, rank, time, tags, videoUrl, pickNote, englishName, description]) {
       c.dispose();
     }
   }
@@ -418,6 +465,12 @@ class _GameFormFieldsState extends State<GameFormFields> {
         ),
         const SizedBox(height: 16),
         TextField(controller: f.name, maxLength: 40, decoration: adminInput('게임 이름')),
+        // 159차: 영어·중국어·일본어 손님 화면에는 이 이름이 보여요 (BGG에서 가져오면 자동으로 채워짐)
+        TextField(
+          controller: f.englishName,
+          maxLength: 80,
+          decoration: adminInput('영어 이름 (외국어 화면용)', hint: '예: Splendor — BGG 공식 이름'),
+        ),
         const SizedBox(height: 4),
         _fieldRow([
           TextField(controller: f.minPlayers, keyboardType: TextInputType.number, decoration: adminInput('최소 인원')),
@@ -487,6 +540,15 @@ class _GameFormFieldsState extends State<GameFormFields> {
         ),
         const SizedBox(height: 12),
         TextField(controller: f.pickNote, maxLength: 60, decoration: adminInput('매장 추천 한마디 (선택, 매장 추천 게임에만 쓰여요)')),
+        // 159차: 손님 게임 상세 화면의 '게임 소개' — 비워 두면 목록의 [영어 이름·설명 채우기]가 AI로 써 줘요
+        TextField(
+          controller: f.description,
+          maxLength: 600,
+          minLines: 3,
+          maxLines: 6,
+          decoration: adminInput('자세한 설명 (손님 상세 화면, 저장하면 자동 번역)',
+              hint: '무엇을 하는 게임인지, 어떻게 이기는지 2~3문장'),
+        ),
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           controlAffinity: ListTileControlAffinity.leading,
@@ -511,6 +573,77 @@ class _GameFormFieldsState extends State<GameFormFields> {
               f.removeRulebook = true;
             }
           }),
+        ),
+        const SizedBox(height: 12),
+        _pdfBox(),
+      ],
+    );
+  }
+
+  // 159차: 룰북 PDF — 올린 게임만 손님 상세 화면에 '룰북 보기' 버튼
+  Widget _pdfBox() {
+    final hasUrl = !f.removeRulebookPdf && (f.existingRulebookPdfUrl ?? '').isNotEmpty;
+    final has = f.rulebookPdfBytes != null || hasUrl;
+    final status = f.rulebookPdfBytes != null
+        ? '${f.rulebookPdfName ?? '새 PDF'} (${(f.rulebookPdfBytes!.length / (1024 * 1024)).toStringAsFixed(1)}MB) — 저장하면 올라가요'
+        : (hasUrl ? '올린 PDF가 있어요 — 손님 화면에 [룰북 보기]가 보여요' : '없음 — 올리면 손님 화면에 [룰북 보기]가 생겨요');
+    return Row(
+      children: [
+        Container(
+          width: 72,
+          height: 72,
+          decoration: BoxDecoration(color: Colors.grey.shade200, borderRadius: BorderRadius.circular(8)),
+          child: Icon(Icons.picture_as_pdf, size: 34, color: has ? Colors.redAccent : Colors.grey),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('룰북 PDF (선택, 30MB 이하)', style: TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 2),
+              Text(status, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 8,
+                children: [
+                  OutlinedButton(
+                    onPressed: !pdfPickSupported
+                        ? null
+                        : () async {
+                            final picked = await pickPdfFile();
+                            if (picked == null || !mounted) return;
+                            if (picked.bytes.length > rulebookPdfMaxBytes) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(content: Text('PDF가 30MB보다 커요. 용량을 줄여서 다시 골라 주세요.')),
+                              );
+                              return;
+                            }
+                            setState(() {
+                              f.rulebookPdfBytes = picked.bytes;
+                              f.rulebookPdfName = picked.name;
+                            });
+                          },
+                    child: Text(has ? '바꾸기' : 'PDF 고르기'),
+                  ),
+                  if (has)
+                    TextButton(
+                      onPressed: () => setState(() {
+                        if (f.rulebookPdfBytes != null) {
+                          f.rulebookPdfBytes = null;
+                          f.rulebookPdfName = null;
+                        } else {
+                          f.removeRulebookPdf = true;
+                        }
+                      }),
+                      child: const Text('삭제', style: TextStyle(color: Colors.redAccent)),
+                    ),
+                  if (!pdfPickSupported)
+                    const Text('PDF는 관리자 웹(PC)에서 올려 주세요', style: TextStyle(fontSize: 12, color: Colors.black45)),
+                ],
+              ),
+            ],
+          ),
         ),
       ],
     );

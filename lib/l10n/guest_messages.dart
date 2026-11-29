@@ -2011,5 +2011,51 @@ const guestMessages = <String, List<String>> {
     "Playback speed: Normal (1x)",
     "播放速度：正常（1倍）",
     "再生速度：標準（1倍）"
+  ],
+  // 159차: 게임 상세(게임 소개·룰북·유튜브 검색), 직원 호출 여러 개 골라 한 번에
+  "게임 소개": [
+    "About this game",
+    "游戏介绍",
+    "ゲーム紹介"
+  ],
+  "유튜브에서 설명 영상 찾기": [
+    "Find a how-to-play video on YouTube",
+    "在YouTube上查找规则视频",
+    "YouTubeで説明動画を探す"
+  ],
+  "룰북 보기": [
+    "View rulebook",
+    "查看规则书",
+    "ルールブックを見る"
+  ],
+  "룰북": [
+    "Rulebook",
+    "规则书",
+    "ルールブック"
+  ],
+  "룰북을 열 수 없어요. 직원에게 알려 주세요.": [
+    "The rulebook couldn't be opened. Please let our staff know.",
+    "无法打开规则书。请告知工作人员。",
+    "ルールブックを開けませんでした。スタッフにお知らせください。"
+  ],
+  "호출하기": [
+    "Call staff",
+    "呼叫",
+    "呼び出す"
+  ],
+  "호출했어요": [
+    "Staff called",
+    "已呼叫",
+    "呼び出しました"
+  ],
+  "필요한 것을 골라 주세요": [
+    "Choose what you need",
+    "请选择您需要的",
+    "必要なものを選んでください"
+  ],
+  "필요한 것을 모두 고른 뒤 호출하기를 눌러 주세요": [
+    "Pick everything you need, then tap Call staff",
+    "选好所有需要的项目后，请点击「呼叫」",
+    "必要なものをすべて選んでから「呼び出す」を押してください"
   ]
 };

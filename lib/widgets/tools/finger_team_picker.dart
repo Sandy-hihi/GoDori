@@ -17,7 +17,10 @@ import 'package:boardpad/widgets/home/home_theme.dart';
 class FingerTeamPicker extends StatefulWidget {
   final List<Color> colors;
   final bool pickOne;
-  const FingerTeamPicker({super.key, required this.colors, this.pickOne = false});
+
+  /// 159차: 위 줄 왼쪽에 붙일 것 (게임도구의 '팀 나누기 / 선 뽑기' 버튼) — 줄을 하나로 합쳐 손가락 대는 칸을 넓힘
+  final Widget? header;
+  const FingerTeamPicker({super.key, required this.colors, this.pickOne = false, this.header});
 
   @override
   State<FingerTeamPicker> createState() => _FingerTeamPickerState();
@@ -164,11 +167,13 @@ class _FingerTeamPickerState extends State<FingerTeamPicker> with TickerProvider
     }
     return Column(
       children: [
-        // 위: 팀 수 · 결과 (선 뽑기는 없음)
-        if (!pick) Padding(
-          padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+        // 위: (159차) 모드 버튼 + 팀 수 · 결과 한 줄 (선 뽑기는 모드 버튼만)
+        if (!pick || widget.header != null) Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
           child: Row(
             children: [
+              if (widget.header != null) ...[widget.header!, const SizedBox(width: 20)],
+              if (!pick) ...[
               const GuestText('팀 수', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
               const SizedBox(width: 12),
               for (var n = 2; n <= 6; n++)
@@ -182,10 +187,15 @@ class _FingerTeamPickerState extends State<FingerTeamPicker> with TickerProvider
                     onSelected: (_) => _setTeams(n),
                   ),
                 ),
-              const Spacer(),
-              if (_decided)
-                Wrap(
+              ],
+              // 결과 칸: 남은 폭 안에서 오른쪽 정렬, 넘치면 다음 줄로
+              Expanded(
+                child: !(_decided && !pick)
+                    ? const SizedBox.shrink()
+                    : Wrap(
+                  alignment: WrapAlignment.end,
                   spacing: 8,
+                  runSpacing: 6,
                   children: [
                     for (var t = 0; t < _teamCount; t++)
                       Container(
@@ -199,10 +209,11 @@ class _FingerTeamPickerState extends State<FingerTeamPicker> with TickerProvider
                       ),
                   ],
                 ),
+                ),
             ],
           ),
         ),
-        if (!pick) const Divider(height: 1),
+        if (!pick || widget.header != null) const Divider(height: 1),
         Expanded(
           child: Listener(
             behavior: HitTestBehavior.opaque,

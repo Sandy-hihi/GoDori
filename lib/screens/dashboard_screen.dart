@@ -22,6 +22,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: kBg,
+      // 159차: 키보드가 떠도 홈 화면을 줄이거나 밀어 올리지 않음 — 키보드만 위에 겹쳐 뜸
+      resizeToAvoidBottomInset: false,
       body: SafeArea(
         child: StreamBuilder<HomeLayout>(
           stream: _layoutStream,

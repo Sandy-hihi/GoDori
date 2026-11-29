@@ -211,3 +211,23 @@ test('120차: 매장 번역 고침표 — 같은 원문이 쓰인 곳 모두, �
   assert.equal(r.menus, 0);
   assert.equal(tr.calls.length, before);
 });
+
+// 159차: 게임 장르(settings/genres)도 카테고리처럼 번역 — items는 그대로
+test('게임 장르 번역: 새 장르만, 지운 장르 번역은 정리', async () => {
+  const data = createMemoryTranslateData({ settings: { s: { genres: { items: ['전략', '파티'] } } } });
+  const tr = fakeTranslator();
+  const t = createTranslateRoutes({ data, translator: tr, httpError });
+  const r = await t.syncStore('s');
+  const g = data.settings.s.genres;
+  assert.equal(r.genres, 1);
+  assert.equal(g.translations.en['전략'], '[en]전략');
+  assert.equal(g.translations.ja['파티'], '[ja]파티');
+  assert.deepEqual(g.items, ['전략', '파티']);
+  const r2 = await t.syncStore('s');
+  assert.equal(r2.genres, 0);
+  assert.equal(tr.calls.length, 3);
+  g.items = ['전략', '추리'];
+  await t.syncStore('s');
+  assert.deepEqual(tr.calls.slice(3).map((c) => c.texts), [['추리'], ['추리'], ['추리']]);
+  assert.deepEqual(Object.keys(g.translations.zh).sort(), ['전략', '추리'].sort());
+});

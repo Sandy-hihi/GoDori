@@ -30,6 +30,8 @@ Route<T> padRoute<T>(Widget page, {RouteSettings? settings}) => PageRouteBuilder
     );
 
 void homeGo(BuildContext context, Widget page) {
+  // 159차: 홈 검색창 등에 남아 있던 입력 포커스를 지움 — 홈 버튼으로 돌아왔을 때 키보드가 저절로 열리지 않게
+  FocusManager.instance.primaryFocus?.unfocus();
   Navigator.push(context, padRoute(page));
 }
 

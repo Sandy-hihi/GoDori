@@ -19,7 +19,11 @@ const BGG_APPS_SCRIPT_URL = defineSecret('BGG_APPS_SCRIPT_URL');
 // 앱의 kAiRecommendEnabled(lib/models/home_layout.dart)도 true로.
 // 꺼 두면 ANTHROPIC_API_KEY 비밀값도 선언하지 않음 (선언만 있어도 배포할 때 키를 물어봄)
 const AI_ENABLED = false;
-const ANTHROPIC_API_KEY = AI_ENABLED ? defineSecret('ANTHROPIC_API_KEY') : null;
+// 159차: 게임 '자세한 설명' AI 요약(관리자 웹 보드게임 관리 → src/game-info.js)은 api 함수가 같은 Claude 키를 씀.
+// 켜 두면 배포할 때 ANTHROPIC_API_KEY 비밀값이 있어야 함 — 없으면 "AI 비밀값 등록.ps1"을 먼저 실행.
+// 끄면(false) 영어 이름 채우기·설명 번역은 그대로 되고, AI 요약만 '연결 안 됨'으로 건너뜀.
+const SUMMARY_AI_ENABLED = true;
+const ANTHROPIC_API_KEY = AI_ENABLED || SUMMARY_AI_ENABLED ? defineSecret('ANTHROPIC_API_KEY') : null;
 
 // ── 룰 설명 영상 저장소 (Cloudflare R2) ──
 // 처음엔 꺼 둠(false) → 영상 API가 "아직 연결되지 않았어요"(503)로 답함. 켜는 순서는
@@ -92,16 +96,35 @@ function getHandle() {
   const { createTranslateRoutes, createGoogleTranslator, createFirestoreTranslateData } = require('./src/translate');
   const { createOrderRoutes, createFirestoreOrders } = require('./src/orders');
   const { createP6SyncRoutes, createFirestoreP6Data, p6Fetcher } = require('./src/p6-sync');
+  const { createGameInfoRoutes, createFirestoreGameInfoData } = require('./src/game-info');
 
   const db = getDb();
   const storesData = createFirestoreStores(db);
   const url = (BGG_APPS_SCRIPT_URL.value() || '').trim();
   const secret = (BGG_RELAY_SECRET.value() || '').trim();
 
+  const bggClient = createBggClient({
+    token: (BGG_APP_TOKEN.value() || '').trim(),
+    relay: url && secret ? { resolve: async () => ({ url, secret, transport: 'appsscript' }) } : undefined,
+  });
+  const googleTranslator = () => (TRANSLATE_ENABLED
+    ? createGoogleTranslator({
+        getAccessToken: async () => {
+          const { applicationDefault } = require('firebase-admin/app');
+          return (await applicationDefault().getAccessToken()).access_token;
+        },
+      })
+    : null);
+
   handle = createHandler({
-    bgg: createBggClient({
-      token: (BGG_APP_TOKEN.value() || '').trim(),
-      relay: url && secret ? { resolve: async () => ({ url, secret, transport: 'appsscript' }) } : undefined,
+    bgg: bggClient,
+    // 159차: 게임 영어 이름·자세한 설명(AI 요약)·설명 번역 — 관리자 웹 보드게임 관리
+    gameInfo: createGameInfoRoutes({
+      data: createFirestoreGameInfoData(db),
+      bgg: bggClient,
+      llm: SUMMARY_AI_ENABLED ? makeLlm() : null,
+      translator: googleTranslator(),
+      httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
     }),
     // 매장 계정 (stores/{매장}/private/account — 서버만 읽음, 보안 규칙이 앱의 읽기를 막음)
     stores: storesData,
@@ -407,6 +430,7 @@ exports.api = onRequest(
       ...(R2_ENABLED ? [R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY] : []),
       ...(TOSS_ENABLED ? [TOSS_ACCESS_KEY, TOSS_SECRET_KEY, TOSS_WEBHOOK_SECRET] : []),
       ...(P6_HOOK_ENABLED ? [P6_HOOK_SECRET] : []),
+      ...(SUMMARY_AI_ENABLED ? [ANTHROPIC_API_KEY] : []), // 159차: 게임 설명 AI 요약
     ],
     maxInstances: 3, // 요청 폭주 시 비용 상한
     timeoutSeconds: 120, // BGG 중계가 느릴 때 재시도까지 기다릴 수 있게

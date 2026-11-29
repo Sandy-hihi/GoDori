@@ -21,6 +21,7 @@
 //   /api/toss/*, /api/ops/toss/*   토스 POS 연동 (64차) — 자세한 건 src/toss-routes.js
 //   /api/stats/*, /api/ops/insights  매장 통계 — 인기 메뉴·인기 게임 (65차) — 자세한 건 src/insights.js
 //   /api/translate/sync           (관리자) 메뉴·공지·이벤트 자동 번역 (83차) — 자세한 건 src/translate.js
+//   POST /api/games/info          (관리자) 게임 영어 이름·자세한 설명(AI 요약)·설명 번역 (159차) — src/game-info.js
 //   POST /api/order/create        (손님 패드) 주문 만들기 — 가격·이름은 서버가 메뉴 문서로 계산 (147차) — src/orders.js
 //   POST /api/auth/stock-login    { storeId, password } -> { token, role }  재고 앱 로그인 (148차 — 재고관리를 신청한 매장만)
 //                                 패드 비밀번호 → 직원 { stock: true, store } / 관리자 웹 비밀번호 → 사장님 { admin: true, stock: true, store }
@@ -146,10 +147,11 @@ function clientIp(headers) {
 // deleteStoreFiles: async (storeId, r2Keys) => 매장 통째로 지울 때 사진(Storage)·룰 영상(R2) 파일 지우기 (132차)
 // orders:           손님 패드 주문 만들기 (src/orders.js createOrderRoutes, 147차). 없으면 /api/order/* 는 503
 // p6sync:           월 정액권 앱 → 고도리 게임 맞추기 (src/p6-sync.js createP6SyncRoutes, 149차). 없으면 /api/p6/* 는 503
+// gameInfo:         게임 영어 이름·자세한 설명(AI 요약)·설명 번역 (src/game-info.js, 159차). 없으면 /api/games/* 는 503
 function createHandler({
   bgg, stores, getLegacySecrets = async () => ({}), verifyIdToken, createToken, attempts, video = null,
   ops = null, monitoring = null, revokeStoreTokens = async () => {}, now = () => Date.now(), toss = null, insights = null,
-  translate = null, deleteStoreFiles = async () => ({}), orders = null, p6sync = null,
+  translate = null, deleteStoreFiles = async () => ({}), orders = null, p6sync = null, gameInfo = null,
 }) {
   const limit = createLimiter(now);
 
@@ -739,6 +741,17 @@ function createHandler({
       if (path.startsWith('/api/p6/')) {
         if (!p6sync) throw httpError(503, 'NO_P6_SYNC', '월 정액권 앱 연동이 서버에 연결되지 않았어요.');
         return reply(200, await p6sync.route(req, path, { requireAdmin, rate }));
+      }
+      // 159차: 게임 영어 이름 + 자세한 설명(AI 요약) + 설명 번역
+      if (path.startsWith('/api/games/')) {
+        if (!gameInfo) throw httpError(503, 'NO_GAME_INFO', '게임 정보 채우기가 서버에 연결되지 않았어요.');
+        try {
+          return reply(200, await gameInfo.route(req, path, { requireAdmin, rate, recordUsage }));
+        } catch (e) {
+          if (e && e.status) throw e;
+          if (e && /^BGG_/.test(String(e.code || ''))) throw bggFail(e);
+          throw e;
+        }
       }
       if (path.startsWith('/api/translate/')) {
         if (!translate) throw httpError(503, 'NO_TRANSLATE', '자동 번역이 서버에 연결되지 않았어요.');

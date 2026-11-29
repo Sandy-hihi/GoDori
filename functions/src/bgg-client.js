@@ -187,6 +187,11 @@ function parseThingFullXml(xml) {
     }
 
     const bggName = primaryName(it.block);
+    // 159차: 게임 설명(영문 원문) — AI 요약(src/game-info.js)에만 씀, 저장하지 않음. 너무 길면 앞 4000자만
+    const descTag = findTag(it.block, 'description')[0];
+    const description = descTag && descTag.text
+      ? xmlUnescape(xmlUnescape(descTag.text)).replace(/\r/g, '').trim().slice(0, 4000)
+      : null;
     out.set(it.id, {
       id: it.id,
       // 34차: 한글 이름이 BGG에 있으면 그걸 우선 저장하고(koreanAltName), 없으면 원래 이름(보통 영문)을 쓴다.
@@ -202,6 +207,7 @@ function parseThingFullXml(xml) {
       minPlayTime: minutes('minplaytime'),
       maxPlayTime: minutes('maxplaytime'),
       playingTime: minutes('playingtime'),
+      description,
     });
   }
   return out;
