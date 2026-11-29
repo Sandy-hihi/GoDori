@@ -180,7 +180,8 @@ async function callClaude({ apiKey, model, system, user, fetchImpl = fetch, time
       method: 'POST',
       signal: controller.signal,
       headers: {
-        'x-api-key': apiKey,
+        // 164차: Authorization: Bearer (지금 콘솔의 기본 방식 — 개인 키 sk-ant-usr…는 예전 x-api-key 헤더로 보내면 401)
+        authorization: `Bearer ${apiKey}`,
         'anthropic-version': '2023-06-01',
         'content-type': 'application/json',
       },

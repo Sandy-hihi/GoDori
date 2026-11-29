@@ -26,7 +26,8 @@ const SUMMARY_AI_ENABLED = true;
 // 162차: 손님 패드 번역도 Claude로 (Max 플랜 월 API 크레딧). Claude가 실패하거나 크레딧이 떨어지면 구글 번역으로 자동.
 // 엔진 표시(TRANSLATE_ENGINE)를 바꾸면 예전 번역이 모두 한 번 다시 번역됨 (관리자 웹 로그인·저장 때 /api/translate/sync)
 const CLAUDE_TRANSLATE = SUMMARY_AI_ENABLED;
-const TRANSLATE_ENGINE = CLAUDE_TRANSLATE ? 'claude1' : '';
+// 164차: claude1 때는 키 헤더 문제(401)로 실제로는 구글 번역이 들어갔음 → claude2로 올려 한 번 더 Claude로
+const TRANSLATE_ENGINE = CLAUDE_TRANSLATE ? 'claude2' : '';
 const GAME_INFO_MODEL = 'claude-opus-5-5'; // 게임 설명 묶음(4개 언어) — 가장 좋은 글
 const TRANSLATE_MODEL = 'claude-sonnet-5-5'; // 메뉴·공지 번역 — 빠르고 충분히 좋음 (관리자 웹 요청 60초 안에)
 const ANTHROPIC_API_KEY = AI_ENABLED || SUMMARY_AI_ENABLED ? defineSecret('ANTHROPIC_API_KEY') : null;
