@@ -67,11 +67,12 @@ class RuleVideoChapter {
 
   /// 목차 글 → 저장할 목록. 한 줄에 하나: "0:00 준비하기", "1:25 - 게임 진행", "1:02:03 점수 계산"
   /// (유튜브 설명란 목차와 같은 모양). 빈 줄·'#'로 시작하는 줄은 건너뜀. errors가 비어야 저장
+  /// 166차: 렌더할 때 만들어지는 <게임>_챕터.txt 그대로 (맨 앞 BOM 무시). 시간 순서가 뒤바뀌면 정렬하지 않고 오류
   static ({List<Map<String, dynamic>> chapters, List<String> errors}) parseText(String text) {
     final chapters = <Map<String, dynamic>>[];
     final errors = <String>[];
     final re = RegExp(r'^\[?(\d{1,2}(?::\d{1,2}){1,2})\]?\s*[-–—·.:)|]?\s*(.*)$');
-    final lines = text.split(RegExp(r'\r?\n'));
+    final lines = (text.startsWith('\uFEFF') ? text.substring(1) : text).split(RegExp(r'\r?\n'));
     for (var i = 0; i < lines.length; i++) {
       final line = lines[i].trim();
       if (line.isEmpty || line.startsWith('#')) continue;
@@ -95,14 +96,20 @@ class RuleVideoChapter {
         errors.add('${i + 1}번째 줄: 제목은 40자까지예요.');
         continue;
       }
-      if (chapters.any((c) => c['t'] == sec)) {
-        errors.add('${i + 1}번째 줄: 같은 시간이 두 번 있어요.');
-        continue;
+      if (chapters.isNotEmpty) {
+        final prev = chapters.last['t'] as int;
+        if (sec == prev) {
+          errors.add('${i + 1}번째 줄: 앞 줄과 시간(${fmt(Duration(seconds: sec))})이 같아요.');
+          continue;
+        }
+        if (sec < prev) {
+          errors.add('${i + 1}번째 줄: 앞 줄(${fmt(Duration(seconds: prev))})보다 시간이 빨라요. 시간 순서대로 적어 주세요.');
+          continue;
+        }
       }
       chapters.add({'t': sec, 'title': title});
     }
     if (chapters.length > 30) errors.add('목차는 30개까지 넣을 수 있어요.');
-    chapters.sort((a, b) => (a['t'] as int).compareTo(b['t'] as int));
     return (chapters: chapters, errors: errors);
   }
 

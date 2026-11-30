@@ -483,10 +483,13 @@ test('146차 인트로: 기록을 못 읽어도 룰 영상 재생 주소는 줌'
 
 test('157차 목차: 검사 — 시간 순 정렬, 빈 제목·같은 시간·영상 길이 넘음·너무 많음은 거절', () => {
   const { cleanChapters, MAX_CHAPTERS } = require('../src/video');
-  assert.deepEqual(cleanChapters([{ t: 75.04, title: ' 게임  진행 ' }, { t: 0, title: '준비' }], 300),
+  assert.deepEqual(cleanChapters([{ t: 0, title: '준비' }, { t: 75.04, title: ' 게임  진행 ' }], 300),
     [{ t: 0, title: '준비' }, { t: 75, title: '게임 진행' }]);
   assert.deepEqual(cleanChapters(null), []);
   const bad = (v, d) => assert.throws(() => cleanChapters(v, d), (e) => e.status === 400);
+  // 166차: 순서가 뒤바뀌면 정렬하지 않고 거절 (몇 번째인지)
+  assert.throws(() => cleanChapters([{ t: 0, title: 'a' }, { t: 90, title: 'b' }, { t: 60, title: 'c' }]),
+    (e) => e.code === 'CHAPTER_ORDER' && /3번째/.test(e.message));
   bad('0:00 준비');
   bad([{ t: 0, title: '' }]);
   bad([{ t: -1, title: 'a' }]);
@@ -518,6 +521,7 @@ test('157차 목차: 매장 영상 — 관리자만 저장, 번역 붙여 재생
   const r = await save([{ t: 0, title: '준비' }, { t: 60, title: '진행' }]);
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.translated, true);
+  assert.ok(games.docs.get('g1').ruleVideo.chaptersAt instanceof Date); // 166차
   assert.deepEqual(games.docs.get('g1').ruleVideo.chapters[1], { t: 60, title: '진행', tr: { en: 'en:진행', zh: 'zh-CN:진행', ja: 'ja:진행' } });
   const play = await h(req('GET', '/api/video/play-url', { token: 'guest-token', query: { gameId: 'g1' } }));
   assert.equal(play.body.chapters.length, 2);
@@ -537,6 +541,7 @@ test('157차 목차: 매장 영상 — 관리자만 저장, 번역 붙여 재생
   // 빈 목차 = 지우기, 영상을 전부 지우면 목차도 지움
   await save([]);
   assert.equal(games.docs.get('g1').ruleVideo.chapters, undefined);
+  assert.equal(games.docs.get('g1').ruleVideo.chaptersAt, undefined);
   await save([{ t: 0, title: '준비' }]);
   await h(req('POST', '/api/video/delete', { body: { gameId: 'g1', quality: 'all' } }));
   assert.equal(games.docs.get('g1').ruleVideo.chapters, undefined);
@@ -553,6 +558,7 @@ test('157차 목차: 공용 영상 — 운영자만, 목록·재생에 나오고
   assert.equal(r.body.translated, false); // 번역기 없음
   const list = await ctx.h(req('GET', '/api/ops/shared-video/list', { token: 'ops-token' }));
   assert.equal(list.body.videos[0].chapters.length, 2);
+  assert.match(list.body.videos[0].chaptersAt, /^\d{4}-/); // 166차
   const play = await ctx.h(req('GET', '/api/video/play-url', { token: 'guest-token', query: { gameId: 'g1' } }));
   assert.deepEqual(play.body.chapters, [{ t: 0, title: '준비' }, { t: 30, title: '진행' }]);
 

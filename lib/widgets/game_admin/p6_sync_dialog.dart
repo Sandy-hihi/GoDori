@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/p6_sync_service.dart';
+import 'package:boardpad/services/translate_sync.dart';
 import 'package:boardpad/widgets/admin_busy_dialog.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_dialog_width.dart';
@@ -78,6 +79,7 @@ class _P6SyncDialogState extends State<_P6SyncDialog> {
         if (mounted) setState(() {});
         if (r['done'] == true) break;
       }
+      TranslateSync.kick(); // 167차: 새로 붙은 장르 이름 번역 (서버도 하지만 한 번 더 — 실패해도 괜찮음)
       if (!mounted) return;
       setState(() {
         _running = false;

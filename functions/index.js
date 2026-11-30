@@ -127,6 +127,14 @@ function getHandle() {
   const trLlm = CLAUDE_TRANSLATE ? makeLlm({ model: TRANSLATE_MODEL, maxTokens: 4000, timeoutMs: 45000 }) : null;
   const bestTranslator = () => (trLlm ? createClaudeTranslator({ llm: trLlm, fallback: googleTranslator() }) : googleTranslator());
 
+  // 167차: 정액권 앱 연동(p6sync)도 같이 쓰려고 밖으로 꺼냄
+  const translateRoutes = createTranslateRoutes({
+    data: createFirestoreTranslateData(db),
+    translator: TRANSLATE_ENABLED ? bestTranslator() : null, // 162차: Claude(실패하면 구글)
+    engine: TRANSLATE_ENGINE,
+    httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
+  });
+
   handle = createHandler({
     bgg: bggClient,
     // 159차: 게임 영어 이름·자세한 설명(AI 요약)·설명 번역 — 관리자 웹 보드게임 관리
@@ -161,7 +169,9 @@ function getHandle() {
       httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
     }),
     // 월 정액권 앱 게임 맞추기 (149차): 관리자 웹 버튼 /api/p6/sync + 정액권 앱 신호 /api/p6/hook
+    // 167차: 새 장르가 생기면 바로 자동 번역 (예전엔 관리자 웹 로그인·저장 때까지 손님 패드 장르가 한국어로 남았음)
     p6sync: createP6SyncRoutes({
+      onGenresAdded: (storeId) => translateRoutes.syncStore(storeId),
       data: createFirestoreP6Data(db, () => {
         const { getStorage } = require('firebase-admin/storage');
         return getStorage().bucket();
@@ -172,12 +182,7 @@ function getHandle() {
       httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
     }),
     // 자동 번역 (83차): 관리자 웹이 저장한 뒤 /api/translate/sync
-    translate: createTranslateRoutes({
-      data: createFirestoreTranslateData(db),
-      translator: TRANSLATE_ENABLED ? bestTranslator() : null, // 162차: Claude(실패하면 구글)
-      engine: TRANSLATE_ENGINE,
-      httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
-    }),
+    translate: translateRoutes,
     // 운영자 페이지 (48차): _ops/account, 프로젝트 전체 사용량(Cloud Monitoring)
     ops: createFirestoreOps(db),
     monitoring: createMonitoring({

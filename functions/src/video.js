@@ -30,6 +30,7 @@
 //   POST /api/video/chapters (관리자) { gameId, chapters: [{ t, title }] }  · POST /api/ops/shared-video/chapters (운영자) { bggId, chapters }
 //   저장할 때 제목을 영어·중국어·일본어로 자동 번역(tr, 바뀐 제목만 — translator 없거나 실패하면 번역 없이 저장 → 패드는 한국어)
 //   play-url 응답에 chapters를 같이 줌 (따로 읽기 없음)
+// 166차: 시간 순서가 뒤바뀐 목차는 정렬하지 않고 거절. 저장 시각 chaptersAt(영상 uploadedAt보다 이르면 '예전 영상 기준일 수 있음')
 //
 // 영상 규격(41차): 1080p 30fps H.264 + AAC, MP4. 720p 파일은 선택(있으면 패드가 버퍼링 때 720p로 바꿔 틂).
 // R2 설정이 없으면(아직 Cloudflare 연결 전) 모든 영상 API가 503 R2_NOT_CONNECTED.
@@ -90,7 +91,8 @@ function bggIdOf(game) {
   return BGG_ID_RE.test(id) ? id : null;
 }
 
-// 157차: 목차 검사 → [{ t, title }] 시간 순 (빈 배열 = 목차 지우기). durationSec가 있으면 영상 길이 안쪽만
+// 157차: 목차 검사 → [{ t, title }] (빈 배열 = 목차 지우기). durationSec가 있으면 영상 길이 안쪽만
+// 166차: 시간 순서대로 와야 함(같거나 앞 목차보다 빠르면 거절 — 몇 번째 목차인지 알려 줌)
 function cleanChapters(v, durationSec) {
   if (v == null) return [];
   if (!Array.isArray(v)) throw httpError(400, 'INVALID_CHAPTERS', '목차 형식이 올바르지 않아요.');
@@ -107,11 +109,14 @@ function cleanChapters(v, durationSec) {
     if (durationSec && t >= durationSec) {
       throw httpError(400, 'CHAPTER_AFTER_END', `${fmtSec(t)} 목차가 영상 길이(${fmtSec(durationSec)})보다 뒤예요.`);
     }
-    out.push({ t: Math.round(t * 10) / 10, title });
-  }
-  out.sort((a, b) => a.t - b.t);
-  for (let i = 1; i < out.length; i++) {
-    if (out[i].t === out[i - 1].t) throw httpError(400, 'INVALID_CHAPTERS', `${fmtSec(out[i].t)} 목차가 두 번 있어요.`);
+    const rt = Math.round(t * 10) / 10;
+    const prev = out[out.length - 1];
+    if (prev && rt <= prev.t) {
+      throw httpError(400, 'CHAPTER_ORDER', rt === prev.t
+        ? `${out.length + 1}번째 목차(${fmtSec(rt)})가 앞 목차와 시간이 같아요.`
+        : `${out.length + 1}번째 목차(${fmtSec(rt)})가 앞 목차(${fmtSec(prev.t)})보다 빨라요. 시간 순서대로 적어 주세요.`);
+    }
+    out.push({ t: rt, title });
   }
   return out;
 }
@@ -263,6 +268,7 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
     // 157차: 영상을 다 지우면 목차도
     if (game && rv.chapters && !QUALITIES.some((q) => rv[`q${q}`] && !fields.includes(`q${q}`))) {
       await games.setRuleVideo(storeId, gameId, 'chapters', null);
+      if (rv.chaptersAt) await games.setRuleVideo(storeId, gameId, 'chaptersAt', null);
     }
     return { ok: true };
   }
@@ -381,6 +387,7 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
     }
     const { chapters, translated } = await withTranslations(cleanChapters(body.chapters, durationOf(rv)), rv.chapters);
     await games.setRuleVideo(storeId, gameId, 'chapters', chapters.length ? chapters : null);
+    await games.setRuleVideo(storeId, gameId, 'chaptersAt', chapters.length ? new Date(now()) : null); // 166차
     return { chapters, translated };
   }
 
@@ -392,6 +399,7 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
     if (!entry || (!entry.q1080 && !entry.q720)) throw httpError(404, 'NO_VIDEO', '이 BGG 번호의 공용 영상이 없어요.');
     const { chapters, translated } = await withTranslations(cleanChapters(body.chapters, durationOf(entry)), entry.chapters);
     await shared.set(bggId, 'chapters', chapters.length ? chapters : null);
+    await shared.set(bggId, 'chaptersAt', chapters.length ? new Date(now()) : null); // 166차
     return { chapters, translated };
   }
 
@@ -467,7 +475,11 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
         }
       }
       const ch = chaptersOut(e && e.chapters); // 157차
-      if (ch.length) item.chapters = ch;
+      if (ch.length) {
+        item.chapters = ch;
+        const at = iso(e.chaptersAt); // 166차
+        item.chaptersAt = at ? at.toISOString() : null;
+      }
       if (item.q1080 || item.q720) out.push(item);
     }
     out.sort((a, b) => a.title.localeCompare(b.title) || a.bggId.localeCompare(b.bggId));
@@ -576,7 +588,9 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
         }
         if (Array.isArray(rv.chapters) && rv.chapters.length) { // 157차: 목차도 같이
           await shared.set(bggId, 'chapters', rv.chapters);
+          if (rv.chaptersAt) await shared.set(bggId, 'chaptersAt', rv.chaptersAt);
           await games.setRuleVideo(storeId, g.id, 'chapters', null);
+          if (rv.chaptersAt) await games.setRuleVideo(storeId, g.id, 'chaptersAt', null);
         }
       }
       moved.push(item);

@@ -97,7 +97,7 @@ void main() {
                 'bggName': 'BGG title',
                 'translations': {'en': {'title': 'Localized title'}},
               }, 'title'), 'BGG title');
-              // 162차: 중국어·일본어 공식 이름이 없으면 영어 이름 (영어 화면은 nameZh·nameJa를 안 씀)
+              // 167차: 외국어 화면은 nameZh·nameJa가 있어도 영어 이름
               expect(guestField(context, {
                 'title': '스플렌더',
                 'bggName': 'Splendor',

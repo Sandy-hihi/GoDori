@@ -189,6 +189,14 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
       _bggId.clear();
       _title.clear();
       await _load();
+      // 166차: 1080p를 올렸으면 바로 목차 창 (<게임>_챕터.txt 불러오기) — '나중에'로 닫아도 됨
+      if (quality == '1080' && mounted) {
+        final now = _videos.where((x) => x['bggId'].toString() == bggId).firstOrNull;
+        if (now != null) {
+          if (mounted) setState(() => _busyKey = null);
+          await _editChapters(now, afterUpload: true);
+        }
+      }
     } catch (e) {
       _snack('영상을 올리지 못했어요: $e', error: true);
     } finally {
@@ -225,7 +233,7 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
   }
 
   // 157차: 목차 (손님 패드 재생바 구간 표시)
-  Future<void> _editChapters(Map<String, dynamic> v) async {
+  Future<void> _editChapters(Map<String, dynamic> v, {bool afterUpload = false}) async {
     final bggId = v['bggId'].toString();
     final x = v['q1080'] is Map ? v['q1080'] : v['q720'];
     final saved = await showRuleVideoChaptersEditor(
@@ -233,9 +241,23 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
       title: (v['title'] ?? '').toString().isEmpty ? 'BGG #$bggId' : v['title'].toString(),
       current: RuleVideoChapter.listFrom(v['chapters']),
       durationSec: x is Map ? (x['durationSec'] as num?)?.toDouble() : null,
+      afterUpload: afterUpload,
+      staleNote: !afterUpload && _chaptersStale(v) ? '⚠ 영상을 목차보다 나중에 바꿨어요. 새 영상의 챕터 파일로 다시 넣어 주세요.' : null,
       save: (chapters) => OpsService.saveSharedVideoChapters(bggId, chapters),
     );
     if (saved) await _load();
+  }
+
+  // 166차: 목차를 넣은 뒤에 영상(1080p·720p)을 바꿨으면 true — 목차가 예전 영상 기준일 수 있음
+  bool _chaptersStale(Map<String, dynamic> v) {
+    final at = DateTime.tryParse((v['chaptersAt'] ?? '').toString());
+    if (at == null) return false;
+    for (final q in ['1080', '720']) {
+      final x = v['q$q'];
+      final up = x is Map ? DateTime.tryParse((x['uploadedAt'] ?? '').toString()) : null;
+      if (up != null && up.isAfter(at)) return true;
+    }
+    return false;
   }
 
   String _mb(num? bytes) => '${((bytes ?? 0) / 1048576).toStringAsFixed(0)}MB';
@@ -359,7 +381,8 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
                 ListTile(
                   title: Text("${(v['title'] ?? '').toString().isEmpty ? '(이름 없음)' : v['title']}  ·  BGG #${v['bggId']}"),
                   subtitle: Text('${_qualityText(v, '1080')}   /   ${_qualityText(v, '720')}'
-                      '${v['chapters'] is List && (v['chapters'] as List).isNotEmpty ? '   /   목차 ${(v['chapters'] as List).length}개' : ''}'),
+                      '${v['chapters'] is List && (v['chapters'] as List).isNotEmpty ? '   /   목차 ${(v['chapters'] as List).length}개' : '   /   목차 없음'}'
+                      '${_chaptersStale(v) ? '  ⚠ 목차가 예전 영상 기준일 수 있음' : ''}'),
                   trailing: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
                     _uploadButton(v['bggId'].toString(), (v['title'] ?? '').toString(), '1080', label: '1080p 바꾸기'),
                     _uploadButton(v['bggId'].toString(), (v['title'] ?? '').toString(), '720',

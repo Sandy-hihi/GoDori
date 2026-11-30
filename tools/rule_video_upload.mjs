@@ -7,8 +7,10 @@
 //   720p는 고른 1080p와 같은 버전만 짝으로 씀.
 // 짝짓기: 손님 패드와 같은 게임 목록(stores/<매장>/games)의 이름과 폴더 이름(띄어쓰기·기호 무시)으로 BGG 번호를 찾음.
 //   못 찾거나 헷갈리면 "룰 영상 게임 짝.txt"에 직접 적기.
-// 157차 목차: 게임 폴더(또는 영상결과물/완성본)에 "목차.txt"가 있으면 공용 영상 목차도 올림 (손님 패드 재생바 구간 표시)
-//   한 줄에 하나 "0:00 게임 소개" / "1:25 - 준비하기" (유튜브 설명란 목차 모양, '#' 줄은 메모). 서버 목차와 같으면 건너뜀
+// 157차 목차 → 166차: 렌더할 때 만들어지는 <게임>/영상결과물/완성본/<게임>_챕터[_v2][_2].txt 를 고른 영상과 같은 버전(v)으로 짝지어
+//   공용 영상 목차도 올림 (손님 패드 재생바 구간 표시·옆 목차). _2(같은 버전 다시 렌더)는 큰 숫자 → 최근 것.
+//   게임 폴더 바로 아래 "목차.txt"가 있으면 그것이 먼저(손으로 고친 목차). 한 줄에 하나 "0:00 게임 소개", '#' 줄은 메모.
+//   서버 목차와 같으면 건너뜀 — 단 영상을 새로 올릴 때는 같이 다시 보냄(서버 chaptersAt이 영상보다 늦게). 순서가 뒤바뀐 줄은 거절
 // 서버: /api/ops/login → 커스텀 토큰 → Firebase ID 토큰 → /api/ops/shared-video/upload-url · R2 PUT · confirm
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,7 +28,7 @@ const TOKEN = process.env.GODORI_TOKEN || 'https://securetoken.googleapis.com/v1
 const WEB_KEY = 'AIzaSyBhoce8Bguh7qXj8hHOL7-sWYcp8IBm5a8'; // 웹 앱 공개 키 (lib/firebase_options.dart)
 const REFERER = 'https://godori-ops.web.app/';
 const MAX_BYTES = 700 * 1024 * 1024; // 서버 video.js MAX_BYTES와 같게
-const SKIP_DIRS = new Set(['업로드용', 'Claude outputs', '게임 보조 종이들']);
+const SKIP_DIRS = new Set(['업로드용', 'Claude outputs', '게임 보조 종이들', '인트로 영상']);
 
 // ── 인자 ──
 const args = process.argv.slice(2);
@@ -40,6 +42,7 @@ const PAIR_FILE = path.join(OUT_DIR, '룰 영상 게임 짝.txt');
 const LOG_FILE = path.join(OUT_DIR, '룰 영상 업로드 기록.json');
 const REPORT_FILE = path.join(OUT_DIR, '룰 영상 업로드 결과.txt');
 const TMP_DIR = path.join(OUT_DIR, '_룰영상_임시');
+const STATE_FILE = path.join(OUT_DIR, '룰 영상 게임 상태.json'); // 158차: 마지막 미리 보기·올리기의 게임별 상태 (메뉴 목록용)
 
 const norm = (s) => String(s || '').normalize('NFC').toLowerCase().replace(/[\s\-_:·.,!?'"’()\[\]~&+]/g, '');
 const mb = (n) => (n / 1024 / 1024).toFixed(1) + 'MB';
@@ -255,8 +258,18 @@ async function api(method, p, body) {
 
 // ── 157차 목차.txt ──
 const CHAPTER_FILE = '목차.txt';
-function chapterFileOf(gameDir) {
-  return [path.join(gameDir, CHAPTER_FILE), path.join(gameDir, '영상결과물', '완성본', CHAPTER_FILE)].find((f) => fs.existsSync(f)) || null;
+const CHAPTER_RE = /_챕터(?:_v(\d+))?(?:_(\d+))?\.txt$/;
+// ver: 고른 영상의 버전(pickFiles의 ver, v 없으면 1). → 파일 경로 또는 null
+function chapterFileOf(gameDir, ver) {
+  const manual = path.join(gameDir, CHAPTER_FILE);
+  if (fs.existsSync(manual)) return manual;
+  const dir = path.join(gameDir, '영상결과물', '완성본');
+  if (!fs.existsSync(dir)) return null;
+  const list = fs.readdirSync(dir).map((f) => ({ f, m: CHAPTER_RE.exec(f) })).filter((x) => x.m)
+    .map((x) => ({ f: x.f, ver: Number(x.m[1] || 1), n: Number(x.m[2] || 1), mtime: fs.statSync(path.join(dir, x.f)).mtimeMs }))
+    .filter((x) => x.ver === Number(ver || 1))
+    .sort((a, b) => b.n - a.n || b.mtime - a.mtime);
+  return list.length ? path.join(dir, list[0].f) : null;
 }
 // 앱 lib/services/rule_video_service.dart RuleVideoChapter.parseText 와 같은 규칙
 function parseChapters(text) {
@@ -274,11 +287,12 @@ function parseChapters(text) {
     const title = m[2].trim();
     if (!title) { errors.push(`${i + 1}번째 줄: 제목 없음`); return; }
     if (title.length > 40) { errors.push(`${i + 1}번째 줄: 제목은 40자까지`); return; }
-    if (chapters.some((c) => c.t === t)) { errors.push(`${i + 1}번째 줄: 같은 시간이 두 번`); return; }
+    const prev = chapters[chapters.length - 1];
+    if (prev && t === prev.t) { errors.push(`${i + 1}번째 줄: 앞 줄과 시간이 같음`); return; }
+    if (prev && t < prev.t) { errors.push(`${i + 1}번째 줄: 앞 줄보다 시간이 빠름(순서 뒤바뀜)`); return; } // 166차: 정렬하지 않고 거절
     chapters.push({ t, title });
   });
   if (chapters.length > 30) errors.push('목차는 30개까지');
-  chapters.sort((a, b) => a.t - b.t);
   return { chapters, errors };
 }
 const sameChapters = (a, b) => JSON.stringify((a || []).map((c) => [c.t, c.title])) === JSON.stringify((b || []).map((c) => [c.t, c.title]));
@@ -365,12 +379,17 @@ async function main() {
     if (m.problem) { row.status = '확인 필요'; row.why = m.problem; continue; }
     Object.assign(row, m);
     const srv = onServer.get(m.bggId) || {};
-    const chFile = chapterFileOf(path.join(ROOT, name)); // 157차
+    const chFile = chapterFileOf(path.join(ROOT, name), row.ver); // 157·166차: 같은 버전의 <게임>_챕터.txt
+    let chParsed = null;
     if (chFile) {
+      row.chapterFile = path.basename(chFile);
       const pc = parseChapters(fs.readFileSync(chFile, 'utf8'));
       if (pc.errors.length) row.chapterBad = pc.errors.join(' / ');
-      else if (!sameChapters(pc.chapters, srv.chapters)) row.chapters = pc.chapters;
-    }
+      else {
+        chParsed = pc.chapters;
+        if (!sameChapters(pc.chapters, srv.chapters)) row.chapters = pc.chapters;
+      }
+    } else row.chapterMissing = true;
     row.todo = [];
     for (const q of ['1080', '720']) {
       const f = row[`q${q}`];
@@ -382,6 +401,7 @@ async function main() {
       row.todo.push(q);
       if (srv[`q${q}`]) f.replace = true;
     }
+    if (row.todo.length && chParsed && !row.chapters) row.chapters = chParsed; // 166차: 영상을 바꾸면 목차도 다시(같아도)
     const bad = ['1080', '720'].flatMap((q) => (row[`q${q}`] && row[`q${q}`].check ? row[`q${q}`].check.bad.map((b) => `${q}p: ${b}`) : []));
     if (bad.length) { row.status = '막힘'; row.why = bad.join(' / '); row.todo = []; continue; }
     if (!row.todo.length) { row.status = row.chapters ? '목차만 올림' : '이미 올라감'; continue; }
@@ -413,8 +433,9 @@ async function main() {
           if (f.check && f.check.faststart === false) lines.push('        빠른 시작 꺼짐 → 올릴 때 사본을 만들어 고침');
         }
       }
-      if (r.chapters) lines.push(`      목차 ${r.chapters.length}개 올림 (${CHAPTER_FILE})`);
-      if (r.chapterBad) lines.push(`      ${CHAPTER_FILE} 확인 필요 — 목차는 안 올림: ${r.chapterBad}`);
+      if (r.chapters) lines.push(`      목차 ${r.chapters.length}개 올림 (${r.chapterFile})`);
+      if (r.chapterBad) lines.push(`      ${r.chapterFile} 확인 필요 — 목차는 안 올림: ${r.chapterBad}`);
+      if (r.chapterMissing && (st === '새로 올림' || st === '바꿈')) lines.push(`      같은 버전(v${r.ver})의 챕터 파일 없음 — 목차 없이 올림`);
       if (r.why) lines.push(`      ${r.why}`);
       if (r.notes && r.notes.length && (st === '새로 올림' || st === '바꿈')) lines.push(`      ${r.notes.join(' · ')}`);
     }
@@ -424,6 +445,12 @@ async function main() {
   const bytes = todoRows.reduce((s, r) => s + r.todo.reduce((t, q) => t + r[`q${q}`].size, 0), 0);
   lines.push(`올릴 것: 게임 ${todoRows.length}개 · 파일 ${todoRows.reduce((s, r) => s + r.todo.length, 0)}개 · ${mb(bytes)}` +
     ` · 목차 ${todoRows.filter((r) => r.chapters).length}개`);
+  try { // 158차: 메뉴 목록이 '확인 필요'·'막힘'을 구분해서 보여 주도록
+    const state = { at: new Date().toISOString(), only: ONLY.length > 0, games: {} };
+    if (ONLY.length && fs.existsSync(STATE_FILE)) Object.assign(state.games, JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')).games || {});
+    for (const r of rows) state.games[r.folder] = { status: r.status, why: r.why || '' };
+    fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1), 'utf8');
+  } catch {}
   const report = lines.join('\n');
   console.log(report);
   fs.writeFileSync(REPORT_FILE, `룰 영상 업로드 ${GO ? '결과' : '미리 보기'} (${new Date().toLocaleString('ko-KR')})\n\n${report}\n`.replace(/\n/g, '\r\n'), 'utf8');
@@ -455,7 +482,10 @@ async function main() {
     if (r.chapters) { // 157차: 영상을 올린 뒤에 목차 (서버가 영상 길이로 검사 + 자동 번역)
       try {
         const res = await api('POST', '/api/ops/shared-video/chapters', { bggId: r.bggId, chapters: r.chapters });
-        console.log(`    목차 ${r.chapters.length}개 완료${res.translated === false ? ' (번역은 못 함 — 외국어 화면에도 한국어)' : ''}`);
+        console.log(`    목차 ${r.chapters.length}개 완료 (${r.chapterFile})${res.translated === false ? ' (번역은 못 함 — 외국어 화면에도 한국어)' : ''}`);
+        log.chapters = log.chapters || {}; // 166차: --list에서 목차 올렸는지 보려고
+        log.chapters[r.bggId] = { folder: r.folder, file: r.chapterFile, n: r.chapters.length, at: new Date().toISOString() };
+        fs.writeFileSync(LOG_FILE, JSON.stringify(log, null, 2), 'utf8');
       } catch (e) {
         console.log(`    ✕ 목차 실패: ${e.message}`);
         fails.push(`${r.folder} 목차: ${e.message}`);
@@ -468,4 +498,93 @@ async function main() {
   fs.appendFileSync(REPORT_FILE, tail.replace(/\n/g, '\r\n'), 'utf8');
 }
 
-main().catch((e) => { console.error('\n오류: ' + e.message); process.exitCode = 1; });
+// ── 158차: 메뉴 위 게임 목록 (--list) — 로그인·인터넷 없이 이 컴퓨터의 업로드 기록과 폴더만 봄 ──
+function gameDirs() {
+  return fs.readdirSync(ROOT, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && !d.name.startsWith('_') && !d.name.startsWith('.') && !d.name.startsWith('공용_') && !SKIP_DIRS.has(d.name))
+    .map((d) => d.name).sort((a, b) => a.localeCompare(b, 'ko'));
+}
+const dispWidth = (s) => [...s].reduce((w, ch) => w + (/[ᄀ-ᅟ⺀-꓏가-힣豈-﫿＀-｠￠-￦]/.test(ch) ? 2 : 1), 0);
+function wrapNames(names, width = 74, indent = '    ') {
+  const out = [];
+  let line = '';
+  for (const n of names) {
+    const add = line ? `  ${n}` : n;
+    if (line && dispWidth(indent + line + add) > width) { out.push(indent + line); line = n; } else line += add;
+  }
+  if (line) out.push(indent + line);
+  return out;
+}
+function listMode() {
+  if (!fs.existsSync(ROOT)) { console.log(`  (영상 폴더가 없어요: ${ROOT})`); return; }
+  const log = fs.existsSync(LOG_FILE) ? JSON.parse(fs.readFileSync(LOG_FILE, 'utf8')) : { uploads: {} };
+  const byFolder = new Map(); // 폴더 → { '1080': 기록, '720': 기록 }
+  for (const [k, v] of Object.entries(log.uploads || {})) {
+    if (!v || !v.folder) continue;
+    const q = k.split(':')[1];
+    const m = byFolder.get(norm(v.folder)) || {};
+    m[q] = v;
+    byFolder.set(norm(v.folder), m);
+  }
+  const pairs = loadPairs();
+  const groups = { up: [], newer: [], ready: [], check: {}, skip: [], none: [] };
+  let lastState = {};
+  try { lastState = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')).games || {}; } catch {}
+  const shortWhy = (w) => /못 찾음/.test(w) && !/비슷한/.test(w) ? '매장 게임 목록에 없음'
+    : /비슷한/.test(w) ? '이름이 조금 다름' : /BGG 번호가 없음/.test(w) ? 'BGG 번호 없음'
+    : /폴더 두 개/.test(w) ? 'BGG 번호 겹침' : /못 읽음/.test(w) ? '파일 아직 만드는 중?' : '확인 필요';
+  for (const name of gameDirs()) {
+    const pv = pairs.get(norm(name));
+    if (pv && /^건너뛰기$|^skip$/i.test(pv)) { groups.skip.push(name); continue; }
+    let pick;
+    try { pick = pickFiles(path.join(ROOT, name)); } catch { pick = { reason: '읽기 실패' }; }
+    const done = byFolder.get(norm(name));
+    if (pick.reason) { (done ? groups.up : groups.none).push(name); continue; }
+    if (!done) {
+      const st = lastState[name];
+      if (st && (st.status === '확인 필요' || st.status === '막힘') && !pv) { { const w = shortWhy(st.why); (groups.check[w] ||= []).push(name); } continue; }
+      groups.ready.push(name); continue;
+    }
+    const same = ['1080', '720'].every((q) => !pick[`q${q}`] || (done[q] && done[q].name === pick[`q${q}`].name && done[q].size === pick[`q${q}`].size));
+    (same ? groups.up : groups.newer).push(name);
+  }
+  const show = (title, names, note = '') => {
+    console.log(`  ${title} ${names.length}개${note}`);
+    if (names.length) for (const l of wrapNames(names)) console.log(l);
+    console.log('');
+  };
+  console.log('  ── 게임 목록 (이 컴퓨터에서 올린 기록 기준) ──');
+  show('[올라감]', groups.up);
+  if (groups.newer.length) show('[새 버전 있음 — 3번 하면 바꿈]', groups.newer);
+  show('[아직 안 올림 — 올릴 수 있음]', groups.ready);
+  const checkN = Object.values(groups.check).reduce((n, a) => n + a.length, 0);
+  if (checkN) {
+    console.log(`  [확인 필요 — 안 올라감] ${checkN}개  ("룰 영상 게임 짝.txt"에 BGG 번호를 적으면 올라감)`);
+    for (const [why, names] of Object.entries(groups.check)) {
+      console.log(`    · ${why}:`);
+      for (const l of wrapNames(names, 74, '      ')) console.log(l);
+    }
+    console.log('');
+  }
+  show('[영상 아직 없음 — TTS 완성본 없음]', groups.none);
+  if (groups.skip.length) show('[짝 파일에서 건너뛰기]', groups.skip);
+  // 166차: 목차 — 영상이 있는 게임 중 같은 버전 챕터 파일이 없는 것 / 이 컴퓨터에서 목차를 아직 안 올린 것
+  const chFolders = new Set(Object.values(log.chapters || {}).map((c) => norm(c.folder)));
+  const noFile = [], notSent = [];
+  for (const name of [...groups.up, ...groups.newer]) {
+    let pick;
+    try { pick = pickFiles(path.join(ROOT, name)); } catch { continue; }
+    if (pick.reason) continue;
+    if (!chapterFileOf(path.join(ROOT, name), pick.ver)) noFile.push(name);
+    else if (!chFolders.has(norm(name))) notSent.push(name);
+  }
+  if (notSent.length) show('[목차 아직 안 올림 — 3번 하면 목차만 올라감]', notSent);
+  if (noFile.length) show('[목차 없음 — 같은 버전 챕터 파일 없음]', noFile);
+  console.log('  ※ [아직 안 올림]도 1번 미리 보기에서 BGG 번호·파일 검사를 한 번 더 해요. 자세한 이유는 1번에서.');
+}
+
+if (args.includes('--list')) {
+  try { listMode(); } catch (e) { console.log('  (게임 목록을 못 읽었어요: ' + e.message + ')'); }
+} else {
+  main().catch((e) => { console.error('\n오류: ' + e.message); process.exitCode = 1; });
+}

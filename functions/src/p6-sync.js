@@ -60,7 +60,8 @@ function playersText(min, max) {
   return `${min}~${max}인`;
 }
 const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
-const str = (v) => (v == null ? '' : String(v)).trim();
+// 167차: NFC — 정액권 앱 글이 한글 자모가 풀린 모양(NFD)이면 '파티'가 다른 글자로 보여 장르가 두 번 생기고 번역이 안 붙음
+const str = (v) => (v == null ? '' : String(v)).normalize('NFC').trim();
 function msOf(v) {
   if (v == null || v === '') return null;
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? null : v.getTime();
@@ -294,7 +295,8 @@ function verifyHook({ secret, headers, rawBody, now = Date.now() }) {
 
 // data: createFirestoreP6Data / createMemoryP6Data   fetcher: { json(url), binary(url) }   stores: 매장 계정(features 확인)
 // hookSecret: 정액권 앱과 나눠 가진 비밀값(없으면 hook 503)
-function createP6SyncRoutes({ data, fetcher, stores, hookSecret = '', now = () => Date.now(), httpError }) {
+// 167차: onGenresAdded(storeId) — 새 장르를 장르 목록에 붙인 뒤 부름(index.js: 자동 번역 syncStore — 손님 패드 장르 번역)
+function createP6SyncRoutes({ data, fetcher, stores, hookSecret = '', now = () => Date.now(), httpError, onGenresAdded = null }) {
   let cache = null;
   async function listP6Games(fresh = false) {
     if (!fresh && cache && now() - cache.at < LIST_CACHE_MS) return cache.games;
@@ -391,7 +393,16 @@ function createP6SyncRoutes({ data, fetcher, stores, hookSecret = '', now = () =
         console.warn('[정액권 연동] 실패', storeId, a.docId, e && e.message);
       }
     }
-    if (plan.newGenres.length) await data.setGenres(storeId, [...plan.genreList, ...plan.newGenres]);
+    if (plan.newGenres.length) {
+      await data.setGenres(storeId, [...plan.genreList, ...plan.newGenres]);
+      if (onGenresAdded) {
+        try {
+          await onGenresAdded(storeId);
+        } catch (e) {
+          console.warn('[정액권 연동] 장르 번역 실패(다음 관리자 웹 저장·로그인 때 다시)', storeId, e && e.message);
+        }
+      }
+    }
     return { applied, errors, warnings, done: applied >= plan.actions.length };
   }
 

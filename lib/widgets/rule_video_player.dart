@@ -28,6 +28,8 @@ import 'package:boardpad/widgets/pad_idle_home.dart';
 /// 157차 목차: 서버가 재생 주소와 같이 목차(chapters)를 주면 재생바에 구간 표시(끊긴 선) + 지금 구간 이름(재생바 위)
 ///  + '목차' 버튼(펼치는 메뉴, 누르면 그 시간으로). 제목은 손님 언어로 (서버가 저장할 때 번역해 둔 tr, 없으면 한국어)
 ///  인트로는 목차 시간에 안 들어감 (룰 영상 자체 시간 기준)
+/// 166차 목차 옆 패널: 전체화면이 아닐 때 [목차] 버튼·구간 이름을 누르면 영상 오른쪽에 목차 목록(한 줄 72px, 손가락용)
+///  — 처음엔 접혀 있음(사용자 결정), 지금 구간 주황 + 자동 스크롤, [〉]로 접기. 전체화면에선 예전처럼 펼치는 메뉴
 ///
 /// 웹(크롬에서 패드 시험)에서는 영상이 HTML <video> 요소라서 그 위의 버튼·탭이 영상에 먹힘
 /// → 조작 영역을 PointerInterceptor로 감쌈 (안드로이드 앱에서는 아무 일도 안 함)
@@ -173,6 +175,13 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
   // 157차: 목차
   List<RuleVideoChapter> _chapters = const [];
   bool _chapterMenuOpen = false;
+  // 166차: 영상 옆 목차 패널 (처음엔 접힘)
+  bool _panelOpen = false;
+  final ScrollController _panelScroll = ScrollController();
+  int _panelIndex = -2; // 자동 스크롤을 한 목차 번호
+  static const double _panelRowHeight = 72;
+
+  bool get _showPanel => _panelOpen && !_fullscreen && _chapters.isNotEmpty && _error == null && !_introPlaying && _ready;
 
   bool get _hasBoth => _urls.containsKey('1080') && _urls.containsKey('720');
 
@@ -454,8 +463,14 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
 
   void _toggleChapterMenu() {
     setState(() {
-      _chapterMenuOpen = !_chapterMenuOpen;
       _speedMenuOpen = false;
+      if (_fullscreen) {
+        _chapterMenuOpen = !_chapterMenuOpen; // 전체화면: 펼치는 메뉴
+      } else {
+        _panelOpen = !_panelOpen; // 166차: 영상 옆 패널
+        _chapterMenuOpen = false;
+        _panelIndex = -2; // 열면 지금 구간으로 스크롤
+      }
     });
     _poke();
   }
@@ -502,7 +517,11 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
 
   void _toggleFullscreen() {
     final on = !_fullscreen;
-    setState(() => _fullscreen = on);
+    setState(() {
+      _fullscreen = on;
+      _chapterMenuOpen = false;
+      _panelIndex = -2;
+    });
     _setSystemBars(hidden: on);
     _poke();
   }
@@ -588,6 +607,7 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
     if (_fullscreen) _setSystemBars(hidden: false);
     _c?.removeListener(_onTick);
     _c?.dispose();
+    _panelScroll.dispose();
     PadIdleHome.release(this);
     super.dispose();
   }
@@ -601,7 +621,11 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
       insetPadding: _fullscreen ? EdgeInsets.zero : const EdgeInsets.all(24),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(_fullscreen ? 0 : 20)),
       clipBehavior: Clip.antiAlias,
-      child: Stack(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: Stack(
         children: [
           Positioned.fill(child: _body()),
           // 위: 제목 + 닫기
@@ -659,6 +683,106 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
                 ),
               ),
             ),
+        ],
+            ),
+          ),
+          if (_showPanel) _chapterPanel(),
+        ],
+      ),
+    );
+  }
+
+  // 166차: 영상 옆 목차 패널 — 한 줄 72px(손가락으로 누르기 쉽게), 지금 구간 주황 + 왼쪽 막대, 지금 구간이 보이게 자동 스크롤
+  Widget _chapterPanel() {
+    final c = _c;
+    final cur = c == null ? -1 : _chapterIndex(c.value.position);
+    final code = GuestLanguage.instance.code;
+    final w = (MediaQuery.sizeOf(context).width * 0.26).clamp(240.0, 340.0);
+    if (cur != _panelIndex) {
+      _panelIndex = cur;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_panelScroll.hasClients || cur < 0) return;
+        final pos = _panelScroll.position;
+        // 지금 구간이 위에서 두 번째 줄쯤 오게
+        final target = ((cur - 1) * _panelRowHeight).clamp(0.0, pos.maxScrollExtent);
+        if ((pos.pixels - target).abs() > 1) {
+          _panelScroll.animateTo(target, duration: const Duration(milliseconds: 300), curve: Curves.easeOut);
+        }
+      });
+    }
+    return Container(
+      width: w,
+      color: const Color(0xFF161616),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 6, 8),
+            child: Row(
+              children: [
+                const Icon(Icons.format_list_bulleted_rounded, color: kOrange, size: 24),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: GuestText('목차', style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w800)),
+                ),
+                SizedBox(
+                  width: 52,
+                  height: 52,
+                  child: IconButton(
+                    onPressed: _toggleChapterMenu,
+                    icon: const Icon(Icons.chevron_right_rounded, color: Colors.white70, size: 32),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: Color(0x33FFFFFF)),
+          Expanded(
+            child: ListView.builder(
+              controller: _panelScroll,
+              itemExtent: _panelRowHeight,
+              itemCount: _chapters.length,
+              itemBuilder: (context, k) {
+                final on = k == cur;
+                return Material(
+                  color: on ? kOrange.withValues(alpha: 0.18) : Colors.transparent,
+                  child: InkWell(
+                    onTap: () => _jumpToChapter(_chapters[k]),
+                    child: Row(
+                      children: [
+                        Container(width: 5, color: on ? kOrange : Colors.transparent),
+                        const SizedBox(width: 13),
+                        SizedBox(
+                          width: 62,
+                          child: Text(RuleVideoChapter.fmt(_chapters[k].at),
+                              style: TextStyle(
+                                color: on ? kOrange : Colors.white60,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                              )),
+                        ),
+                        Expanded(
+                          child: Text(_chapters[k].label(code),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: on ? Colors.white : Colors.white.withValues(alpha: 0.85),
+                                fontSize: 19,
+                                height: 1.25,
+                                fontWeight: on ? FontWeight.w800 : FontWeight.w600,
+                              )),
+                        ),
+                        SizedBox(
+                          width: 40,
+                          child: on ? const Icon(Icons.play_arrow_rounded, color: kOrange, size: 26) : null,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
         ],
       ),
     );
@@ -912,7 +1036,7 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
   // 157차: 목차 버튼 (배속 버튼과 같은 모양)
   Widget _chapterButton() {
     return Material(
-      color: _chapterMenuOpen ? kOrange : Colors.black.withValues(alpha: 0.45),
+      color: _chapterMenuOpen || _showPanel ? kOrange : Colors.black.withValues(alpha: 0.45),
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
@@ -959,7 +1083,7 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
                     InkWell(
                       onTap: () => _jumpToChapter(_chapters[k]),
                       child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 10, 20, 10),
+                        padding: const EdgeInsets.fromLTRB(16, 18, 20, 18), // 166차: 손가락용으로 크게
                         child: Row(
                           children: [
                             SizedBox(

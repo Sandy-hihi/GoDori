@@ -794,6 +794,7 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
       _rowBusy.add(doc.id);
       _videoProgress[doc.id] = 0;
     });
+    var uploaded = false;
     try {
       await RuleVideoService.upload(
         gameId: doc.id,
@@ -812,6 +813,7 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
       );
       _toast('${quality}p 룰 영상을 올렸어요. (${v.sizeMB.toStringAsFixed(1)}MB · ${info.summary}) '
           '패드에 바로 보이게 하려면 "손님 앱 새로고침"');
+      uploaded = true;
     } catch (e) {
       _toast('영상을 올리지 못했어요: $e', error: true);
     } finally {
@@ -821,6 +823,10 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
           _videoProgress.remove(doc.id);
         });
       }
+    }
+    // 166차: 1080p를 올렸으면 바로 목차 창 (<게임>_챕터.txt 불러오기) — '나중에'로 닫아도 됨
+    if (uploaded && quality == '1080' && mounted) {
+      await _editChapters(doc, afterUpload: true, durationSec: info.durationSec);
     }
   }
 
@@ -870,17 +876,35 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
   }
 
   // 157차: 매장 영상 목차 (손님 패드 재생바에 구간 표시) — 서버가 저장하면서 영어·중국어·일본어 번역
-  Future<void> _editChapters(GameDoc doc) async {
+  // 166차: afterUpload — 영상을 막 올린 뒤(doc은 올리기 전 내용이라 길이는 durationSec로 받음)
+  Future<void> _editChapters(GameDoc doc, {bool afterUpload = false, double? durationSec}) async {
     final g = doc.data();
     final v = RuleVideoService.videosOf(g);
-    final d = ((v['1080'] ?? v['720'])?['durationSec'] as num?)?.toDouble();
+    final d = durationSec ?? ((v['1080'] ?? v['720'])?['durationSec'] as num?)?.toDouble();
     await showRuleVideoChaptersEditor(
       context,
       title: (g['title'] ?? '').toString(),
       current: RuleVideoService.chaptersOf(g),
       durationSec: d,
+      afterUpload: afterUpload,
+      staleNote: !afterUpload && _chaptersStale(g) ? '⚠ 영상을 목차보다 나중에 바꿨어요. 새 영상의 챕터 파일로 다시 넣어 주세요.' : null,
       save: (chapters) => RuleVideoService.saveChapters(doc.id, chapters),
     );
+  }
+
+  // 166차: 목차를 넣은 뒤에 영상을 바꿨으면 true (ruleVideo.chaptersAt < q1080/q720.uploadedAt)
+  static bool _chaptersStale(Map<String, dynamic> g) {
+    final rv = g['ruleVideo'];
+    if (rv is! Map) return false;
+    DateTime? at(dynamic t) => t is Timestamp ? t.toDate() : (t is DateTime ? t : null);
+    final ch = at(rv['chaptersAt']);
+    if (ch == null) return false;
+    for (final q in ['q1080', 'q720']) {
+      final x = rv[q];
+      final up = x is Map ? at(x['uploadedAt']) : null;
+      if (up != null && up.isAfter(ch)) return true;
+    }
+    return false;
   }
 
   /// quality: '1080' / '720' / 'all'
@@ -1450,7 +1474,9 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                   if (r2Videos.isNotEmpty)
                     PopupMenuItem(
                         value: 'video-chapters',
-                        child: Text(RuleVideoService.chaptersOf(g).isEmpty ? '룰 영상 목차 넣기 (재생바 구간 표시)' : '룰 영상 목차 고치기')),
+                        child: Text(RuleVideoService.chaptersOf(g).isEmpty
+                            ? '룰 영상 목차 넣기 (재생바 구간 표시)'
+                            : (_chaptersStale(g) ? '룰 영상 목차 고치기 ⚠ 예전 영상 기준일 수 있음' : '룰 영상 목차 고치기'))),
                   if (r2Videos.containsKey('720')) const PopupMenuItem(value: 'video720-del', child: Text('720p 영상 삭제')),
                   if (r2Videos.isNotEmpty) const PopupMenuItem(value: 'video-del', child: Text('룰 영상 삭제 (전부)')),
                   if (hasLegacyVideo) const PopupMenuItem(value: 'legacy-video-del', child: Text('예전 매장 영상(Firebase) 삭제')),

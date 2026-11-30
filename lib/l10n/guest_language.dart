@@ -245,11 +245,9 @@ String guestField(BuildContext context, Map data, String field) {
       ? translations[GuestLanguage.instance.code]
       : null;
   // 159차: 게임 이름은 한국어가 아니면(영어·중국어·일본어 모두) BGG 공식 영어 이름(bggName) — 번역하지 않음
-  // 162차: 중국어·일본어는 그 나라 공식 이름(nameZh·nameJa — BGG 다른 이름에서 고름)이 있으면 그것 먼저
+  // 167차: 162차에 넣었던 중국어·일본어 이름(nameZh·nameJa)은 쓰지 않음 — 사용자 결정(159차 7번): 외국어는 모두 영어 이름
+  //   (데이터는 게임 문서에 남아 있음 — 나중에 쓰고 싶으면 여기서 다시)
   if (field == 'title' && GuestLanguage.instance.code != 'ko') {
-    final code = GuestLanguage.instance.code;
-    final local = code == 'zh' ? data['nameZh'] : (code == 'ja' ? data['nameJa'] : null);
-    if (local is String && local.trim().isNotEmpty) return local;
     final bggName = data['bggName'];
     if (bggName is String && bggName.trim().isNotEmpty) return bggName;
   }
@@ -273,7 +271,17 @@ class GenreNames {
     final code = GuestLanguage.instance.code;
     if (code == 'ko') return genre;
     final m = _tr[code];
-    final v = m is Map ? m[genre] : null;
+    var v = m is Map ? m[genre] : null;
+    // 167차: 앞뒤 공백이 다른 같은 장르도 찾음
+    if (v is! String && m is Map) {
+      final k = genre.trim();
+      for (final e in m.entries) {
+        if ('${e.key}'.trim() == k) {
+          v = e.value;
+          break;
+        }
+      }
+    }
     if (v is String && v.trim().isNotEmpty) return v;
     return GuestLanguage.instance.translate(genre);
   }
