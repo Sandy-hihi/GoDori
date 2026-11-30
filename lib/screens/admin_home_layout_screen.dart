@@ -11,6 +11,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:boardpad/models/home_extra.dart' show StoreHours;
 import 'package:boardpad/models/home_layout.dart';
 import 'package:boardpad/services/home_layout_service.dart';
+import 'package:boardpad/services/translate_sync.dart';
 import 'package:boardpad/utils/image_helper.dart';
 import 'package:boardpad/widgets/admin_dialog_width.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
@@ -146,6 +147,7 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
     setState(() => _saving = true);
     try {
       await HomeLayoutService.save(layout);
+      TranslateSync.kick(); // 168차: 인사말·자유 문구·한 줄 멘트 등 사장님 글을 손님 언어로
       _savedJson = jsonEncode(layout.toMap());
       _snack('저장했어요. 손님 패드에 바로 적용돼요.');
     } catch (e) {
@@ -1326,6 +1328,10 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
       case 'note':
         c1.text = (o['text'] ?? '').toString();
         break;
+      case 'gameList':
+      case 'foodOrder':
+        c1.text = (o['subtitle'] ?? '').toString(); // 168차
+        break;
       case 'greeting':
         c1.text = (o['small'] ?? '').toString();
         c2.text = (o['text'] ?? '').toString();
@@ -1425,6 +1431,23 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
                 maxLength: type == 'note' ? 40 : 60,
                 decoration: const InputDecoration(labelText: '보여줄 문구', hintText: '예: 주말에는 1인 1음료 부탁드려요'),
               );
+              break;
+            case 'gameList':
+            case 'foodOrder':
+              // 168차: 사진 카드 제목 아래 한 줄 멘트
+              final def = kPhotoCardSubtitles[type] ?? '';
+              body = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                TextField(
+                  controller: c1,
+                  maxLength: 30,
+                  decoration: InputDecoration(labelText: '제목 아래 한 줄 멘트', hintText: def),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '비워 두면 기본 문구("$def")가 나와요. 영어·중국어·일본어 화면에는 저장하면 자동으로 번역돼요.',
+                  style: const TextStyle(fontSize: 12, color: Colors.black54, height: 1.4),
+                ),
+              ]);
               break;
             case 'greeting':
               body = Column(mainAxisSize: MainAxisSize.min, children: [
@@ -1670,6 +1693,15 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
                     case 'memo':
                     case 'note':
                       o['text'] = c1.text.trim();
+                      break;
+                    case 'gameList':
+                    case 'foodOrder':
+                      final sub = c1.text.trim(); // 168차: 비우면 기본 문구
+                      if (sub.isEmpty) {
+                        o.remove('subtitle');
+                      } else {
+                        o['subtitle'] = sub;
+                      }
                       break;
                     case 'greeting':
                       o['small'] = c1.text.trim();

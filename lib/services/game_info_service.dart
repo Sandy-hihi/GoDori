@@ -62,6 +62,31 @@ class GameInfoService {
     ];
   }
 
+  /// 168차: 상세 화면 고화질 사진(BGG 원본 주소 → imageHd) — 최대 hdBatchSize개. 결과: 게임 id → filled|had|noBgg|noImage
+  static const int hdBatchSize = 40; // 서버 game-info.js HD_MAX_IDS
+  static Future<Map<String, String>> hdImages(List<String> ids, {bool force = false}) async {
+    final token = await AdminSession.idToken();
+    if (token == null) throw GameInfoException('관리자 로그인이 필요해요. 다시 로그인해 주세요.');
+    final res = await http
+        .post(
+          Uri.parse('${AdminSession.apiOrigin()}/api/games/hd-images'),
+          headers: {'content-type': 'application/json', 'authorization': 'Bearer $token'},
+          body: jsonEncode({'gameIds': ids, 'force': force}),
+        )
+        .timeout(const Duration(seconds: 60));
+    Map<String, dynamic> j = {};
+    try {
+      j = Map<String, dynamic>.from(jsonDecode(utf8.decode(res.bodyBytes)) as Map);
+    } catch (_) {}
+    if (res.statusCode != 200) {
+      throw GameInfoException((j['message'] ?? '고화질 사진을 받지 못했어요. (${res.statusCode})').toString());
+    }
+    return {
+      for (final r in (j['results'] as List? ?? const []))
+        if (r is Map) '${r['id']}': '${r['status'] ?? ''}',
+    };
+  }
+
   /// 저장한 뒤 조용히 (기다리지 않음, 실패해도 저장은 그대로 — 다음에 [영어 이름·설명 채우기]로 다시)
   static void kick(String id, {bool names = true, bool summaries = true}) {
     fill([id], names: names, summaries: summaries).then(

@@ -32,7 +32,7 @@ Widget buildGridWidget(BuildContext context, GridItem item, int? roomNumber, {bo
       return _PhotoCard(
         image: 'assets/images/ui_games.jpg',
         title: '게임 목록 보기',
-        subtitle: '장르·인원·난이도로 찾고 룰 영상까지',
+        subtitle: _optStr(o, 'subtitle') ?? kPhotoCardSubtitles['gameList']!, // 168차: 관리자가 바꿀 수 있음
         background: const Color(0xFFEEF3FA),
         titleColor: const Color(0xFF1D2A44),
         subColor: const Color(0xFF56627A),
@@ -43,7 +43,7 @@ Widget buildGridWidget(BuildContext context, GridItem item, int? roomNumber, {bo
       return _PhotoCard(
         image: 'assets/images/ui_food.jpg',
         title: '음식 주문하기',
-        subtitle: '커피·하이볼·튀김을 자리에서 바로',
+        subtitle: _optStr(o, 'subtitle') ?? kPhotoCardSubtitles['foodOrder']!, // 168차
         background: kCreamCard,
         titleColor: kInk,
         subColor: const Color(0xFF6F665B),

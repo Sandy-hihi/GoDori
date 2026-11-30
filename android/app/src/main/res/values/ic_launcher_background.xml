@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 169차: 매장 로고 바탕색 (assets/images/logo.jpg) -->
+    <color name="ic_launcher_background">#EAD9BD</color>
+</resources>

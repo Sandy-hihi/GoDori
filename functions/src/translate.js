@@ -15,6 +15,8 @@
 //   _src = 번역할 때의 원문(JSON). 원문이 같으면 다시 번역하지 않음 — 관리자가 글을 고치면 _src가 달라져 다시 번역됨.
 //   settings/categories        translations: { en: { 카테고리: 번역 }, zh, ja }  (104차 — 순서만 바뀌면 다시 번역 안 함)
 //   settings/genres            translations: { en: { 장르: 번역 }, zh, ja }  (159차 — 게임 장르, 카테고리와 같은 방식. items는 안 건드림)
+//   settings/homeLayout        textTranslations: { en: { 원문: 번역 }, zh, ja }  (168차 — 홈 화면 꾸미기에 사장님이 쓴 글:
+//                              인사말·자유 문구·안내·사진 카드 한 줄 멘트·QR 문구·배너 글. 카테고리와 같은 방식, 배치는 안 건드림)
 //   120차: 사장님이 번역을 직접 고치는 화면(관리자 웹 '번역 관리') — 매장마다 고침표 settings/translationOverrides
 //     { items: [{ src: 원문, en?, zh?, ja? }] } (최대 1000개). 고정 번역표(GLOSSARY)처럼 쓰임: 같은 원문이 쓰인 모든 곳(메뉴·옵션·
 //     카테고리·공지·이벤트)에 들어가고, 구글보다·GLOSSARY보다 먼저. 비운 언어는 GLOSSARY·구글 번역.
@@ -195,6 +197,28 @@ function applyCategories(p, cache, fx = glossaryOf) {
   return tr;
 }
 
+// 168차: 홈 화면 배치(settings/homeLayout)에서 손님에게 보이는 사장님 글 — 위젯·왼쪽 영역 요소의 options 칸
+const HOME_TEXT_KEYS = {
+  greeting: ['small', 'text'], memo: ['text'], note: ['text'],
+  gameList: ['subtitle'], foodOrder: ['subtitle'], qr: ['label'], banner: ['caption'],
+};
+function homeTextsOf(layout) {
+  const out = [];
+  const add = (it) => {
+    if (!it || typeof it !== 'object') return;
+    const o = it.options || {};
+    for (const k of HOME_TEXT_KEYS[it.type] || []) {
+      const s = clean(o[k]);
+      if (s) out.push(s);
+    }
+  };
+  for (const w of Array.isArray(layout && layout.widgets) ? layout.widgets : []) add(w);
+  const sb = layout && layout.sidebar;
+  for (const it of Array.isArray(sb && sb.items) ? sb.items : []) add(it);
+  return out;
+}
+const homeOf = (d) => ({ list: homeTextsOf(d), translations: d && d.textTranslations });
+
 const textsOf = (units) => units.filter((u) => !u.removeOnly).flatMap((u) => Object.values(u.fields));
 
 // cache: Map 원문 → { en, zh, ja }. 하나라도 없으면 false(쓰지 않음)
@@ -322,7 +346,12 @@ function createTranslateRoutes({ data, translator = null, httpError, engine = ''
     const genreOf = (d) => ({ list: d && d.items, translations: d && d.translations });
     const genrePlan = genreDoc ? planCategories(genreOf(genreDoc), fx) : null;
 
+    // 168차: 홈 화면 사장님 글
+    const homeDoc = data.getHomeLayout ? await data.getHomeLayout(storeId) : null;
+    const homePlan = homeDoc ? planCategories(homeOf(homeDoc), fx) : null;
+
     const texts = [];
+    if (homePlan) texts.push(...homePlan.need);
     if (catPlan) texts.push(...catPlan.need);
     if (genrePlan) texts.push(...genrePlan.need);
     for (const m of menus) texts.push(...textsOf(planMenu(m, fx).units));
@@ -345,6 +374,15 @@ function createTranslateRoutes({ data, translator = null, httpError, engine = ''
         return p.changed ? applyCategories(p, cache, fx) : null;
       });
       if (wrote) genres = 1;
+    }
+
+    let homeTexts = 0;
+    if (homePlan && homePlan.changed) {
+      const wrote = await data.updateHomeTexts(storeId, (fresh) => {
+        const p = planCategories(homeOf(fresh), fx);
+        return p.changed ? applyCategories(p, cache, fx) : null;
+      });
+      if (wrote) homeTexts = 1;
     }
 
     let menuCount = 0;
@@ -371,7 +409,7 @@ function createTranslateRoutes({ data, translator = null, httpError, engine = ''
       });
       if (wrote) counts[id] = 1;
     }
-    return { ok: true, menus: menuCount, notices: counts.notices, events: counts.events, categories, genres, chars };
+    return { ok: true, menus: menuCount, notices: counts.notices, events: counts.events, categories, genres, homeTexts, chars };
   }
 
   async function route(req, path, ctx) {
@@ -430,6 +468,22 @@ function createFirestoreTranslateData(db) {
     async getGenres(s) {
       const d = await store(s).collection('settings').doc('genres').get();
       return d.exists ? d.data() : null;
+    },
+    // 168차: 홈 화면 배치 — textTranslations만 씀(배치는 관리자가 그사이 바꿔도 그대로)
+    async getHomeLayout(s) {
+      const d = await store(s).collection('settings').doc('homeLayout').get();
+      return d.exists ? d.data() : null;
+    },
+    async updateHomeTexts(s, mutator) {
+      const ref = store(s).collection('settings').doc('homeLayout');
+      return db.runTransaction(async (tx) => {
+        const d = await tx.get(ref);
+        if (!d.exists) return false;
+        const textTranslations = mutator(d.data());
+        if (!textTranslations) return false;
+        tx.update(ref, { textTranslations });
+        return true;
+      });
     },
     async updateGenres(s, mutator) {
       const ref = store(s).collection('settings').doc('genres');
@@ -509,6 +563,18 @@ function createMemoryTranslateData({ menus = {}, settings = {} } = {}) {
       cur.translations = translations;
       return true;
     },
+    async getHomeLayout(s) {
+      const v = (st[s] || {}).homeLayout;
+      return v === undefined ? null : JSON.parse(JSON.stringify(v));
+    },
+    async updateHomeTexts(s, mutator) {
+      const cur = (st[s] || {}).homeLayout;
+      if (cur === undefined) return false;
+      const tr = mutator(JSON.parse(JSON.stringify(cur)));
+      if (!tr) return false;
+      cur.textTranslations = tr;
+      return true;
+    },
     async getGenres(s) {
       const v = (st[s] || {}).genres;
       return v === undefined ? null : JSON.parse(JSON.stringify(v));
@@ -534,5 +600,5 @@ function createMemoryTranslateData({ menus = {}, settings = {} } = {}) {
 
 module.exports = {
   createTranslateRoutes, createGoogleTranslator, createClaudeTranslator, createFirestoreTranslateData, createMemoryTranslateData,
-  planMenu, planItems, planCategories, LANGS, GLOSSARY, makeFixed, MAX_OVERRIDES,
+  planMenu, planItems, planCategories, homeTextsOf, LANGS, GLOSSARY, makeFixed, MAX_OVERRIDES,
 };

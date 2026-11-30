@@ -69,6 +69,8 @@ class GuestLanguage extends ChangeNotifier {
     if (i < 0) return text;
     final exact = guestMessages[text];
     if (exact != null) return exact[i];
+    final custom = StoreTexts.of(code, text); // 168차: 사장님이 홈 화면에 쓴 글
+    if (custom != null) return custom;
     final dated = _translateDateTime(text, i);
     if (dated != null) return dated;
     if (text.startsWith('전체 ')) {
@@ -260,6 +262,23 @@ String guestField(BuildContext context, Map data, String field) {
 
 /// 159차: 매장이 만든 게임 장르 이름 번역 — settings/genres.translations[언어][장르] (서버 자동 번역, translate.js).
 /// 손님 게임 목록이 장르 문서를 받을 때 [GenreNames.update]로 넣음. 없으면 고정 번역표(guestMessages), 그것도 없으면 원래 이름
+/// 168차: 사장님이 홈 화면 꾸미기에 쓴 글(인사말·자유 문구·안내·사진 카드 한 줄 멘트·QR 문구·배너 글)의 번역.
+/// settings/homeLayout.textTranslations { en: { 원문: 번역 }, zh, ja } — 서버 functions/src/translate.js가 채움,
+/// HomeLayoutService.watch가 읽어 넣음. GuestLanguage.translate가 고정 번역표(guestMessages) 다음에 찾음.
+class StoreTexts {
+  static Map<String, dynamic> _tr = const {};
+  static void update(Object? translations) {
+    _tr = translations is Map ? Map<String, dynamic>.from(translations) : const {};
+  }
+
+  static String? of(String code, String text) {
+    final m = _tr[code];
+    if (m is! Map) return null;
+    final v = m[text] ?? m[text.trim()];
+    return v is String && v.trim().isNotEmpty ? v : null;
+  }
+}
+
 class GenreNames {
   static Map<String, dynamic> _tr = const {};
   static void update(Object? translations) {

@@ -232,6 +232,37 @@ test('게임 장르 번역: 새 장르만, 지운 장르 번역은 정리', asyn
   assert.deepEqual(Object.keys(g.translations.zh).sort(), ['전략', '추리'].sort());
 });
 
+// 168차: 홈 화면 꾸미기에 사장님이 쓴 글(인사말·사진 카드 한 줄 멘트 등)도 번역 — 배치는 그대로
+test('홈 화면 사장님 글 번역: 한 줄 멘트·인사말·왼쪽 QR 문구, 바꾸면 그 글만', async () => {
+  const layout = {
+    sidebar: { items: ['logo', { type: 'qr', options: { url: 'https://x', label: '리뷰 남겨 주세요' } }] },
+    widgets: [
+      { id: 'w1', type: 'greeting', options: { small: '안녕!', text: '오늘도 즐겁게' } },
+      { id: 'w3', type: 'foodOrder', options: { subtitle: '커피 한 잔 어때요' } },
+      { id: 'w4', type: 'gameList' },
+      { id: 'w5', type: 'clock', options: { text: '안 번역' } },
+    ],
+  };
+  const data = createMemoryTranslateData({ settings: { s: { homeLayout: layout } } });
+  const tr = fakeTranslator();
+  const t = createTranslateRoutes({ data, translator: tr, httpError });
+  const r = await t.syncStore('s');
+  const h = data.settings.s.homeLayout;
+  assert.equal(r.homeTexts, 1);
+  assert.equal(h.textTranslations.en['커피 한 잔 어때요'], '[en]커피 한 잔 어때요');
+  assert.equal(h.textTranslations.ja['리뷰 남겨 주세요'], '[ja]리뷰 남겨 주세요');
+  assert.equal(h.textTranslations.zh['안녕!'], '[zh-CN]안녕!');
+  assert.equal(h.textTranslations.en['안 번역'], undefined);
+  assert.equal(h.widgets.length, 4);
+  assert.equal((await t.syncStore('s')).homeTexts, 0);
+  const before = tr.calls.length;
+  h.widgets[1].options.subtitle = '맥주도 있어요';
+  await t.syncStore('s');
+  assert.deepEqual(tr.calls.slice(before).map((c) => c.texts), [['맥주도 있어요'], ['맥주도 있어요'], ['맥주도 있어요']]);
+  assert.equal(h.textTranslations.en['커피 한 잔 어때요'], undefined);
+  assert.equal(h.textTranslations.en['오늘도 즐겁게'], '[en]오늘도 즐겁게');
+});
+
 // 162차: Claude 번역기 — 40개씩, 결과 모양이 이상하면 구글로 / 엔진 표시가 바뀌면 예전 번역을 한 번 다시
 test('Claude 번역기: 묶어서 보내고, 이상하면 fallback', async () => {
   const { createClaudeTranslator } = require('../src/translate');

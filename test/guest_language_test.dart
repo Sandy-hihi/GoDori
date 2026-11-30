@@ -143,6 +143,22 @@ void main() {
     await l.select('ko');
     expect(l.translate('오후 10:01'), '오후 10:01');
   });
+  // 168차: 사장님이 홈 화면에 쓴 글 — 서버가 넣은 번역(StoreTexts)을 고정 번역표 다음에
+  test('owner home texts use stored translations', () async {
+    final l = GuestLanguage.instance;
+    StoreTexts.update({
+      'en': {'커피 한 잔 어때요': 'How about a coffee?', '안녕하세요!': 'Hi there'},
+      'ja': {'커피 한 잔 어때요': 'コーヒーはいかが？'},
+    });
+    await l.select('ja');
+    expect(l.translate('커피 한 잔 어때요'), 'コーヒーはいかが？');
+    await l.select('en');
+    expect(l.translate('커피 한 잔 어때요'), 'How about a coffee?');
+    expect(l.translate('안녕하세요!'), 'Hello!'); // 고정 번역표가 먼저
+    await l.select('zh');
+    expect(l.translate('커피 한 잔 어때요'), '커피 한 잔 어때요');
+    StoreTexts.update(null);
+  });
   test('store text is translated only on exact match', () async {
     final l = GuestLanguage.instance;
     await l.select('en');

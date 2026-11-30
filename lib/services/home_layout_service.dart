@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:boardpad/l10n/guest_language.dart';
 import 'package:boardpad/models/home_layout.dart';
 import 'package:boardpad/services/store_scope.dart';
 
@@ -10,7 +11,10 @@ class HomeLayoutService {
   /// 손님 패드: 사장님이 저장하면 바로 바뀜. 문서가 없거나 잘못됐으면 기본 배치
   static Stream<HomeLayout> watch() => _doc
       .snapshots()
-      .map((snap) => HomeLayout.fromMap(snap.data()) ?? HomeLayout.defaults())
+      .map((snap) {
+        StoreTexts.update(snap.data()?['textTranslations']); // 168차: 사장님 글 번역
+        return HomeLayout.fromMap(snap.data()) ?? HomeLayout.defaults();
+      })
       .handleError((_) {});
 
   /// 관리자 편집 화면: 한 번 읽기
@@ -23,7 +27,14 @@ class HomeLayoutService {
     }
   }
 
+  /// 168차: merge — 서버가 넣은 글 번역(textTranslations)은 지우지 않음. 배치에서 없어진 칸(parked)은 지움
+  /// (sidebar·grid는 모든 칸을 늘 쓰고, widgets·items는 배열이라 통째로 바뀜)
   static Future<void> save(HomeLayout layout) {
-    return _doc.set({...layout.toMap(), 'updatedAt': FieldValue.serverTimestamp()});
+    final map = layout.toMap();
+    return _doc.set({
+      ...map,
+      if (!map.containsKey('parked')) 'parked': FieldValue.delete(),
+      'updatedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
   }
 }

@@ -41,7 +41,7 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = if (isStockApp) "kr.godori.stock" else if (isPadTestApp) "kr.godori.pad.test" else "kr.godori.pad" // 49차 (플레이 스토어에 올린 뒤엔 못 바꿈), 148차 재고 앱
-        manifestPlaceholders["appLabel"] = if (isStockApp) "고도리 재고" else if (isPadTestApp) "고도리 앱시험" else "고도리"
+        manifestPlaceholders["appLabel"] = if (isStockApp) "고도리 재고" else if (isPadTestApp) "고도리 앱시험" else "플랫폼식스" // 169차: 손님 패드 앱 이름 = 매장 이름 (아이콘도 매장 로고 — res/mipmap-*)
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

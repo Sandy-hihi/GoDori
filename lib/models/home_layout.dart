@@ -33,6 +33,14 @@ class WidgetSize {
 }
 
 /// 격자 위젯 종류 하나의 정보 (이름, 아이콘, 허용 크기)
+/// 168차: 사진 카드(게임 목록·음식 주문) 제목 아래 한 줄 멘트 기본값.
+/// 사장님이 홈 화면 꾸미기에서 바꾸면 options.subtitle (비우면 기본값). 기본값 번역은 guest_messages.dart,
+/// 바꾼 글은 서버 translate.js가 settings/homeLayout.textTranslations에 번역해 넣음(StoreTexts).
+const Map<String, String> kPhotoCardSubtitles = {
+  'gameList': '장르·인원·난이도로 찾고 룰 영상까지',
+  'foodOrder': '커피·하이볼·튀김을 자리에서 바로',
+};
+
 class WidgetSpec {
   final String type;
   final String name;
@@ -62,7 +70,8 @@ const bool kAiRecommendEnabled = false;
 const List<WidgetSpec> widgetCatalog = [
   // 게임
   WidgetSpec('gameList', '게임 목록', '사진 카드 — 누르면 게임 목록', Icons.casino_outlined, WidgetCategory.game,
-      [WidgetSize(2, 4), WidgetSize(3, 4), WidgetSize(2, 6), WidgetSize(2, 5), WidgetSize(3, 5), WidgetSize(3, 6)]),
+      [WidgetSize(2, 4), WidgetSize(3, 4), WidgetSize(2, 6), WidgetSize(2, 5), WidgetSize(3, 5), WidgetSize(3, 6)],
+      hasOptions: true), // 168차: 한 줄 멘트(options.subtitle)
   WidgetSpec('aiPick', '오늘의 추천 게임 (AI)', '매일 AI가 고른 게임 + 맞춤 추천', Icons.auto_awesome, WidgetCategory.game,
       [WidgetSize(2, 4), WidgetSize(3, 4), WidgetSize(2, 6)],
       hasOptions: true),
@@ -80,7 +89,8 @@ const List<WidgetSpec> widgetCatalog = [
       WidgetCategory.game, [WidgetSize(3, 2), WidgetSize(4, 2), WidgetSize(2, 4), WidgetSize(3, 4)]),
   // 주문
   WidgetSpec('foodOrder', '음식 주문', '사진 카드 — 누르면 주문 화면', Icons.restaurant, WidgetCategory.order,
-      [WidgetSize(2, 4), WidgetSize(3, 4), WidgetSize(2, 6), WidgetSize(2, 5), WidgetSize(3, 5), WidgetSize(3, 6)]),
+      [WidgetSize(2, 4), WidgetSize(3, 4), WidgetSize(2, 6), WidgetSize(2, 5), WidgetSize(3, 5), WidgetSize(3, 6)],
+      hasOptions: true), // 168차: 한 줄 멘트(options.subtitle)
   WidgetSpec('menuPick', '오늘의 추천 메뉴', '고른 메뉴로 바로 주문', Icons.local_cafe_outlined, WidgetCategory.order,
       [WidgetSize(2, 2)],
       hasOptions: true),

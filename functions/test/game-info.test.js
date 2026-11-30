@@ -148,6 +148,35 @@ test('/api/games/info 는 관리자만, 이용량(aiCalls·bggCalls) 기록', as
   assert.equal(usage.reduce((n, d) => n + (d.aiCalls || 0), 0), 1);
 });
 
+// 168차: 상세 화면 고화질 사진 주소(imageHd) — geekId 있는 것만, 있으면 그대로(force면 다시)
+test('고화질 사진: BGG 원본 주소를 imageHd에, 설명 채우기 때도 같이', async () => {
+  const IMG = 'https://cf.geekdo-images.com/abc__original/img/x=/0x0/pic1.jpg';
+  const data = createMemoryGameInfoData({ s: {
+    a: { title: '카탄', geekId: '13' },
+    b: { title: '한국 게임' },
+    c: { title: '사진 없음', geekId: '99' },
+    d: { title: '이미 있음', geekId: '31260', imageHd: 'https://old', imageUrl: 'u1', imageHdBase: 'u1' },
+    e: { title: '사진 바뀜', geekId: '31260', imageHd: 'https://old', imageUrl: 'u2', imageHdBase: 'u1' },
+  } });
+  const bgg = fakeBgg({ 13: { bggName: 'CATAN', image: IMG }, 99: { bggName: 'X', image: 'http://insecure' }, 31260: { bggName: 'Agricola', image: IMG } });
+  const r = createGameInfoRoutes({ data, bgg, httpError });
+  const out = await r.hdImages('s', { gameIds: ['a', 'b', 'c', 'd', 'e', 'zz'] });
+  assert.deepEqual(out.results.map((x) => x.status), ['filled', 'noBgg', 'noImage', 'had', 'filled']);
+  assert.equal(data.games.s.e.imageHdBase, 'u2');
+  assert.equal(data.games.s.a.imageHd, IMG);
+  assert.equal(data.games.s.d.imageHd, 'https://old');
+  assert.deepEqual(bgg.calls.details, [['13', '99', '31260']]);
+  const again = await r.hdImages('s', { gameIds: ['d'], force: true });
+  assert.equal(again.results[0].status, 'filled');
+  assert.equal(data.games.s.d.imageHd, IMG);
+  await assert.rejects(r.hdImages('s', { gameIds: Array.from({ length: 41 }, (_, i) => `g${i}`) }), /40개/);
+  // 설명 채우기(fill) 때 받은 BGG 상세로도 넣음
+  const data2 = createMemoryGameInfoData({ s: { a: { title: '카탄', geekId: '13' } } });
+  const r2 = createGameInfoRoutes({ data: data2, bgg: fakeBgg({ 13: { bggName: 'CATAN', image: IMG } }), httpError });
+  await r2.fill('s', { gameIds: ['a'], summaries: false });
+  assert.equal(data2.games.s.a.imageHd, IMG);
+});
+
 // 163차: AI 실패 이유 + 429는 기다렸다 다시
 test('AI 실패 이유를 결과에, 429는 다시 시도', async () => {
   const { aiReason } = require('../src/game-info');

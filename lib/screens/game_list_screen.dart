@@ -1,6 +1,7 @@
 import 'package:boardpad/l10n/guest_language.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection; // 168차: 필터 접기
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:boardpad/widgets/app_network_image.dart';
 import 'package:boardpad/utils/image_helper.dart';
@@ -59,6 +60,8 @@ class _GameListScreenState extends State<GameListScreen> {
   // 스크롤 중 바뀌는 값은 따로 두어 목록 전체를 다시 그리지 않음 (부드러운 스크롤)
   final ValueNotifier<String?> _currentGroup = ValueNotifier(null);
   final ValueNotifier<bool> _railVisible = ValueNotifier(false);
+  // 168차: 목록을 아래로 내리면 필터 두 줄을 접어 게임을 더 많이 보여 줌 (위로 올리거나 맨 위면 다시 펼침)
+  final ValueNotifier<bool> _filtersShown = ValueNotifier(true);
   bool _railHeld = false; // 초성 줄을 누르고 있는 동안은 숨기지 않음
   bool _jumping = false;
   Timer? _railTimer;
@@ -118,6 +121,7 @@ class _GameListScreenState extends State<GameListScreen> {
     _scroll.dispose();
     _currentGroup.dispose();
     _railVisible.dispose();
+    _filtersShown.dispose();
     _searchController.dispose();
     GameCatalog.revision.removeListener(_onCatalogChanged);
     super.dispose();
@@ -283,7 +287,16 @@ class _GameListScreenState extends State<GameListScreen> {
       title: '게임 목록',
       subtitle: '눌러서 자세히 보고, 룰 영상도 볼 수 있어요',
       headerTrailing: _searchBox(),
-      headerBottom: _filters(),
+      headerBottom: ValueListenableBuilder<bool>(
+        valueListenable: _filtersShown,
+        // 168차: 접힐 때 부드럽게 (위 정렬 — 아래 목록이 따라 올라옴)
+        builder: (context, shown, _) => AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: shown ? _filters() : const SizedBox(width: double.infinity),
+        ),
+      ),
       body: FutureBuilder<List<Map<String, dynamic>>>(
         future: _gamesFuture,
         builder: (context, snapshot) {
@@ -521,6 +534,15 @@ class _GameListScreenState extends State<GameListScreen> {
                       if (note.metrics.axis == Axis.vertical && note is ScrollUpdateNotification) {
                         _updateCurrentGroup();
                         _showRail();
+                        if (note.metrics.pixels <= 0) _filtersShown.value = true; // 168차: 맨 위면 필터 펼침
+                      }
+                      // 168차: 손가락으로 아래로 내리면 접고, 위로 올리면 펼침 (초성 줄로 이동할 땐 그대로)
+                      if (note is UserScrollNotification && note.metrics.axis == Axis.vertical) {
+                        if (note.direction == ScrollDirection.reverse && note.metrics.pixels > 40) {
+                          _filtersShown.value = false;
+                        } else if (note.direction == ScrollDirection.forward) {
+                          _filtersShown.value = true;
+                        }
                       }
                       return false;
                     },
@@ -664,6 +686,9 @@ class _GameListScreenState extends State<GameListScreen> {
         ? (bggName.toLowerCase() != koTitle.toLowerCase() ? bggName : '')
         : koTitle; // 외국어 화면에서는 영어 이름 아래 한국어 이름 (직원에게 말할 때)
     final imageUrl = game['imageUrl']?.toString();
+    // 168차: 상세 사진은 BGG 고화질(imageHd)이 있으면 그것 — 사진이 바뀐 뒤면(imageHdBase ≠ imageUrl) 예전 것이라 안 씀
+    final hdRaw = (game['imageHd'] ?? '').toString().trim();
+    final hdUrl = hdRaw.startsWith('https://') && (game['imageHdBase'] ?? '').toString() == (imageUrl ?? '') ? hdRaw : null;
     final difficulty = (game['difficulty'] ?? '').toString();
     final note = guestField(context, game, 'pickNote').trim();
     final desc = guestField(context, game, 'description').trim();
@@ -703,18 +728,26 @@ class _GameListScreenState extends State<GameListScreen> {
                     child: Padding(
                       padding: const EdgeInsets.all(20),
                       child: Center(
-                        child: hasValidImage(imageUrl)
-                            ? AppNetworkImage(
-                                imageUrl: imageUrl!,
+                        child: () {
+                          Widget photo(String url, Widget Function(BuildContext, String, Object) onError) => AppNetworkImage(
+                                imageUrl: url,
                                 fit: BoxFit.contain,
                                 width: imageW - 40,
                                 height: h - 40,
                                 // 화면에 그려질 크기의 픽셀만큼만 (원본이 더 크면 줄여서 — 메모리 절약, 화질은 그대로)
                                 cacheWidth: ((imageW - 40) * dpr).round(),
                                 filterQuality: FilterQuality.high,
-                                errorWidget: (c, u, e) => const Icon(Icons.casino_outlined, size: 60, color: kMuted),
-                              )
-                            : const Icon(Icons.casino_outlined, size: 60, color: kMuted),
+                                errorWidget: onError,
+                              );
+                          Widget none(BuildContext c, String u, Object e) =>
+                              const Icon(Icons.casino_outlined, size: 60, color: kMuted);
+                          final low = hasValidImage(imageUrl) ? imageUrl! : null;
+                          // 168차: 고화질을 못 받으면(인터넷·BGG 문제) 예전 사진으로
+                          if (hdUrl != null) {
+                            return photo(hdUrl, (c, u, e) => low != null ? photo(low, none) : none(c, u, e));
+                          }
+                          return low != null ? photo(low, none) : const Icon(Icons.casino_outlined, size: 60, color: kMuted);
+                        }(),
                       ),
                     ),
                   ),

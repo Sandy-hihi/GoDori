@@ -21,6 +21,7 @@ import 'package:boardpad/widgets/game_admin/game_edit_dialog.dart';
 import 'package:boardpad/widgets/game_admin/game_form.dart';
 import 'package:boardpad/widgets/game_admin/p6_sync_dialog.dart';
 import 'package:boardpad/widgets/game_admin/game_info_fill_dialog.dart';
+import 'package:boardpad/widgets/game_admin/game_hd_image_dialog.dart';
 import 'package:boardpad/services/game_info_service.dart';
 import 'package:boardpad/services/translate_sync.dart';
 import 'package:boardpad/services/store_features.dart';
@@ -1666,6 +1667,11 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                           MenuItemButton(
                             onPressed: () => showGameInfoFillDialog(context, [for (final d in _lastAll) (d.id, d.data())]),
                             child: const Text('영어 이름·설명 채우기 (AI)'),
+                          ),
+                          // 168차: 손님 패드 게임 상세 화면용 고화질 사진 (BGG)
+                          MenuItemButton(
+                            onPressed: () => showGameHdImageDialog(context, [for (final d in _lastAll) (d.id, d.data())]),
+                            child: const Text('상세 화면 고화질 사진 받기 (BGG)'),
                           ),
                         ],
                         builder: (context, controller, child) => OutlinedButton.icon(

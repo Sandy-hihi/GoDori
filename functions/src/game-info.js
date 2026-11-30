@@ -20,6 +20,14 @@
 // 비용(162차, Opus 5.5 $4/$20 per 1M): 게임 하나 입력 약 1.5천·출력 약 1.3천 토큰 ≈ $0.03. 660개 ≈ $20 (Max 월 API 크레딧 안)
 
 const MAX_IDS = 10;
+const HD_MAX_IDS = 40; // 168차: 고화질 사진은 AI가 없어 빠름 (BGG 10개씩 묶음 4번)
+// 168차: BGG 상세의 원본 사진 주소 — https만
+function hdUrlOf(d) {
+  const u = d && typeof d.image === 'string' ? d.image.trim() : '';
+  return /^https:\/\//.test(u) ? u : null;
+}
+// imageHdBase = 받을 때의 imageUrl — 사장님이 사진을 바꾸면(또는 정액권 앱 사진이 바뀌면) 달라져서 패드는 새 사진을 쓰고, 다음에 다시 받음
+const hdFresh = (g) => !!(g && typeof g.imageHd === 'string' && g.imageHd && (g.imageHdBase || '') === (g.imageUrl || ''));
 const LANGS = [['en', 'en'], ['zh', 'zh-CN'], ['ja', 'ja']];
 const FIELDS = ['description', 'howTo', 'goodFor'];
 const str = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -194,6 +202,9 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
     let aiCalls = 0;
     await pool(games.filter((x) => x.bggId), 3, async (x) => { // 163차: 동시 5 → 3 (Opus 요청 한도)
       const d = details.get(x.bggId);
+      // 168차: 받은 김에 상세 화면용 고화질 사진 주소도 (없을 때만)
+      const hd = hdUrlOf(d);
+      if (hd && !hdFresh(x.g)) Object.assign(x.patch, { imageHd: hd, imageHdBase: str(x.g.imageUrl) });
       if (x.needName) {
         const name = d && str(d.bggName);
         if (name) {
@@ -301,7 +312,47 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
     return { results: games.map((x) => x.result), aiCalls, bggCalls, chars };
   }
 
+  // 168차: 상세 화면 고화질 사진 — BGG 원본 사진 주소(image)를 imageHd에 (목록은 예전 imageUrl 그대로).
+  // geekId가 있는 게임만(이름 검색은 안 함). 사진은 패드가 BGG 사진 서버에서 바로 받음(서버는 주소만 저장 — 비용 거의 없음).
+  // body { gameIds ≤ HD_MAX_IDS, force } → { results: [{ id, title, status: filled|had|noBgg|noImage }], bggCalls }
+  async function hdImages(storeId, body) {
+    const ids = [...new Set((Array.isArray(body && body.gameIds) ? body.gameIds : []).map(str).filter(Boolean))];
+    if (!ids.length) throw httpError(400, 'NO_GAMES', '게임을 골라 주세요.');
+    if (ids.length > HD_MAX_IDS) throw httpError(400, 'TOO_MANY', `한 번에 ${HD_MAX_IDS}개까지 할 수 있어요.`);
+    const force = body.force === true;
+    const games = [];
+    for (const id of ids) {
+      const g = await data.get(storeId, id);
+      if (!g) continue;
+      const bggId = /^\d+$/.test(str(g.geekId)) ? str(g.geekId) : null;
+      const status = !bggId ? 'noBgg' : (hdFresh(g) && !force ? 'had' : null);
+      games.push({ id, g, bggId, result: { id, title: str(g.title), status } });
+    }
+    const want = [...new Set(games.filter((x) => !x.result.status).map((x) => x.bggId))];
+    let bggCalls = 0;
+    let details = new Map();
+    if (want.length) {
+      bggCalls++;
+      details = await bgg.fetchDetailsBatch(want);
+    }
+    for (const x of games) {
+      if (x.result.status) continue;
+      const hd = hdUrlOf(details.get(x.bggId));
+      if (!hd) { x.result.status = 'noImage'; continue; }
+      if (hd !== str(x.g.imageHd) || !hdFresh(x.g)) await data.update(storeId, x.id, { imageHd: hd, imageHdBase: str(x.g.imageUrl) });
+      x.result.status = 'filled';
+    }
+    return { results: games.map((x) => x.result), bggCalls };
+  }
+
   async function route(req, path, ctx) {
+    if (path === '/api/games/hd-images' && req.method === 'POST') {
+      const user = await ctx.requireAdmin(req);
+      ctx.rate(`game-hd:${user.store}`, 60, 60 * 1000, '고화질 사진 요청');
+      const out = await hdImages(user.store, req.body || {});
+      if (ctx.recordUsage && out.bggCalls) await ctx.recordUsage(user.store, { bggCalls: out.bggCalls });
+      return out;
+    }
     if (path === '/api/games/info' && req.method === 'POST') {
       const user = await ctx.requireAdmin(req);
       ctx.rate(`game-info:${user.store}`, 60, 60 * 1000, '게임 정보 요청');
@@ -314,7 +365,7 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
     throw httpError(404, 'NOT_FOUND', '없는 주소예요.');
   }
 
-  return { route, fill };
+  return { route, fill, hdImages };
 }
 
 // Firestore 저장소 — patch 안의 null = 칸 지우기
@@ -357,4 +408,4 @@ function createMemoryGameInfoData(games = {}) {
   };
 }
 
-module.exports = { aiReason, createGameInfoRoutes, createFirestoreGameInfoData, createMemoryGameInfoData, parseSummary, parseInfo, translateNeed, MAX_DESC: 600 };
+module.exports = { hdUrlOf, HD_MAX_IDS, aiReason, createGameInfoRoutes, createFirestoreGameInfoData, createMemoryGameInfoData, parseSummary, parseInfo, translateNeed, MAX_DESC: 600 };
