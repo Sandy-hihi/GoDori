@@ -536,12 +536,13 @@ class _GameListScreenState extends State<GameListScreen> {
                         _showRail();
                         if (note.metrics.pixels <= 0) _filtersShown.value = true; // 168차: 맨 위면 필터 펼침
                       }
-                      // 168차: 손가락으로 아래로 내리면 접고, 위로 올리면 펼침 (초성 줄로 이동할 땐 그대로)
+                      // 168차: 손가락으로 내리면 필터를 접음. 174차: 위아래로 왔다 갔다 할 때마다 깜빡여서 —
+                      // 스크롤하는 동안(위든 아래든)은 접어 두고, 손가락을 떼고 미끄러짐까지 완전히 멈추면(idle) 다시 펼침
                       if (note is UserScrollNotification && note.metrics.axis == Axis.vertical) {
-                        if (note.direction == ScrollDirection.reverse && note.metrics.pixels > 40) {
-                          _filtersShown.value = false;
-                        } else if (note.direction == ScrollDirection.forward) {
+                        if (note.direction == ScrollDirection.idle) {
                           _filtersShown.value = true;
+                        } else if (note.metrics.pixels > 40) {
+                          _filtersShown.value = false;
                         }
                       }
                       return false;

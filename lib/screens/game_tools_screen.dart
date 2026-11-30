@@ -6,13 +6,14 @@ import 'package:boardpad/widgets/pad_idle_home.dart';
 import 'package:boardpad/widgets/tools/dice_roller.dart';
 import 'package:boardpad/widgets/tools/finger_team_picker.dart';
 import 'package:boardpad/widgets/tools/timer_widgets.dart';
+import 'package:boardpad/widgets/companion/companion_hub.dart';
 import 'dart:async';
 import 'package:flutter_ringtone_player/flutter_ringtone_player.dart';
 
 class GameToolsScreen extends StatefulWidget {
   final int? roomNumber;
 
-  /// 134차: 처음 열 탭 (0 타이머 · 1 주사위 · 2 팀 나누기/선 뽑기) — 홈 '팀 나누기·선 뽑기' 위젯이 2로 엶
+  /// 134차: 처음 열 탭 (0 타이머 · 1 주사위 · 2 팀 나누기/선 뽑기 · 173차 3 게임 진행) — 홈 '팀 나누기·선 뽑기' 위젯이 2로 엶
   final int initialTab;
 
   /// 134차: 팀 나누기 탭을 선 뽑기 모드로 열기
@@ -172,8 +173,8 @@ class _GameToolsScreenState extends State<GameToolsScreen> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 3,
-      initialIndex: widget.initialTab.clamp(0, 2).toInt(),
+      length: 4, // 173차: '게임 진행' 탭 (아발론 · 누가 치즈를 훔쳤을까 · 레디 셋 벳)
+      initialIndex: widget.initialTab.clamp(0, 3).toInt(),
       child: PadShell(
         current: 'tools',
         roomNumber: widget.roomNumber,
@@ -183,6 +184,7 @@ class _GameToolsScreenState extends State<GameToolsScreen> {
             Tab(height: 46, child: _ToolTabLabel(Icons.timer, '타이머')),
             Tab(height: 46, child: _ToolTabLabel(Icons.casino, '주사위')),
             Tab(height: 46, child: _ToolTabLabel(Icons.group, '팀 나누기 / 선 뽑기')),
+            Tab(height: 46, child: _ToolTabLabel(Icons.theater_comedy_outlined, '게임 진행')),
           ],
         ),
         body: Padding(
@@ -198,6 +200,7 @@ class _GameToolsScreenState extends State<GameToolsScreen> {
                   _buildTimerTab(),
                   _buildDiceTab(),
                   _buildTeamTab(),
+                  const CompanionHub(),
                 ],
               ),
             ),

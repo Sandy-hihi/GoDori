@@ -1,0 +1,562 @@
+import 'package:boardpad/models/companion/avalon_rules.dart';
+import 'package:boardpad/widgets/companion/companion_kit.dart';
+import 'package:boardpad/widgets/home/home_theme.dart';
+import 'package:flutter/material.dart';
+
+/// 173차: 레지스탕스 아발론 진행자 — ① 인원·역할 고르기 ② 밤 진행(기기 음성) ③ 원정 기록판(거부 5번 · 4번째 원정 실패 2장 · 암살)
+class AvalonScreen extends StatefulWidget {
+  const AvalonScreen({super.key});
+
+  @override
+  State<AvalonScreen> createState() => _AvalonScreenState();
+}
+
+enum _Phase { setup, night, board }
+
+const _good = Color(0xFF2F6FED);
+const _evil = Color(0xFFD64545);
+
+class _AvalonScreenState extends State<AvalonScreen> {
+  _Phase _phase = _Phase.setup;
+  int _players = 5;
+  final Set<AvalonRole> _roles = {AvalonRole.merlin, AvalonRole.assassin};
+  bool _lady = false;
+  int _look = 5;
+
+  late AvalonBoard _board = AvalonBoard(_players);
+  final List<AvalonBoard> _history = [];
+
+  /// 암살 결과: null 아직, true 멀린 맞힘(악 승), false 틀림(선 승)
+  bool? _assassinHit;
+
+  bool get _hasMerlin => _roles.contains(AvalonRole.merlin);
+
+  void _toggle(AvalonRole r) {
+    setState(() {
+      if (_roles.contains(r)) {
+        _roles.remove(r);
+        if (r == AvalonRole.merlin) {
+          _roles
+            ..remove(AvalonRole.assassin)
+            ..remove(AvalonRole.percival);
+        }
+      } else {
+        _roles.add(r);
+        if (r == AvalonRole.merlin) _roles.add(AvalonRole.assassin);
+        if (r == AvalonRole.percival) _roles.addAll([AvalonRole.merlin, AvalonRole.assassin]);
+      }
+    });
+  }
+
+  void _newBoard() {
+    _board = AvalonBoard(_players);
+    _history.clear();
+    _assassinHit = null;
+  }
+
+  void _push(AvalonBoard next) {
+    setState(() {
+      _history.add(_board);
+      _board = next;
+    });
+    _announce();
+  }
+
+  void _undo() {
+    if (_history.isEmpty) return;
+    setState(() {
+      _board = _history.removeLast();
+      _assassinHit = null;
+    });
+  }
+
+  /// 원정 결과·게임 끝을 음성으로 알림
+  void _announce() {
+    final b = _board;
+    if (b.fiveRejects) {
+      Narrator.instance.say(const Tr('원정대가 다섯 번 거부되었어요. 악의 승리입니다!', 'The team was rejected five times. Evil wins!',
+              '队伍被连续否决五次。邪恶方获胜！', 'チームが5回否決されました。悪の勝利です！')
+          .text);
+      return;
+    }
+    if (b.quests.isEmpty || b.rejects > 0) return;
+    final last = b.quests.last;
+    final head = last.success
+        ? const Tr('원정 성공!', 'Quest succeeded!', '任务成功！', 'クエスト成功！')
+        : const Tr('원정 실패!', 'Quest failed!', '任务失败！', 'クエスト失敗！');
+    final fails = const Tr('실패 카드 {n}장.', '{n} fail cards.', '失败卡{n}张。', '失敗カード{n}枚。').fill({'n': '${last.fails}'});
+    var text = '${head.text} ${fails.text}';
+    if (b.evilThree) {
+      text += ' ${const Tr('원정 세 번 실패, 악의 승리입니다!', 'Three quests failed. Evil wins!', '三次任务失败，邪恶方获胜！', 'クエスト3回失敗、悪の勝利です！').text}';
+    } else if (b.goodThree) {
+      text += _hasMerlin
+          ? ' ${const Tr('원정 세 번 성공! 이제 암살자가 멀린을 찾아 지목하세요.', 'Three quests succeeded! Now the Assassin must name Merlin.', '三次任务成功！现在刺客要找出并指认梅林。', 'クエスト3回成功！暗殺者はマーリンを指名してください。').text}'
+          : ' ${const Tr('원정 세 번 성공, 선의 승리입니다!', 'Three quests succeeded. Good wins!', '三次任务成功，正义方获胜！', 'クエスト3回成功、善の勝利です！').text}';
+    }
+    Narrator.instance.say(text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    switch (_phase) {
+      case _Phase.setup:
+        return CompanionScaffold(
+          title: const Tr('아발론 진행자', 'Avalon moderator', '阿瓦隆主持人', 'アヴァロン進行役'),
+          body: _setup(),
+        );
+      case _Phase.night:
+        return CompanionScaffold(
+          title: const Tr('아발론 · 밤', 'Avalon · Night', '阿瓦隆 · 夜晚', 'アヴァロン · 夜'),
+          dark: true,
+          onClose: () => setState(() => _phase = _Phase.setup),
+          body: NightRunner(
+            lines: AvalonRules.nightScript(_roles, look: _look),
+            doneLabel: const Tr('원정 기록판으로', 'Go to quest board', '进入任务板', 'クエストボードへ'),
+            onStop: () => setState(() => _phase = _Phase.setup),
+            onDone: () => setState(() => _phase = _Phase.board),
+          ),
+        );
+      case _Phase.board:
+        return CompanionScaffold(
+          title: const Tr('아발론 · 원정 기록판', 'Avalon · Quest board', '阿瓦隆 · 任务板', 'アヴァロン · クエストボード'),
+          onClose: () => setState(() => _phase = _Phase.setup),
+          actions: [
+            BigButton(
+              label: const Tr('되돌리기', 'Undo', '撤销', '元に戻す'),
+              icon: Icons.undo,
+              outlined: true,
+              fontSize: 15,
+              onTap: _history.isEmpty ? null : _undo,
+            ),
+          ],
+          body: _boardView(),
+        );
+    }
+  }
+
+  // ── ① 준비 ──────────────────────────────────────
+  Widget _setup() {
+    final fits = AvalonRules.fits(_players, _roles);
+    final (good, evil) = AvalonRules.cardCounts(_players);
+    final goodSpecial = _roles.where((r) => !AvalonRules.isEvil(r)).length;
+    final evilSpecial = _roles.where(AvalonRules.isEvil).length;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(32, 6, 32, 28),
+      children: [
+        SetupCard(
+          title: const Tr('몇 명이 하나요?', 'How many players?', '几个人玩？', '何人で遊びますか？'),
+          child: Wrap(spacing: 10, runSpacing: 10, children: [
+            for (var n = AvalonRules.minPlayers; n <= AvalonRules.maxPlayers; n++)
+              PickChip(text: '$n', selected: _players == n, onTap: () => setState(() => _players = n)),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        SetupCard(
+          title: const Tr('특수 역할', 'Special characters', '特殊角色', '特殊役職'),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Wrap(spacing: 10, runSpacing: 10, children: [
+              for (final r in AvalonRole.values)
+                _RoleChip(
+                  role: r,
+                  selected: _roles.contains(r),
+                  // 암살자는 멀린과 함께 자동
+                  onTap: r == AvalonRole.assassin ? null : () => _toggle(r),
+                ),
+            ]),
+            const SizedBox(height: 14),
+            TrText(
+              const Tr('카드: 선 {g}장(특수 {gs} + 일반 {gn}) · 악 {e}장(특수 {es} + 일반 {en})',
+                      'Cards: {g} good ({gs} special + {gn} loyal) · {e} evil ({es} special + {en} minion)',
+                      '卡牌：正义{g}张（特殊{gs} + 普通{gn}）· 邪恶{e}张（特殊{es} + 普通{en}）',
+                      'カード：善{g}枚（特殊{gs} + 一般{gn}）· 悪{e}枚（特殊{es} + 一般{en}）')
+                  .fill({
+                'g': '$good',
+                'gs': '$goodSpecial',
+                'gn': '${(good - goodSpecial).clamp(0, 10)}',
+                'e': '$evil',
+                'es': '$evilSpecial',
+                'en': '${(evil - evilSpecial).clamp(0, 10)}',
+              }),
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kInk),
+            ),
+            if (!fits)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: TrText(
+                  const Tr('악 역할이 악 인원({e}명)보다 많아요. 역할을 줄여 주세요.', 'Too many evil characters for {e} evil players.',
+                          '邪恶角色多于邪恶人数（{e}人），请减少角色。', '悪の役職が悪の人数（{e}人）より多いです。減らしてください。')
+                      .fill({'e': '$evil'}),
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: _evil),
+                ),
+              ),
+            if (_roles.contains(AvalonRole.morgana) && !_roles.contains(AvalonRole.percival))
+              const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: TrText(
+                  Tr('모르가나는 퍼시벌과 함께 쓸 때 의미가 있어요.', 'Morgana only matters with Percival in the game.', '莫甘娜需要和派西维尔一起使用才有意义。',
+                      'モルガナはパーシヴァルと一緒に使うと意味があります。'),
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kMuted),
+                ),
+              ),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        SetupCard(
+          title: const Tr('밤 진행 설정', 'Night settings', '夜晚设置', '夜の設定'),
+          child: Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            const TrText(Tr('눈 뜨고 확인하는 시간', 'Time to look', '睁眼确认时间', '確認する時間'),
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kBody)),
+            for (final s in const [3, 5, 8])
+              PickChip(text: '$s″', selected: _look == s, onTap: () => setState(() => _look = s)),
+            const SizedBox(width: 18),
+            PickChip(
+              text: '${const Tr('호수의 여인', 'Lady of the Lake', '湖中仙女', '湖の乙女').of(context)} ${_lady ? '✓' : ''}',
+              selected: _lady,
+              onTap: () => setState(() => _lady = !_lady),
+            ),
+          ]),
+        ),
+        const SizedBox(height: 22),
+        Wrap(alignment: WrapAlignment.center, spacing: 16, runSpacing: 12, children: [
+          BigButton(
+            label: const Tr('밤 진행 시작', 'Start the night', '开始夜晚', '夜を始める'),
+            icon: Icons.nightlight_round,
+            fontSize: 20,
+            onTap: fits
+                ? () => setState(() {
+                      _newBoard();
+                      _phase = _Phase.night;
+                    })
+                : null,
+          ),
+          BigButton(
+            label: const Tr('바로 원정 기록판', 'Skip to quest board', '直接进入任务板', 'すぐクエストボードへ'),
+            icon: Icons.flag_outlined,
+            outlined: true,
+            onTap: fits
+                ? () => setState(() {
+                      _newBoard();
+                      _phase = _Phase.board;
+                    })
+                : null,
+          ),
+        ]),
+      ],
+    );
+  }
+
+  // ── ③ 원정 기록판 ────────────────────────────────
+  Widget _boardView() {
+    final b = _board;
+    final sizes = AvalonRules.questSizes(_players);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(32, 4, 32, 24),
+      child: Column(children: [
+        // 원정 5개
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          for (var i = 0; i < 5; i++)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: _QuestCircle(
+                index: i,
+                size: sizes[i],
+                twoFails: AvalonRules.failsNeeded(_players, i) == 2,
+                result: i < b.quests.length ? b.quests[i] : null,
+                current: i == b.current && !b.over,
+              ),
+            ),
+        ]),
+        const SizedBox(height: 18),
+        // 거부 횟수
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          const TrText(Tr('원정대 거부', 'Rejected teams', '队伍被否决', '否決'),
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kBody)),
+          const SizedBox(width: 14),
+          for (var i = 0; i < 5; i++)
+            Container(
+              width: 30,
+              height: 30,
+              margin: const EdgeInsets.symmetric(horizontal: 4),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: i < b.rejects ? (i == 4 ? _evil : kAmber) : Colors.white,
+                border: Border.all(color: i == 4 ? _evil : kLine, width: 2),
+              ),
+              child: Text('${i + 1}',
+                  style: TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w900, color: i < b.rejects ? Colors.white : kMuted)),
+            ),
+        ]),
+        const SizedBox(height: 10),
+        Expanded(child: Center(child: SingleChildScrollView(child: _boardAction()))),
+      ]),
+    );
+  }
+
+  Widget _boardAction() {
+    final b = _board;
+    // 끝
+    if (b.fiveRejects || b.evilThree || _assassinHit == true) {
+      return _EndBanner(
+        good: false,
+        reason: b.fiveRejects
+            ? const Tr('원정대가 다섯 번 거부되었어요', 'The team was rejected five times', '队伍被连续否决五次', 'チームが5回否決されました')
+            : b.evilThree
+                ? const Tr('원정이 세 번 실패했어요', 'Three quests failed', '三次任务失败', 'クエストが3回失敗しました')
+                : const Tr('암살자가 멀린을 찾아냈어요', 'The Assassin found Merlin', '刺客找到了梅林', '暗殺者がマーリンを見つけました'),
+        onAgain: () => setState(() {
+          _phase = _Phase.setup;
+        }),
+      );
+    }
+    if (b.goodThree) {
+      if (!_hasMerlin || _assassinHit == false) {
+        return _EndBanner(
+          good: true,
+          reason: _hasMerlin
+              ? const Tr('암살자가 멀린을 못 찾았어요', 'The Assassin missed Merlin', '刺客没找到梅林', '暗殺者はマーリンを外しました')
+              : const Tr('원정이 세 번 성공했어요', 'Three quests succeeded', '三次任务成功', 'クエストが3回成功しました'),
+          onAgain: () => setState(() => _phase = _Phase.setup),
+        );
+      }
+      // 암살 단계
+      return Column(children: [
+        const Icon(Icons.gps_fixed, size: 46, color: _evil),
+        const SizedBox(height: 10),
+        const TrText(
+          Tr('암살자의 차례! 악의 하수인들과 의논한 뒤 멀린이라고 생각하는 사람을 지목하세요.',
+              "Assassin's turn! After talking with the minions, name the player you think is Merlin.", '刺客的回合！与爪牙商量后，指认你认为是梅林的人。',
+              '暗殺者の番！手下と相談して、マーリンだと思う人を指名してください。'),
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: kInk, height: 1.35),
+        ),
+        const SizedBox(height: 20),
+        Wrap(spacing: 16, runSpacing: 12, alignment: WrapAlignment.center, children: [
+          BigButton(
+            label: const Tr('멀린이 맞아요', 'It was Merlin', '是梅林', 'マーリンだった'),
+            color: _evil,
+            onTap: () {
+              setState(() => _assassinHit = true);
+              Narrator.instance.say(const Tr('암살 성공! 악의 승리입니다!', 'Merlin assassinated! Evil wins!', '刺杀成功！邪恶方获胜！',
+                      '暗殺成功！悪の勝利です！')
+                  .text);
+            },
+          ),
+          BigButton(
+            label: const Tr('멀린이 아니에요', 'Not Merlin', '不是梅林', 'マーリンではない'),
+            color: _good,
+            onTap: () {
+              setState(() => _assassinHit = false);
+              Narrator.instance.say(const Tr('암살 실패! 선의 승리입니다!', 'The Assassin missed! Good wins!', '刺杀失败！正义方获胜！',
+                      '暗殺失敗！善の勝利です！')
+                  .text);
+            },
+          ),
+        ]),
+      ]);
+    }
+    // 진행 중
+    return Column(children: [
+      TrText(
+        const Tr('{q}번째 원정 · 원정대 {n}명', 'Quest {q} · team of {n}', '第{q}次任务 · 队伍{n}人', '第{q}クエスト · {n}人')
+            .fill({'q': '${b.current + 1}', 'n': '${b.size}'}),
+        style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w900, color: kInk),
+      ),
+      const SizedBox(height: 6),
+      TrText(
+        b.failsNeeded == 2
+            ? const Tr('이번 원정은 실패 카드가 2장 이상이어야 실패해요', 'This quest needs 2 fail cards to fail', '本次任务需要2张以上失败卡才算失败',
+                '今回のクエストは失敗カードが2枚以上で失敗です')
+            : const Tr('대표가 원정대를 고르고, 모두 찬성·반대를 동시에 공개해요', 'The leader picks a team, then everyone reveals approve/reject together',
+                '队长挑选队伍，所有人同时公开赞成或反对', 'リーダーがチームを選び、全員同時に賛成・反対を公開します'),
+        textAlign: TextAlign.center,
+        style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: b.failsNeeded == 2 ? _evil : kMuted),
+      ),
+      if (_lady && b.current >= 2 && b.current <= 4 && b.rejects == 0)
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: TrText(
+            const Tr('호수의 여인: 토큰을 가진 사람이 다른 한 명의 충성 카드를 확인하고 토큰을 넘겨요',
+                'Lady of the Lake: the holder checks one player\'s loyalty and passes the token', '湖中仙女：持有者查看另一人的阵营并交出标记',
+                '湖の乙女：持っている人が他の1人の忠誠を確認し、トークンを渡します'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kBlue),
+          ),
+        ),
+      const SizedBox(height: 22),
+      Wrap(spacing: 16, runSpacing: 12, alignment: WrapAlignment.center, children: [
+        BigButton(
+          label: const Tr('원정대 거부됨', 'Team rejected', '队伍被否决', 'チーム否決'),
+          icon: Icons.thumb_down_alt_outlined,
+          color: kAmber,
+          textColor: kInk,
+          onTap: () {
+            _push(b.reject());
+            if (_board.rejects < 5) {
+              Narrator.instance.say(const Tr('거부되었어요. 대표가 다음 사람으로 넘어가요.', 'Rejected. Leadership passes to the next player.',
+                      '被否决。队长交给下一个人。', '否決されました。リーダーは次の人に移ります。')
+                  .text);
+            }
+          },
+        ),
+        BigButton(
+          label: const Tr('승인 → 원정 결과 입력', 'Approved → enter result', '通过 → 输入任务结果', '承認 → 結果を入力'),
+          icon: Icons.how_to_vote_outlined,
+          onTap: () => _askResult(b),
+        ),
+      ]),
+    ]);
+  }
+
+  Future<void> _askResult(AvalonBoard b) async {
+    final fails = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const TrText(Tr('원정 카드를 섞어서 공개했나요?', 'Shuffle and reveal the quest cards', '洗混任务卡后公开了吗？', 'クエストカードを混ぜて公開しましたか？'),
+            style: TextStyle(fontWeight: FontWeight.w900)),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          const TrText(Tr('실패 카드가 몇 장인가요?', 'How many fail cards?', '有几张失败卡？', '失敗カードは何枚ですか？'),
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 16),
+          Wrap(spacing: 10, runSpacing: 10, children: [
+            for (var n = 0; n <= b.size; n++)
+              SizedBox(
+                width: 64,
+                height: 64,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pop(ctx, n),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: n == 0 ? _good : _evil,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                    padding: EdgeInsets.zero,
+                  ),
+                  child: Text('$n', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900)),
+                ),
+              ),
+          ]),
+        ]),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const TrText(Tr('취소', 'Cancel', '取消', 'キャンセル'))),
+        ],
+      ),
+    );
+    if (fails == null || !mounted) return;
+    _push(b.result(fails));
+  }
+}
+
+class _RoleChip extends StatelessWidget {
+  final AvalonRole role;
+  final bool selected;
+  final VoidCallback? onTap;
+  const _RoleChip({required this.role, required this.selected, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final evil = AvalonRules.isEvil(role);
+    final c = evil ? _evil : _good;
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        width: 236,
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: BoxDecoration(
+          color: selected ? c.withValues(alpha: 0.10) : Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: selected ? c : kLine, width: 2),
+        ),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(selected ? Icons.check_circle : Icons.circle_outlined, color: selected ? c : kLine, size: 24),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              TrText(avalonRoleNames[role]!, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: c)),
+              const SizedBox(height: 2),
+              TrText(
+                role == AvalonRole.assassin
+                    ? const Tr('멀린을 넣으면 함께 들어가요', 'Comes with Merlin', '加入梅林时自动加入', 'マーリンと一緒に入ります')
+                    : avalonRoleHints[role]!,
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: kMuted, height: 1.3),
+              ),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+class _QuestCircle extends StatelessWidget {
+  final int index;
+  final int size;
+  final bool twoFails;
+  final AvalonQuest? result;
+  final bool current;
+  const _QuestCircle(
+      {required this.index, required this.size, required this.twoFails, required this.result, required this.current});
+
+  @override
+  Widget build(BuildContext context) {
+    final r = result;
+    final bg = r == null ? Colors.white : (r.success ? _good : _evil);
+    final fg = r == null ? kInk : Colors.white;
+    return Column(children: [
+      AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        width: 112,
+        height: 112,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: bg,
+          border: Border.all(color: current ? kOrange : (r == null ? kLine : bg), width: current ? 5 : 2),
+        ),
+        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          if (r == null) ...[
+            Text('$size', style: TextStyle(fontSize: 40, fontWeight: FontWeight.w900, color: fg, height: 1)),
+            TrText(const Tr('명', 'players', '人', '人'),
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: fg.withValues(alpha: 0.7))),
+          ] else ...[
+            Icon(r.success ? Icons.check : Icons.close, color: Colors.white, size: 44),
+            if (r.fails > 0)
+              TrText(const Tr('실패 {n}', '{n} fail', '失败{n}', '失敗{n}').fill({'n': '${r.fails}'}),
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white)),
+          ],
+        ]),
+      ),
+      const SizedBox(height: 6),
+      TrText(const Tr('{q}번째', 'Quest {q}', '第{q}次', '第{q}').fill({'q': '${index + 1}'}),
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: kBody)),
+      if (twoFails)
+        const TrText(Tr('실패 2장', '2 fails', '需2张失败', '失敗2枚'),
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: _evil)),
+    ]);
+  }
+}
+
+class _EndBanner extends StatelessWidget {
+  final bool good;
+  final Tr reason;
+  final VoidCallback onAgain;
+  const _EndBanner({required this.good, required this.reason, required this.onAgain});
+
+  @override
+  Widget build(BuildContext context) => Column(children: [
+        Icon(good ? Icons.shield : Icons.local_fire_department, size: 64, color: good ? _good : _evil),
+        const SizedBox(height: 8),
+        TrText(
+          good
+              ? const Tr('선의 승리!', 'Good wins!', '正义方获胜！', '善の勝利！')
+              : const Tr('악의 승리!', 'Evil wins!', '邪恶方获胜！', '悪の勝利！'),
+          style: TextStyle(fontSize: 44, fontWeight: FontWeight.w900, color: good ? _good : _evil),
+        ),
+        const SizedBox(height: 4),
+        TrText(reason, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: kBody)),
+        const SizedBox(height: 22),
+        BigButton(label: const Tr('새 게임', 'New game', '新游戏', '新しいゲーム'), icon: Icons.replay, onTap: onAgain),
+      ]);
+}

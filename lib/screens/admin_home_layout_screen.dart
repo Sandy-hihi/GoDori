@@ -1436,7 +1436,47 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
             case 'foodOrder':
               // 168차: 사진 카드 제목 아래 한 줄 멘트
               final def = kPhotoCardSubtitles[type] ?? '';
+              final custom = hasValidImage(o['imageUrl']?.toString());
               body = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                // 171차: 카드 사진 바꾸기 (비우면 기본 사진)
+                const Text('카드 사진', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 6),
+                AspectRatio(
+                  aspectRatio: 4 / 3,
+                  child: custom
+                      ? _ImageUploadBox(
+                          imageUrl: o['imageUrl']?.toString(),
+                          folder: 'home_banners',
+                          onImage: (url) => setDlg(() => o['imageUrl'] = url),
+                        )
+                      : Stack(fit: StackFit.expand, children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: Image.asset(
+                                type == 'gameList' ? 'assets/images/ui_games.jpg' : 'assets/images/ui_food.jpg',
+                                fit: BoxFit.cover),
+                          ),
+                          Opacity(
+                            opacity: 0.6, // 기본 사진이 비쳐 보이게
+                            child: _ImageUploadBox(
+                              imageUrl: null,
+                              folder: 'home_banners',
+                              emptyText: '지금은 기본 사진이에요\n눌러서 매장 사진 올리기',
+                              onImage: (url) => setDlg(() => o['imageUrl'] = url),
+                            ),
+                          ),
+                        ]),
+                ),
+                if (custom)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () => setDlg(() => o.remove('imageUrl')),
+                      icon: const Icon(Icons.restore, size: 18),
+                      label: const Text('기본 사진으로'),
+                    ),
+                  ),
+                const SizedBox(height: 12),
                 TextField(
                   controller: c1,
                   maxLength: 30,

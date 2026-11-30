@@ -31,6 +31,7 @@ Widget buildGridWidget(BuildContext context, GridItem item, int? roomNumber, {bo
     case 'gameList':
       return _PhotoCard(
         image: 'assets/images/ui_games.jpg',
+        imageUrl: _optStr(o, 'imageUrl'), // 171차: 관리자가 올린 사진 (없으면 기본 사진)
         title: '게임 목록 보기',
         subtitle: _optStr(o, 'subtitle') ?? kPhotoCardSubtitles['gameList']!, // 168차: 관리자가 바꿀 수 있음
         background: const Color(0xFFEEF3FA),
@@ -42,6 +43,7 @@ Widget buildGridWidget(BuildContext context, GridItem item, int? roomNumber, {bo
     case 'foodOrder':
       return _PhotoCard(
         image: 'assets/images/ui_food.jpg',
+        imageUrl: _optStr(o, 'imageUrl'), // 171차
         title: '음식 주문하기',
         subtitle: _optStr(o, 'subtitle') ?? kPhotoCardSubtitles['foodOrder']!, // 168차
         background: kCreamCard,
@@ -387,6 +389,7 @@ class HomeQr extends StatelessWidget {
 
 class _PhotoCard extends StatelessWidget {
   final String image, title, subtitle;
+  final String? imageUrl; // 171차: 있으면 이 사진, 못 받으면 기본 사진(image)
   final Color background, titleColor, subColor, accent;
   final VoidCallback onTap;
 
@@ -394,6 +397,7 @@ class _PhotoCard extends StatelessWidget {
     required this.image,
     required this.title,
     required this.subtitle,
+    this.imageUrl,
     required this.background,
     required this.titleColor,
     required this.subColor,
@@ -417,7 +421,15 @@ class _PhotoCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(child: Image.asset(image, fit: BoxFit.cover)),
+              Expanded(
+                child: hasValidImage(imageUrl)
+                    ? AppNetworkImage(
+                        imageUrl: imageUrl!,
+                        fit: BoxFit.cover,
+                        errorWidget: (c, u, e) => Image.asset(image, fit: BoxFit.cover),
+                      )
+                    : Image.asset(image, fit: BoxFit.cover),
+              ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
                 child: Row(

@@ -279,6 +279,11 @@ const guestMessages = <String, List<String>> {
     "秒",
     "秒"
   ],
+  "게임 진행": [
+    "Game host",
+    "游戏主持",
+    "ゲーム進行"
+  ],
   "게임 도구": [
     "Game tools",
     "游戏工具",

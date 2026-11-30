@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+3
+version: 1.0.0+5
 
 environment:
   sdk: ^3.13.1
@@ -60,6 +60,8 @@ dependencies:
   flutter_svg: ^2.3.2
   # 150차: 매장 태블릿 앱(APK)은 손님 패드 웹(godori-table.web.app)을 띄우는 껍데기 — lib/main_shell.dart에서만 씀
   #   (웹 빌드·윈도우 앱에는 안 들어감. 화면 업데이트는 웹 배포만으로 끝나게)
+  # 173차: 게임 진행 도우미(아발론·치즈 도둑·레디 셋 벳) 대본을 태블릿 기기 음성으로 읽음 — 서버 비용 없음
+  flutter_tts: ^4.2.5
   webview_flutter: ^4.13.0
   webview_flutter_android: ^4.10.0
 

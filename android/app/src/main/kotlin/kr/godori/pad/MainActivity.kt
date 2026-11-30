@@ -1,6 +1,8 @@
 package kr.godori.pad
 
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.WindowManager
@@ -39,6 +41,24 @@ class MainActivity : FlutterActivity() {
                 "appInfo" -> result.success(AppUpdater.appInfo(this))
                 // 160차: 태블릿이 켜진 뒤 지난 시간(밀리초) — 아침에 켜질 때만 새 버전 설치 화면을 저절로 띄우려고
                 "uptimeMs" -> result.success(android.os.SystemClock.elapsedRealtime())
+                // 172차: 유튜브 앱에서 바로 검색 — 검색 주소(youtube.com/results?search_query=…)로 열면
+                //   유튜브 앱이 검색어를 버리고 첫 화면만 켜서, 유튜브 앱의 검색(ACTION_SEARCH + query)으로 엶.
+                //   유튜브 앱이 없으면 false → 패드가 검색 주소를 브라우저로 엶
+                "youtubeSearch" -> {
+                    val q = call.argument<String>("query") ?: ""
+                    try {
+                        startActivity(Intent(Intent.ACTION_SEARCH).apply {
+                            setPackage("com.google.android.youtube")
+                            putExtra("query", q)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        })
+                        result.success(true)
+                    } catch (e: ActivityNotFoundException) {
+                        result.success(false)
+                    } catch (e: SecurityException) {
+                        result.success(false)
+                    }
+                }
                 "installUpdate" -> {
                     val url = call.argument<String>("url")
                     val sha = call.argument<String>("sha256")

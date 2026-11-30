@@ -1,6 +1,7 @@
 import 'package:boardpad/l10n/guest_language.dart';
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pointer_interceptor/pointer_interceptor.dart';
@@ -95,19 +96,37 @@ Future<void> openRuleVideo(BuildContext context, Map<String, dynamic> game) asyn
     return;
   }
   // 159차: 영상이 준비 안 된 게임은 유튜브에서 '<게임 이름> 설명 영상'을 검색해서 엶
+  // 172차: 태블릿(안드로이드 앱)은 유튜브 앱의 검색으로 바로 — 검색 주소로 열면 유튜브 앱이 첫 화면만 켰음
   final search = youtubeSearchUrlOf(game);
   if (search != null) {
+    if (await _youtubeAppSearch(youtubeSearchQueryOf(game)!)) return;
+    if (!context.mounted) return;
     await _openLink(context, search);
     return;
   }
   padSnack(context, '등록된 룰 영상이 없어요. 직원에게 설명을 요청해 주세요.');
 }
 
-/// 159차: 유튜브 검색 주소 — 매장에 적힌 한국어 이름 + ' 설명 영상' (이름이 없으면 null)
-String? youtubeSearchUrlOf(Map<String, dynamic> game) {
+/// 159차: 유튜브 검색어 — 매장에 적힌 한국어 이름 + ' 설명 영상' (이름이 없으면 null)
+String? youtubeSearchQueryOf(Map<String, dynamic> game) {
   final name = _clean(game['title']);
-  if (name.isEmpty) return null;
-  return Uri.https('www.youtube.com', '/results', {'search_query': '$name 설명 영상'}).toString();
+  return name.isEmpty ? null : '$name 설명 영상';
+}
+
+/// 159차: 유튜브 검색 주소 (웹 패드·유튜브 앱이 없을 때 브라우저로)
+String? youtubeSearchUrlOf(Map<String, dynamic> game) {
+  final q = youtubeSearchQueryOf(game);
+  return q == null ? null : Uri.https('www.youtube.com', '/results', {'search_query': q}).toString();
+}
+
+/// 172차: 안드로이드 앱이면 유튜브 앱 검색 화면을 바로 엶 (MainActivity.kt "youtubeSearch"). 못 열면 false
+Future<bool> _youtubeAppSearch(String query) async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+  try {
+    return await const MethodChannel('kr.godori.pad/device').invokeMethod<bool>('youtubeSearch', {'query': query}) ?? false;
+  } catch (_) {
+    return false; // 예전 앱(채널 없음) 등 → 검색 주소로
+  }
 }
 
 /// 매장 영상 재생 팝업 (가로 영상 기준)
