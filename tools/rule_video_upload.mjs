@@ -417,7 +417,16 @@ function planRow(name, games, pairs, log, onServer, { force = null } = {}) {
       const f = row[`q${q}`];
       if (!f) continue;
       const done = log.uploads[`${m.bggId}:${q}`];
-      if (force !== 'video' && ((done && done.name === f.name && done.size === f.size) || (srv[`q${q}`] && srv[`q${q}`].sizeBytes === f.size))) { f.already = true; continue; }
+      const sameLog = done && done.name === f.name && done.size === f.size;
+      const sameSrv = srv[`q${q}`] && srv[`q${q}`].sizeBytes === f.size;
+      if (force !== 'video' && (sameLog || sameSrv)) {
+        f.already = true;
+        if (!sameLog) { // 171차: 서버에만 있던 영상(운영자 페이지에서 올림 등)도 기록에 남겨 메뉴 목록이 '올라감'으로 보이게
+          log.uploads[`${m.bggId}:${q}`] = { folder: name, name: f.name, size: f.size, at: new Date().toISOString(), from: 'server' };
+          try { fs.writeFileSync(LOG_FILE, JSON.stringify(log, null, 2), 'utf8'); } catch {}
+        }
+        continue;
+      }
       f.check = check(f.path, q, f.size);
       if (f.check.bad.length) continue;
       row.todo.push(q);

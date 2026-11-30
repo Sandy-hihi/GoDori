@@ -2078,5 +2078,16 @@ const guestMessages = <String, List<String>> {
     "For full rules, watch the rules video or ask our staff.",
     "完整规则请观看规则视频或询问工作人员。",
     "詳しいルールはルール動画をご覧いただくか、スタッフにお尋ねください。"
+  ],
+  // 179차: 게임 목록 필터 창
+  "필터": [
+    "Filters",
+    "筛选",
+    "絞り込み"
+  ],
+  "보기": [
+    "Show",
+    "显示",
+    "表示"
   ]
 };

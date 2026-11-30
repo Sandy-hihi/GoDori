@@ -1,7 +1,6 @@
 import 'package:boardpad/l10n/guest_language.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection; // 168차: 필터 접기
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:boardpad/widgets/app_network_image.dart';
 import 'package:boardpad/utils/image_helper.dart';
@@ -60,8 +59,6 @@ class _GameListScreenState extends State<GameListScreen> {
   // 스크롤 중 바뀌는 값은 따로 두어 목록 전체를 다시 그리지 않음 (부드러운 스크롤)
   final ValueNotifier<String?> _currentGroup = ValueNotifier(null);
   final ValueNotifier<bool> _railVisible = ValueNotifier(false);
-  // 168차: 목록을 아래로 내리면 필터 두 줄을 접어 게임을 더 많이 보여 줌 (위로 올리거나 맨 위면 다시 펼침)
-  final ValueNotifier<bool> _filtersShown = ValueNotifier(true);
   bool _railHeld = false; // 초성 줄을 누르고 있는 동안은 숨기지 않음
   bool _jumping = false;
   Timer? _railTimer;
@@ -121,7 +118,6 @@ class _GameListScreenState extends State<GameListScreen> {
     _scroll.dispose();
     _currentGroup.dispose();
     _railVisible.dispose();
-    _filtersShown.dispose();
     _searchController.dispose();
     GameCatalog.revision.removeListener(_onCatalogChanged);
     super.dispose();
@@ -260,25 +256,6 @@ class _GameListScreenState extends State<GameListScreen> {
     _sortedGroups = [for (final i in order) groups[i]];
   }
 
-  bool get _hasFilters =>
-      selectedPlayers != null ||
-      selectedTime != null ||
-      selectedDifficulty != null ||
-      selectedGenre != '전체' ||
-      searchQuery.trim().isNotEmpty;
-
-  void _clearFilters() {
-    setState(() {
-      selectedPlayers = null;
-      selectedTime = null;
-      selectedDifficulty = null;
-      selectedGenre = '전체';
-      searchQuery = '';
-      _searchController.clear();
-      _resetPage();
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     return PadShell(
@@ -286,17 +263,12 @@ class _GameListScreenState extends State<GameListScreen> {
       roomNumber: widget.roomNumber,
       title: '게임 목록',
       subtitle: '눌러서 자세히 보고, 룰 영상도 볼 수 있어요',
-      headerTrailing: _searchBox(),
-      headerBottom: ValueListenableBuilder<bool>(
-        valueListenable: _filtersShown,
-        // 168차: 접힐 때 부드럽게 (위 정렬 — 아래 목록이 따라 올라옴)
-        builder: (context, shown, _) => AnimatedSize(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.topCenter,
-          child: shown ? _filters() : const SizedBox(width: double.infinity),
-        ),
-      ),
+      // 179차: 검색창 옆 [필터] 버튼 (목록 위 필터 두 줄은 없앰 — 게임이 더 많이 보이게)
+      headerTrailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        _searchBox(),
+        const SizedBox(width: 10),
+        _filterButton(),
+      ]),
       body: FutureBuilder<List<Map<String, dynamic>>>(
         future: _gamesFuture,
         builder: (context, snapshot) {
@@ -354,134 +326,215 @@ class _GameListScreenState extends State<GameListScreen> {
     );
   }
 
-  // 전체/추천 + 인원·시간·난이도 + 장르
-  Widget _filters() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            PadPill(
-              label: '전체',
-              icon: Icons.apps_rounded,
-              selected: selectedTab == '전체',
-              onTap: () => setState(() {
-                selectedTab = '전체';
-                _resetPage();
-              }),
+  // 179차: 필터는 오른쪽 위 [필터] 버튼 → 오른쪽에서 밀려 나오는 창에서 고름 (예전 168·174차: 목록 위 두 줄 — 내리면 접기)
+  //   목록 위에는 고른 것만 작은 칩으로(눌러서 빼기) — '215개의 게임' 줄에 같이 있어서 목록이 줄어들지 않음
+  int get _activeFilterCount =>
+      (selectedTab != '전체' ? 1 : 0) +
+      (selectedGenre != '전체' ? 1 : 0) +
+      (selectedPlayers != null ? 1 : 0) +
+      (selectedTime != null ? 1 : 0) +
+      (selectedDifficulty != null ? 1 : 0);
+
+  List<String> _genreList = const [];
+
+  // 오른쪽 위 [필터] 버튼 — 장르 목록(번역 포함)도 여기서 늘 받아 둠 (창을 안 열어도 목록 줄의 장르 번역에 필요)
+  Widget _filterButton() {
+    return StreamBuilder<DocumentSnapshot>(
+      stream: _genreStream,
+      builder: (context, genreSnap) {
+        final genreDoc = (genreSnap.hasData && genreSnap.data!.exists) ? (genreSnap.data!.data() as Map? ?? {}) : const {};
+        _genreList = List<String>.from(genreDoc['items'] ?? []);
+        GenreNames.update(genreDoc['translations']); // 159차: 장르 이름 번역 (서버 자동 번역)
+        // 선택된 장르가 목록에 없으면 '전체'로 — 장르 목록을 받은 뒤에만 (DEF-006, 91차)
+        if (genreSnap.hasData && selectedGenre != '전체' && !_genreList.contains(selectedGenre)) selectedGenre = '전체';
+        final n = _activeFilterCount;
+        return SizedBox(
+          height: 50,
+          child: FilledButton.icon(
+            onPressed: _openFilterPanel,
+            style: FilledButton.styleFrom(
+              backgroundColor: n > 0 ? kOrange : Colors.white,
+              foregroundColor: n > 0 ? Colors.white : kInk,
+              side: BorderSide(color: n > 0 ? kOrange : kLine),
+              shape: const StadiumBorder(),
+              padding: const EdgeInsets.symmetric(horizontal: 20),
             ),
-            const SizedBox(width: 8),
-            PadPill(
-              label: '직원 추천',
-              icon: Icons.star_rounded,
-              selected: selectedTab == '추천',
-              onTap: () => setState(() {
-                selectedTab = '추천';
-                _resetPage();
-              }),
-            ),
-            // 134차: 홈 '새로 들어온 게임' 위젯으로 들어왔을 때만 보임 (줄이 넘치지 않게 — '전체'를 누르면 사라짐)
-            if (selectedTab == 'NEW') ...[
-              const SizedBox(width: 8),
-              PadPill(
-                label: '신규',
-                icon: Icons.inventory_2_outlined,
-                selected: true,
-                onTap: () {},
-              ),
-            ],
-            const SizedBox(width: 16),
-            Container(width: 1, height: 28, color: kLine),
-            const SizedBox(width: 16),
-            _buildDropdown('인원', Icons.people_alt_outlined, selectedPlayers, playerOptions, (val) {
-              setState(() {
-                selectedPlayers = val;
-                _resetPage();
-              });
-            }),
-            const SizedBox(width: 8),
-            _buildDropdown('소요시간', Icons.schedule, selectedTime, timeOptions, (val) {
-              setState(() {
-                selectedTime = val;
-                _resetPage();
-              });
-            }),
-            const SizedBox(width: 8),
-            _buildDropdown('난이도', Icons.signal_cellular_alt, selectedDifficulty, difficultyOptions, (val) {
-              setState(() {
-                selectedDifficulty = val;
-                _resetPage();
-              });
-            }),
-            const Spacer(),
-            if (_hasFilters)
-              TextButton.icon(
-                onPressed: _clearFilters,
-                icon: const Icon(Icons.refresh, size: 18),
-                label: const GuestText('필터 초기화', style: TextStyle(fontWeight: FontWeight.w700)),
-                style: TextButton.styleFrom(foregroundColor: kMuted),
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        // 장르 (Firestore 실시간 연동)
-        StreamBuilder<DocumentSnapshot>(
-          stream: _genreStream,
-          builder: (context, genreSnap) {
-            final genreDoc = (genreSnap.hasData && genreSnap.data!.exists) ? (genreSnap.data!.data() as Map? ?? {}) : const {};
-            final List<String> genreList = List<String>.from(genreDoc['items'] ?? []);
-            GenreNames.update(genreDoc['translations']); // 159차: 장르 이름 번역 (서버 자동 번역)
-            final List<String> allGenres = ['전체', ...genreList];
-            // 선택된 장르가 목록에 없으면 '전체'로 리셋 — 장르 목록을 받은 뒤에만
-            // (받기 전에 리셋하면 홈 '장르별'에서 고른 장르가 지워짐, DEF-006, 91차)
-            if (genreSnap.hasData && !allGenres.contains(selectedGenre)) selectedGenre = '전체';
-            return SizedBox(
-              height: 40,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  for (final genre in allGenres)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: _genreChip(genre),
-                    ),
-                ],
-              ),
-            );
-          },
-        ),
-      ],
+            icon: const Icon(Icons.tune_rounded, size: 22),
+            label: GuestText(n > 0 ? '필터 $n' : '필터', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+          ),
+        );
+      },
     );
   }
 
-  Widget _genreChip(String genre) {
-    final selected = selectedGenre == genre;
-    return Material(
-      color: selected ? kOrange.withValues(alpha: 0.14) : Colors.transparent,
-      shape: StadiumBorder(side: BorderSide(color: selected ? kOrange : Colors.transparent)),
-      child: InkWell(
-        customBorder: const StadiumBorder(),
-        onTap: () => setState(() {
-          selectedGenre = genre;
-          _resetPage();
-        }),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          child: GuestText(
-            genre == '전체' ? '# 모든 장르' : '# ${GenreNames.of(context, genre)}',
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
-              color: selected ? kOrange : kBody,
-            ),
-          ),
+  // 오른쪽에서 밀려 나오는 필터 창 — 고르는 즉시 목록에 반영, 아래 버튼에 맞는 게임 수
+  void _openFilterPanel() {
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'filters',
+      barrierColor: Colors.black38,
+      transitionDuration: const Duration(milliseconds: 240),
+      transitionBuilder: (ctx, anim, _, child) => SlideTransition(
+        position: Tween(begin: const Offset(1, 0), end: Offset.zero)
+            .animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic)),
+        child: child,
+      ),
+      pageBuilder: (ctx, _, _) => Align(
+        alignment: Alignment.centerRight,
+        child: StatefulBuilder(
+          builder: (ctx, setPanel) {
+            void change(VoidCallback f) {
+              setState(() {
+                f();
+                _resetPage();
+              });
+              setPanel(() {});
+            }
+
+            Widget section(String title, IconData icon, List<Widget> chips) => Padding(
+                  padding: const EdgeInsets.only(bottom: 22),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Icon(icon, size: 20, color: kMuted),
+                      const SizedBox(width: 6),
+                      GuestText(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kInk)),
+                    ]),
+                    const SizedBox(height: 10),
+                    Wrap(spacing: 8, runSpacing: 8, children: chips),
+                  ]),
+                );
+            Widget chip(String label, bool selected, VoidCallback onTap) => _PanelChip(label: label, selected: selected, onTap: onTap);
+            List<Widget> choices(String? current, List<String> items, void Function(String?) set) => [
+                  chip('전체', current == null, () => change(() => set(null))),
+                  for (final it in items) chip(it, current == it, () => change(() => set(current == it ? null : it))),
+                ];
+
+            final count = _lastGames == null ? null : _countWith(_lastGames!);
+            final width = (MediaQuery.sizeOf(ctx).width * 0.42).clamp(380.0, 520.0).toDouble();
+            return Material(
+              color: kBg,
+              elevation: 12,
+              borderRadius: const BorderRadius.horizontal(left: Radius.circular(28)),
+              clipBehavior: Clip.antiAlias,
+              child: SizedBox(
+                width: width,
+                height: double.infinity,
+                child: SafeArea(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(28, 20, 12, 8),
+                      child: Row(children: [
+                        const Expanded(
+                          child: GuestText('필터', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: kInk)),
+                        ),
+                        if (_activeFilterCount > 0)
+                          TextButton.icon(
+                            onPressed: () => change(() {
+                              selectedTab = '전체';
+                              selectedGenre = '전체';
+                              selectedPlayers = null;
+                              selectedTime = null;
+                              selectedDifficulty = null;
+                            }),
+                            icon: const Icon(Icons.refresh, size: 18),
+                            label: const GuestText('필터 초기화', style: TextStyle(fontWeight: FontWeight.w700)),
+                            style: TextButton.styleFrom(foregroundColor: kMuted),
+                          ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: const Icon(Icons.close_rounded, size: 28, color: kInk),
+                        ),
+                      ]),
+                    ),
+                    Expanded(
+                      child: ListView(
+                        padding: const EdgeInsets.fromLTRB(28, 8, 28, 8),
+                        children: [
+                          section('보기', Icons.apps_rounded, [
+                            chip('전체', selectedTab == '전체', () => change(() => selectedTab = '전체')),
+                            chip('직원 추천', selectedTab == '추천', () => change(() => selectedTab = '추천')),
+                            // 134차: 홈 '새로 들어온 게임'으로 들어왔을 때만
+                            if (selectedTab == 'NEW') chip('신규', true, () {}),
+                          ]),
+                          section('인원', Icons.people_alt_outlined,
+                              choices(selectedPlayers, playerOptions, (v) => selectedPlayers = v)),
+                          section('소요시간', Icons.schedule, choices(selectedTime, timeOptions, (v) => selectedTime = v)),
+                          section('난이도', Icons.signal_cellular_alt,
+                              choices(selectedDifficulty, difficultyOptions, (v) => selectedDifficulty = v)),
+                          section('장르', Icons.tag, [
+                            chip('# 모든 장르', selectedGenre == '전체', () => change(() => selectedGenre = '전체')),
+                            for (final g in _genreList)
+                              chip('# ${GenreNames.of(context, g)}', selectedGenre == g,
+                                  () => change(() => selectedGenre = selectedGenre == g ? '전체' : g)),
+                          ]),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(28, 8, 28, 20),
+                      child: SizedBox(
+                        height: 60,
+                        child: FilledButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: kInk,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                          ),
+                          child: GuestText(count == null ? '닫기' : '$count개의 게임 보기',
+                              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800, color: Colors.white)),
+                        ),
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
   }
 
+  // 지금 고른 필터로 몇 개인지 (창 아래 버튼) — 목록과 같은 계산(_sortAndFilter, 같은 조건이면 다시 계산 안 함)
+  List<Map<String, dynamic>>? _lastGames;
+  int _countWith(List<Map<String, dynamic>> data) {
+    _sortAndFilter(data);
+    return _sortedGames.length;
+  }
+
+  // '215개의 게임' 옆 — 고른 필터를 작은 칩으로 (x를 누르면 그것만 뺌)
+  List<Widget> _activeChips() {
+    Widget c(String label, VoidCallback onRemove) => Padding(
+          padding: const EdgeInsets.only(left: 8),
+          child: InputChip(
+            label: GuestText(label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: kOrange)),
+            onDeleted: onRemove,
+            onPressed: _openFilterPanel,
+            deleteIconColor: kOrange,
+            backgroundColor: kOrange.withValues(alpha: 0.10),
+            side: BorderSide(color: kOrange.withValues(alpha: 0.5)),
+            shape: const StadiumBorder(),
+            visualDensity: VisualDensity.compact,
+          ),
+        );
+    void off(VoidCallback f) => setState(() {
+          f();
+          _resetPage();
+        });
+    return [
+      if (selectedTab == '추천') c('직원 추천', () => off(() => selectedTab = '전체')),
+      if (selectedTab == 'NEW') c('신규', () => off(() => selectedTab = '전체')),
+      if (selectedPlayers != null) c(selectedPlayers!, () => off(() => selectedPlayers = null)),
+      if (selectedTime != null) c(selectedTime!, () => off(() => selectedTime = null)),
+      if (selectedDifficulty != null) c(selectedDifficulty!, () => off(() => selectedDifficulty = null)),
+      if (selectedGenre != '전체') c('# ${GenreNames.of(context, selectedGenre)}', () => off(() => selectedGenre = '전체')),
+    ];
+  }
+
   // 게임 목록(155차부터 한 줄에 하나) — 가나다순. 159차: 끝까지 내리면 멈춤 (예전엔 다시 처음부터 반복)
   Widget _buildGameList(List<Map<String, dynamic>> data) {
+    _lastGames = data; // 179차: 필터 창의 'n개의 게임 보기'
     _sortAndFilter(data);
     final games = _sortedGames;
     final gameGroups = _sortedGroups;
@@ -494,11 +547,18 @@ class _GameListScreenState extends State<GameListScreen> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(32, 0, 32, 10),
-          child: Row(
-            children: [
-              GuestText('${games.length}개의 게임', // 159차: 정렬 기준 문구('가나다순') 뺌
-                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kMuted)),
-            ],
+          child: SizedBox(
+            height: 36,
+            child: Row(
+              children: [
+                GuestText('${games.length}개의 게임', // 159차: 정렬 기준 문구('가나다순') 뺌
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kMuted)),
+                // 179차: 고른 필터 (x로 빼기, 누르면 필터 창)
+                Expanded(
+                  child: ListView(scrollDirection: Axis.horizontal, children: _activeChips()),
+                ),
+              ],
+            ),
           ),
         ),
         Expanded(
@@ -534,16 +594,6 @@ class _GameListScreenState extends State<GameListScreen> {
                       if (note.metrics.axis == Axis.vertical && note is ScrollUpdateNotification) {
                         _updateCurrentGroup();
                         _showRail();
-                        if (note.metrics.pixels <= 0) _filtersShown.value = true; // 168차: 맨 위면 필터 펼침
-                      }
-                      // 168차: 손가락으로 내리면 필터를 접음. 174차: 위아래로 왔다 갔다 할 때마다 깜빡여서 —
-                      // 스크롤하는 동안(위든 아래든)은 접어 두고, 손가락을 떼고 미끄러짐까지 완전히 멈추면(idle) 다시 펼침
-                      if (note is UserScrollNotification && note.metrics.axis == Axis.vertical) {
-                        if (note.direction == ScrollDirection.idle) {
-                          _filtersShown.value = true;
-                        } else if (note.metrics.pixels > 40) {
-                          _filtersShown.value = false;
-                        }
                       }
                       return false;
                     },
@@ -626,54 +676,6 @@ class _GameListScreenState extends State<GameListScreen> {
           ),
         ),
       ],
-    );
-  }
-
-  // 필터 드롭다운 (해제 가능) — 고르면 진하게
-  Widget _buildDropdown(
-      String hint, IconData icon, String? currentValue, List<String> items, void Function(String?) onChanged) {
-    final safeValue = (currentValue != null && items.contains(currentValue)) ? currentValue : null;
-    final active = safeValue != null;
-    return Container(
-      height: 44,
-      padding: const EdgeInsets.only(left: 14, right: 8),
-      decoration: BoxDecoration(
-        color: active ? kInk : Colors.white,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: active ? kInk : kLine),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 18, color: active ? Colors.white : kBody),
-          const SizedBox(width: 6),
-          DropdownButtonHideUnderline(
-            child: DropdownButton<String?>(
-              hint: GuestText(hint, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: kBody)),
-              value: safeValue,
-              dropdownColor: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              iconEnabledColor: active ? Colors.white : kBody,
-              selectedItemBuilder: (context) => [
-                Center(child: GuestText('전체 $hint')),
-                ...items.map((item) => Center(
-                      child: GuestText(item,
-                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: Colors.white)),
-                    )),
-              ],
-              items: [
-                DropdownMenuItem<String?>(value: null, child: GuestText('전체 $hint', style: const TextStyle(color: kInk))),
-                ...items.map((item) => DropdownMenuItem<String?>(
-                      value: item,
-                      child: GuestText(item, style: const TextStyle(color: kInk)),
-                    )),
-              ],
-              onChanged: onChanged,
-              icon: const Icon(Icons.keyboard_arrow_down),
-            ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -1292,6 +1294,33 @@ class _InitialRail extends StatelessWidget {
                   ),
                 ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// 179차: 필터 창의 고르기 칩 (손가락으로 누르기 좋게 크게)
+class _PanelChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  const _PanelChip({required this.label, required this.selected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: selected ? kInk : Colors.white,
+      shape: StadiumBorder(side: BorderSide(color: selected ? kInk : kLine)),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          child: GuestText(
+            label,
+            style: TextStyle(fontSize: 16, fontWeight: selected ? FontWeight.w800 : FontWeight.w600, color: selected ? Colors.white : kBody),
           ),
         ),
       ),
