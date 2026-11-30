@@ -16,6 +16,7 @@ import 'package:boardpad/services/admin_session.dart';
 import 'package:boardpad/widgets/pad_shell.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/usage_meter.dart';
+import 'package:boardpad/utils/menu_order.dart';
 
 class FoodOrderScreen extends StatefulWidget {
   final int? roomNumber;
@@ -605,6 +606,7 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
               byCategory.putIfAbsent((data['category'] ?? '').toString(), () => []).add(data);
             }
             for (final list in byCategory.values) {
+              list.sort(compareMenuOrder); // 관리자 웹 [메뉴 관리]에서 정한 순서 (없으면 등록 순)
               final open = list.where((m) => !_isSoldOut(m)).toList();
               final soldOut = list.where(_isSoldOut).toList();
               list

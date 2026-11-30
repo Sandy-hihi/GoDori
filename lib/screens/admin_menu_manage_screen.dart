@@ -24,6 +24,7 @@ import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/utils/menu_bulk_text.dart';
 import 'package:boardpad/services/option_library.dart';
 import 'admin_option_library_dialog.dart';
+import 'package:boardpad/utils/menu_order.dart';
 
 class AdminMenuManageScreen extends StatefulWidget {
   const AdminMenuManageScreen({super.key});
@@ -317,8 +318,10 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
     String key(String s) => s.replaceAll(RegExp(r'\s+'), '');
     final existing = await StoreScope.col('menus').get();
     final byName = <String, DocumentReference<Map<String, dynamic>>>{};
+    final catByName = <String, String>{};
     for (final d in existing.docs) {
       byName.putIfAbsent(key('${d.data()['name'] ?? ''}'), () => d.reference);
+      catByName.putIfAbsent(key('${d.data()['name'] ?? ''}'), () => '${d.data()['category'] ?? ''}');
     }
     final toAdd = lines.where((l) => !byName.containsKey(key(l.name))).toList();
     // 113차: 같은 이름이면 덮어쓰기 (켰을 때만)
@@ -335,7 +338,13 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
       for (var j = i; j < toUpdate.length && j < i + 400; j++) {
         final l = toUpdate[j];
         // 목록 옵션 복사본은 아래 syncMenus가 다시 붙임 (106차)
-        batch.update(byName[key(l.name)]!, {'category': l.category, 'price': l.price, 'optionGroups': l.optionGroups});
+        batch.update(byName[key(l.name)]!, {
+          'category': l.category,
+          'price': l.price,
+          'optionGroups': l.optionGroups,
+          // 카테고리가 바뀌면 그 카테고리 맨 뒤로
+          if (catByName[key(l.name)] != l.category) 'sortOrder': FieldValue.delete(),
+        });
       }
       await batch.commit();
     }
@@ -1032,6 +1041,10 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                                 };
 
                                 if (isEditMode) {
+                                  // 다른 카테고리로 옮기면 그 카테고리 맨 뒤로 (예전 카테고리의 순서 번호는 버림)
+                                  if (existingMenu['category'] != category) {
+                                    menuData['sortOrder'] = FieldValue.delete();
+                                  }
                                   await menuRef.update(menuData);
                                 } else {
                                   menuData['isSoldOut'] = false;
@@ -1096,6 +1109,31 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
 
   // ── 107차: 카테고리 고르기 (넓은 화면 = 왼쪽 세로 목록, 좁은 화면 = 드롭다운) ──
   int _countOf(String cat, Map<String, int> counts, int total) => cat == '전체' ? total : (counts[cat] ?? 0);
+
+  // 카테고리 안 메뉴 순서 저장 — 그 카테고리 메뉴 전부에 0,1,2… 번호를 다시 매김 (바뀐 것만 씀)
+  Future<void> _reorderMenus(BuildContext context, List<QueryDocumentSnapshot> menus, int from, int to) async {
+    if (to == from) return; // onReorderItem은 옮긴 뒤 자리를 줌 (빼고 난 목록 기준)
+    final list = [...menus];
+    list.insert(to, list.removeAt(from));
+    // 화면은 따로 안 바꿈 — 일괄 쓰기를 보내는 순간 Firestore가 구독에 새 순서를 바로 넣어 줌
+    try {
+      final batch = FirebaseFirestore.instance.batch();
+      var n = 0;
+      for (var i = 0; i < list.length; i++) {
+        if ((list[i].data() as Map?)?['sortOrder'] != i) {
+          batch.update(list[i].reference, {'sortOrder': i});
+          n++;
+        }
+      }
+      if (n > 0) await batch.commit();
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('메뉴 순서를 저장하지 못했어요: $e')),
+        );
+      }
+    }
+  }
 
   Widget _categoryPanel(List<String> cats, Map<String, int> counts, int total) {
     return Container(
@@ -1412,6 +1450,16 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                                 category == _selectedCategory;
                             return matchesSearch && matchesCat;
                           }).toList();
+                          // 카테고리 관리 순서 → 카테고리 안은 메뉴 순서(sortOrder) — 손님 패드와 같은 순서
+                          final catIndex = {for (var i = 0; i < allCats.length; i++) allCats[i]: i};
+                          menus.sort((a, b) {
+                            final ma = a.data() as Map<String, dynamic>, mb = b.data() as Map<String, dynamic>;
+                            final c = (catIndex['${ma['category'] ?? ''}'] ?? 1 << 30)
+                                .compareTo(catIndex['${mb['category'] ?? ''}'] ?? 1 << 30);
+                            return c != 0 ? c : compareMenuOrder(ma, mb);
+                          });
+                          // 카테고리 하나를 골랐고 검색 중이 아닐 때만 끌어서 순서 바꾸기
+                          final canReorder = _selectedCategory != '전체' && _searchQuery.isEmpty && menus.length > 1;
                           if (menus.isEmpty) {
                             return const Center(
                               child: Text(
@@ -1421,11 +1469,7 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                             );
                           }
 
-                          return ListView.separated(
-                            itemCount: menus.length,
-                            separatorBuilder: (context, index) =>
-                                const Divider(height: 1),
-                            itemBuilder: (context, index) {
+                          Widget menuTile(int index) {
                               final doc = menus[index];
                               final menu = doc.data() as Map<String, dynamic>;
                               final options =
@@ -1595,7 +1639,58 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                                   ],
                                 ),
                               );
-                            },
+                          }
+
+                          if (!canReorder) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (_selectedCategory == '전체' && _searchQuery.isEmpty && !narrow)
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(24, 12, 24, 4),
+                                    child: Text(
+                                      '왼쪽에서 카테고리를 고르면 메뉴를 끌어서 손님 패드에 보이는 순서를 바꿀 수 있어요.',
+                                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                                    ),
+                                  ),
+                                Expanded(
+                                  child: ListView.separated(
+                                    itemCount: menus.length,
+                                    separatorBuilder: (context, index) => const Divider(height: 1),
+                                    itemBuilder: (context, index) => menuTile(index),
+                                  ),
+                                ),
+                              ],
+                            );
+                          }
+                          // 왼쪽 손잡이(⋮⋮)를 끌어서 순서 바꾸기 — 바로 저장, 손님 패드에도 같은 순서
+                          return ReorderableListView.builder(
+                            buildDefaultDragHandles: false,
+                            itemCount: menus.length,
+                            onReorderItem: (from, to) => _reorderMenus(context, menus, from, to),
+                            itemBuilder: (context, index) => Column(
+                              key: ValueKey(menus[index].id),
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Row(children: [
+                                  ReorderableDragStartListener(
+                                    index: index,
+                                    child: MouseRegion(
+                                      cursor: SystemMouseCursors.grab,
+                                      child: Padding(
+                                        padding: EdgeInsets.only(left: narrow ? 4 : 12),
+                                        child: Tooltip(
+                                          message: '끌어서 순서 바꾸기',
+                                          child: Icon(Icons.drag_indicator, color: Colors.grey.shade500),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(child: menuTile(index)),
+                                ]),
+                                if (index < menus.length - 1) const Divider(height: 1),
+                              ],
+                            ),
                           );
                         },
                       ),

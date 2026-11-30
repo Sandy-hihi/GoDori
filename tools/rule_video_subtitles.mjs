@@ -168,7 +168,28 @@ const SYSTEM = [
   '답은 JSON 하나만: {"lines":[{"i":1,"en":"…","zh":"…","ja":"…"}, …]}',
 ].join('\n');
 
+// 179차: 키는 한 번 넣으면 boardpad-app\\Claude API 키.txt 에 저장(저장소 밖 — GitHub에 안 올라감) → 다음부터 안 물어봄.
+//   저장된 키가 틀리면(401) 그때만 다시 물어보고 새 키로 바꿔 저장. 환경 변수 ANTHROPIC_API_KEY가 있으면 그게 먼저(저장 안 함).
+const KEY_FILE = path.join(OUT_DIR, 'Claude API 키.txt');
+function readKeyFile() {
+  try {
+    const t = fs.readFileSync(KEY_FILE, 'utf8').replace(/^\uFEFF/, '');
+    return t.split(/\r?\n/).map((x) => x.trim()).find((x) => x && !x.startsWith('#')) || '';
+  } catch { return ''; }
+}
 let apiKey = process.env.ANTHROPIC_API_KEY || '';
+let keySource = apiKey ? 'env' : '';
+if (!apiKey) { apiKey = readKeyFile(); if (apiKey) keySource = 'file'; }
+let keySaved = false;
+function saveKey() {
+  if (keySource !== 'prompt' || keySaved) return;
+  keySaved = true;
+  try {
+    fs.writeFileSync(KEY_FILE, '# Claude API 키 (룰 영상 자막 번역용, rule_video_subtitles.mjs). 다른 사람에게 보내거나 GitHub에 올리지 마세요.\r\n' +
+      '# 키를 바꾸려면 아래 줄을 고치거나 이 파일을 지우면 다음에 다시 물어봐요.\r\n' + apiKey + '\r\n', 'utf8');
+    console.log(`  (키를 저장했어요 — 다음부터는 안 물어봐요: ${KEY_FILE})`);
+  } catch (e) { console.log(`  (키를 저장하지 못했어요: ${e.message})`); }
+}
 function askHidden(q) {
   return new Promise((resolve) => {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: true });
@@ -194,6 +215,7 @@ async function callClaude(names, list) {
   const txt = await r.text();
   if (!r.ok) { const e = new Error(`API ${r.status}: ${txt.slice(0, 300)}`); e.status = r.status; throw e; }
   const j = JSON.parse(txt);
+  saveKey(); // 처음 입력한 키가 맞으면 저장
   usage.calls++; usage.input += j.usage?.input_tokens || 0; usage.output += j.usage?.output_tokens || 0;
   if (j.stop_reason === 'max_tokens') throw new Error('답이 너무 길어서 잘림');
   const s = (j.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
@@ -360,36 +382,55 @@ async function runGames(plans, { redo = new Set() } = {}) {
   for (const p of plans) if (redo.has(p.game)) p.missing = p.uniq.slice();
   usage.calls = 0; usage.input = 0; usage.output = 0; // 이번 실행 것만 보고
   const todo = plans.filter((p) => p.missing.length);
-  if (todo.length && !apiKey) apiKey = await getKey('Claude API 키를 붙여 넣고 Enter (입력 내용은 보이지 않아요): ');
-  if (todo.length && !apiKey) console.log('키가 없어서 번역은 못 해요. (이미 번역된 게임의 자막 파일만 만듦)');
-
-  let games = [], pairs = new Map();
-  if (todo.length && apiKey) {
-    try { games = await loadGames(); pairs = loadPairs(); } catch (e) { console.log(`  (게임 공식 이름을 못 읽음 — 이름 없이 번역: ${e.message})`); }
-  }
-
-  const done = [], failed = [], vttLog = [];
+  let games = null, pairs = new Map();
+  const done = [], failedMap = new Map(), vttLog = [];
   let stop = null;
-  const queue = todo.slice();
-  async function worker() {
-    while (queue.length && !stop && apiKey) {
-      const p = queue.shift();
-      try {
-        const res = await translate(namesOf(p.game, games, pairs), p.missing);
-        p.missing.forEach((t, k) => { p.trans.lines[t] = res[k]; });
-        saveTrans(p.game, p.trans);
-        done.push(p.game);
-        console.log(`  ✓ ${p.game} 번역 ${p.missing.length}줄`);
-        p.missing = [];
-      } catch (e) {
-        failed.push(`${p.game}: ${e.message}`);
-        console.log(`  ✗ ${p.game}: ${e.message}`);
-        if (e.status === 401 || e.status === 403 || /credit|balance/i.test(e.message)) stop = e.message;
+  for (let round = 0; round < 2; round++) {
+    const left = todo.filter((p) => p.missing.length);
+    if (!left.length) break;
+    if (!apiKey) {
+      apiKey = await getKey('Claude API 키를 붙여 넣고 Enter (입력 내용은 보이지 않아요, 한 번 넣으면 저장돼요): ');
+      keySource = 'prompt';
+    }
+    if (!apiKey) { console.log('키가 없어서 번역은 못 해요. (이미 번역된 게임의 자막 파일만 만듦)'); break; }
+    if (!games) {
+      games = [];
+      try { games = await loadGames(); pairs = loadPairs(); } catch (e) { console.log(`  (게임 공식 이름을 못 읽음 — 이름 없이 번역: ${e.message})`); }
+    }
+    stop = null;
+    let badKey = false;
+    const queue = left.slice();
+    async function worker() {
+      while (queue.length && !stop) {
+        const p = queue.shift();
+        try {
+          const res = await translate(namesOf(p.game, games, pairs), p.missing);
+          p.missing.forEach((t, k) => { p.trans.lines[t] = res[k]; });
+          saveTrans(p.game, p.trans);
+          done.push(p.game);
+          failedMap.delete(p.game);
+          console.log(`  ✓ ${p.game} 번역 ${p.missing.length}줄`);
+          p.missing = [];
+        } catch (e) {
+          if (e.status === 401) { badKey = true; stop = '키가 맞지 않아요(401)'; break; }
+          failedMap.set(p.game, e.message);
+          console.log(`  ✗ ${p.game}: ${e.message}`);
+          if (e.status === 403 || /credit|balance/i.test(e.message)) stop = e.message;
+        }
       }
     }
+    console.log(`\n번역 중... (게임 ${left.length}개, 한 게임에 30초~2분)`);
+    await Promise.all(Array.from({ length: Math.max(1, PARALLEL) }, worker));
+    if (badKey && round === 0) {
+      console.log(keySource === 'file' ? `  저장된 키가 맞지 않아요 (${KEY_FILE}). 새 키를 넣어 주세요.` : '  키가 맞지 않아요. 다시 넣어 주세요.');
+      apiKey = '';
+      if (keySource === 'file') keySource = '';
+      continue;
+    }
+    if (badKey) for (const p of todo.filter((x) => x.missing.length)) failedMap.set(p.game, '키가 맞지 않아요(401)');
+    break;
   }
-  if (todo.length) console.log(`\n번역 중... (게임 ${todo.length}개, 한 게임에 30초~2분)`);
-  await Promise.all(Array.from({ length: Math.max(1, PARALLEL) }, worker));
+  const failed = [...failedMap].map(([g, m]) => `${g}: ${m}`);
 
   for (const p of plans) {
     if (p.missing.length) continue; // 번역이 빠진 게임은 자막 파일을 안 만듦(반쪽 자막 방지)
