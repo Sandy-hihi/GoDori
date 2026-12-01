@@ -14,6 +14,9 @@
 //   ② --pick (bat 4번): 게임을 번호로 골라 '목차만 / 영상+목차 / 영상만' 고르기. 매장 게임 목록에서 못 찾은 게임은
 //      서버의 게임 이름 목록에서 비슷한 이름을 보여 주고 번호로 짝지음 → "룰 영상 게임 짝.txt"에 저장(다음부터 자동)
 //   서버 목차와 같으면 건너뜀 — 단 영상을 새로 올릴 때는 같이 다시 보냄(서버 chaptersAt이 영상보다 늦게). 순서가 뒤바뀐 줄은 거절
+// 187차: 외국어 자막 — 고른 영상과 같은 버전의 <게임>_자막[_vN]_TTS[_N].srt 옆에 '룰 영상 자막 번역하기.bat'
+//   (tools/rule_video_subtitles.mjs)이 만든 <SRT 이름>.en.vtt·.zh.vtt·.ja.vtt 셋이 다 있으면 /api/ops/shared-video/subtitles로 올림.
+//   올린 내용(세 파일 해시)을 업로드 기록 log.subs[BGG]에 남겨, 번역을 고치면(파일이 바뀌면) 다시 올림. 서버에만 있으면 줄 수로 같은지 봄.
 // 서버: /api/ops/login → 커스텀 토큰 → Firebase ID 토큰 → /api/ops/shared-video/upload-url · R2 PUT · confirm
 import fs from 'node:fs';
 import path from 'node:path';
@@ -22,6 +25,7 @@ import http from 'node:http';
 import { spawnSync } from 'node:child_process';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import crypto from 'node:crypto';
 
 const API = process.env.GODORI_API || 'https://godori-pad.web.app';
 const FIRESTORE = process.env.GODORI_FIRESTORE ||
@@ -341,6 +345,34 @@ function parseChapters(text) {
   if (chapters.length > 30) errors.push('목차는 30개까지');
   return { chapters, errors };
 }
+// ── 187차 외국어 자막(.vtt) ──
+const SUB_LANGS = ['en', 'zh', 'ja'];
+const SUB_SRT_RE = /_자막(?:_v(\d+))?_TTS(?:_v(\d+))?(?:_(\d+))?\.srt$/; // rule_video_subtitles.mjs SUB_RE와 같게
+// → { stem, files: { en: 경로, … }, hash, cues: { en: 줄 수 } } / { missing: 이유 } / null(SRT도 없음)
+function subFilesOf(gameDir, ver) {
+  const dir = path.join(gameDir, '영상결과물', '완성본');
+  if (!fs.existsSync(dir)) return null;
+  const list = fs.readdirSync(dir).map((f) => ({ f, m: SUB_SRT_RE.exec(f) })).filter((x) => x.m)
+    .map((x) => ({ f: x.f, ver: Number(x.m[1] || x.m[2] || 1), n: Number(x.m[3] || 1), t: fs.statSync(path.join(dir, x.f)).mtimeMs }))
+    .filter((x) => x.ver === Number(ver || 1))
+    .sort((a, b) => b.n - a.n || b.t - a.t);
+  if (!list.length) return null;
+  const stem = list[0].f.replace(/\.srt$/i, '');
+  const files = {};
+  const h = crypto.createHash('sha1');
+  const cues = {};
+  for (const l of SUB_LANGS) {
+    const p = path.join(dir, `${stem}.${l}.vtt`);
+    if (!fs.existsSync(p)) return { stem, missing: `번역 자막(${stem}.${l}.vtt) 없음 — '룰 영상 자막 번역하기.bat' 먼저` };
+    const text = fs.readFileSync(p, 'utf8');
+    files[l] = p;
+    h.update(l).update('\0').update(text).update('\0');
+    cues[l] = (text.match(/-->/g) || []).length;
+  }
+  return { stem, files, hash: h.digest('hex').slice(0, 16), cues };
+}
+const sameSubCues = (a, b) => !!a && !!b && SUB_LANGS.every((l) => Number(a[l] || 0) === Number(b[l] || 0));
+
 const sameChapters = (a, b) => JSON.stringify((a || []).map((c) => [c.t, c.title])) === JSON.stringify((b || []).map((c) => [c.t, c.title]));
 
 // ── 5. 올리기 ──
@@ -412,6 +444,21 @@ function planRow(name, games, pairs, log, onServer, { force = null } = {}) {
         if (!sameChapters(pc.chapters, srv.chapters)) row.chapters = pc.chapters;
       }
     } else row.chapterMissing = true;
+    // 187차: 외국어 자막
+    const sub = subFilesOf(path.join(ROOT, name), row.ver);
+    if (sub && sub.missing) row.subMissing = sub.missing;
+    else if (sub) {
+      row.subFiles = sub; // 골라서 올리기에서 '자막만'을 고를 때
+      const lg = (log.subs || {})[m.bggId];
+      const srvSub = srv.subtitles;
+      if (lg && lg.hash === sub.hash && srvSub) row.subSame = true;
+      else if (!lg && srvSub && sameSubCues(srvSub.cues, sub.cues)) { // 서버에만 있고 줄 수가 같으면 같은 것으로 보고 기록만
+        row.subSame = true;
+        log.subs = log.subs || {};
+        log.subs[m.bggId] = { folder: name, stem: sub.stem, hash: sub.hash, at: new Date().toISOString(), from: 'server' };
+        try { fs.writeFileSync(LOG_FILE, JSON.stringify(log, null, 2), 'utf8'); } catch {}
+      } else row.subs = sub;
+    }
     row.todo = [];
     for (const q of ['1080', '720']) {
       const f = row[`q${q}`];
@@ -434,8 +481,13 @@ function planRow(name, games, pairs, log, onServer, { force = null } = {}) {
     }
     if (row.todo.length && chParsed && !row.chapters) row.chapters = chParsed; // 166차: 영상을 바꾸면 목차도 다시(같아도)
     const bad = ['1080', '720'].flatMap((q) => (row[`q${q}`] && row[`q${q}`].check ? row[`q${q}`].check.bad.map((b) => `${q}p: ${b}`) : []));
-    if (bad.length) { row.status = '막힘'; row.why = bad.join(' / '); row.todo = []; return row; }
-    if (!row.todo.length) { row.status = row.chapters ? '목차만 올림' : '이미 올라감'; return row; }
+    if (bad.length) { row.status = '막힘'; row.why = bad.join(' / '); row.todo = []; }
+    if (!row.todo.length && !srv.q1080 && !srv.q720) { row.subs = null; row.chapters = null; } // 187차: 서버에 영상이 없으면 목차·자막만 올릴 수 없음
+    if (row.status === '막힘') return row;
+    if (!row.todo.length) {
+      row.status = row.chapters && row.subs ? '목차·자막 올림' : row.chapters ? '목차만 올림' : row.subs ? '자막만 올림' : '이미 올라감';
+      return row;
+    }
     if (row.todo.some((q) => row[`q${q}`].replace)) row.status = '바꿈'; else row.status = '새로 올림';
     return row;
 }
@@ -471,6 +523,19 @@ async function runUploads(todoRows, log) {
       } catch (e) {
         console.log(`    ✕ 목차 실패: ${e.message}`);
         fails.push(`${r.folder} 목차: ${e.message}`);
+      }
+    }
+    if (r.subs) { // 187차: 영상을 올린 뒤에 자막 (서버가 영상 길이로 검사)
+      try {
+        const subs = Object.fromEntries(SUB_LANGS.map((l) => [l, fs.readFileSync(r.subs.files[l], 'utf8')]));
+        await api('POST', '/api/ops/shared-video/subtitles', { bggId: r.bggId, subs });
+        console.log(`    자막 ${SUB_LANGS.join('·')} 완료 (${r.subs.stem})`);
+        log.subs = log.subs || {};
+        log.subs[r.bggId] = { folder: r.folder, stem: r.subs.stem, hash: r.subs.hash, at: new Date().toISOString() };
+        fs.writeFileSync(LOG_FILE, JSON.stringify(log, null, 2), 'utf8');
+      } catch (e) {
+        console.log(`    ✕ 자막 실패: ${e.message}`);
+        fails.push(`${r.folder} 자막: ${e.message}`);
       }
     }
   }
@@ -510,13 +575,13 @@ async function main() {
 
   // 표
   const used = new Map();
-  for (const r of rows.filter((r) => (r.todo && r.todo.length) || r.chapters)) {
+  for (const r of rows.filter((r) => (r.todo && r.todo.length) || r.chapters || r.subs)) {
     if (used.has(r.bggId)) {
-      for (const x of [r, used.get(r.bggId)]) { x.status = '확인 필요'; x.why = `BGG ${r.bggId}에 폴더 두 개(${used.get(r.bggId).folder}·${r.folder})`; x.todo = []; x.chapters = null; }
+      for (const x of [r, used.get(r.bggId)]) { x.status = '확인 필요'; x.why = `BGG ${r.bggId}에 폴더 두 개(${used.get(r.bggId).folder}·${r.folder})`; x.todo = []; x.chapters = null; x.subs = null; }
     } else used.set(r.bggId, r);
   }
   const lines = [];
-  const order = ['새로 올림', '바꿈', '목차만 올림', '이미 올라감', '확인 필요', '막힘', '건너뜀'];
+  const order = ['새로 올림', '바꿈', '목차·자막 올림', '목차만 올림', '자막만 올림', '이미 올라감', '확인 필요', '막힘', '건너뜀'];
   for (const st of order) {
     const g = rows.filter((r) => r.status === st);
     if (!g.length) continue;
@@ -536,15 +601,17 @@ async function main() {
       if (r.chapters) lines.push(`      목차 ${r.chapters.length}개 올림 (${r.chapterFile})`);
       if (r.chapterBad) lines.push(`      ${r.chapterFile} 확인 필요 — 목차는 안 올림: ${r.chapterBad}`);
       if (r.chapterMissing && (st === '새로 올림' || st === '바꿈')) lines.push(`      같은 버전(v${r.ver})의 챕터 파일 없음 — 목차 없이 올림`);
+      if (r.subs) lines.push(`      외국어 자막 en·zh·ja 올림 (${r.subs.stem})`);
+      if (r.subMissing && r.status !== '건너뜀') lines.push(`      ${r.subMissing}`);
       if (r.why) lines.push(`      ${r.why}`);
       if (r.notes && r.notes.length && (st === '새로 올림' || st === '바꿈')) lines.push(`      ${r.notes.join(' · ')}`);
     }
     lines.push('');
   }
-  const todoRows = rows.filter((r) => (r.todo && r.todo.length) || r.chapters);
+  const todoRows = rows.filter((r) => (r.todo && r.todo.length) || r.chapters || r.subs);
   const bytes = todoRows.reduce((s, r) => s + r.todo.reduce((t, q) => t + r[`q${q}`].size, 0), 0);
   lines.push(`올릴 것: 게임 ${todoRows.length}개 · 파일 ${todoRows.reduce((s, r) => s + r.todo.length, 0)}개 · ${mb(bytes)}` +
-    ` · 목차 ${todoRows.filter((r) => r.chapters).length}개`);
+    ` · 목차 ${todoRows.filter((r) => r.chapters).length}개 · 자막 ${todoRows.filter((r) => r.subs).length}개`);
   try { // 158차: 메뉴 목록이 '확인 필요'·'막힘'을 구분해서 보여 주도록
     const state = { at: new Date().toISOString(), only: ONLY.length > 0, games: {} };
     if (ONLY.length && fs.existsSync(STATE_FILE)) Object.assign(state.games, JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')).games || {});
@@ -638,11 +705,15 @@ function savePair(folder, bggId, title) {
 
 // 한 줄 상태 글 (골라서 올리기 목록)
 function pickLabel(r) {
-  const ch = r.chParsed ? (r.chSame ? '목차 같음' : `목차 ${r.chParsed.length}개 새로`) : (r.chapterBad ? '목차 파일 오류' : '목차 파일 없음');
+  const ch0 = r.chParsed ? (r.chSame ? '목차 같음' : `목차 ${r.chParsed.length}개 새로`) : (r.chapterBad ? '목차 파일 오류' : '목차 파일 없음');
+  const sb = r.subFiles ? (r.subSame ? '자막 같음' : '자막 새로') : r.subMissing ? '자막 번역 전' : '자막 없음'; // 187차
+  const ch = `${ch0} · ${sb}`;
   switch (r.status) {
     case '새로 올림': return `영상 새로 · ${ch}`;
     case '바꿈': return `영상 새 버전 · ${ch}`;
-    case '목차만 올림': return `영상 올라감 · ${ch}`;
+    case '목차·자막 올림':
+    case '목차만 올림':
+    case '자막만 올림':
     case '이미 올라감': return `영상 올라감 · ${ch}`;
     case '확인 필요': return /BGG \d+에 폴더 두 개/.test(r.why || '') ? `⚠ ${r.why}` : '⚠ 매장 게임과 짝 안 됨 — 골라서 짝짓기';
     case '막힘': return `✕ 영상 문제: ${(r.why || '').slice(0, 40)}`;
@@ -671,7 +742,7 @@ async function pickMode() {
     shown.forEach((r, i) => console.log(`  ${String(i + 1).padStart(3)}. ${cut(r.folder, 22)} ${pickLabel(r)}`));
     const hidden = rows.length - shown.length;
     if (hidden) console.log(`  (영상 아직 없는 게임 ${hidden}개는 숨김)`);
-    const todoIdx = shown.map((r, i) => ((r.todo && r.todo.length) || r.chapters ? i + 1 : 0)).filter(Boolean);
+    const todoIdx = shown.map((r, i) => ((r.todo && r.todo.length) || r.chapters || r.subs ? i + 1 : 0)).filter(Boolean);
     const a = await ask(`\n  올릴 게임 번호 (예: 3 / 1,4,7 / 2-5 / a = 올릴 것 ${todoIdx.length}개 전부 / Enter = 끝내기): `);
     if (!a) break;
     const picks = parsePicks(a, shown.length, todoIdx);
@@ -700,12 +771,19 @@ async function pickMode() {
       const hasVideo = !!(r.q1080 || r.q720) && r.status !== '막힘';
       const onSrv = onServer.has(r.bggId);
       const opts = [];
-      if (r.chParsed && (onSrv || (r.todo && r.todo.length))) opts.push(['c', `목차만 (${r.chapterFile}${r.chSame ? ' — 서버와 같음, 다시 보냄' : ''})`]);
-      if (hasVideo) opts.push(['vc', `영상${r.chParsed ? ' + 목차' : ''} (${[r.q1080 && '1080p', r.q720 && '720p'].filter(Boolean).join('·')}${r.todo && r.todo.length ? '' : ' — 이미 올라간 것을 다시'})`]);
-      if (hasVideo && r.chParsed) opts.push(['v', '영상만 (목차는 그대로)']);
+      const canExtra = onSrv || (r.todo && r.todo.length); // 영상이 서버에 있거나 같이 올릴 때만 목차·자막을 붙일 수 있음
+      const chOk = r.chParsed && canExtra;
+      const subOk = r.subFiles && canExtra; // 187차
+      if (chOk && subOk) opts.push(['cs', `목차 + 자막 (${r.chSame ? '목차 같음' : '목차 새로'} · ${r.subSame ? '자막 같음' : '자막 새로'} — 같아도 다시 보냄)`]);
+      if (chOk) opts.push(['c', `목차만 (${r.chapterFile}${r.chSame ? ' — 서버와 같음, 다시 보냄' : ''})`]);
+      if (subOk) opts.push(['s', `자막만 (en·zh·ja — ${r.subFiles.stem}${r.subSame ? ' — 서버와 같음, 다시 보냄' : ''})`]);
+      if (hasVideo) opts.push(['vc', `영상${r.chParsed ? ' + 목차' : ''}${r.subs ? ' + 자막' : ''} (${[r.q1080 && '1080p', r.q720 && '720p'].filter(Boolean).join('·')}${r.todo && r.todo.length ? '' : ' — 이미 올라간 것을 다시'})`]);
+      if (hasVideo && (r.chParsed || r.subFiles)) opts.push(['v', '영상만 (목차·자막은 그대로)']);
       if (!opts.length) { console.log(`  올릴 게 없어요.${r.chapterBad ? ` 목차 파일 오류: ${r.chapterBad}` : ''}${r.why ? ` ${r.why}` : ''}`); continue; }
       if (r.chapterBad) console.log(`  (${r.chapterFile} 오류라 목차는 못 올려요: ${r.chapterBad})`);
-      let def = (r.todo && r.todo.length) ? opts.findIndex((o) => o[0] === 'vc') : opts.findIndex((o) => o[0] === 'c');
+      if (r.subMissing) console.log(`  (${r.subMissing})`);
+      let def = (r.todo && r.todo.length) ? opts.findIndex((o) => o[0] === 'vc')
+        : opts.findIndex((o) => o[0] === (r.chapters && r.subs ? 'cs' : r.subs ? 's' : r.chapters ? 'c' : chOk && subOk ? 'cs' : chOk ? 'c' : 's'));
       if (def < 0) def = 0;
       opts.forEach((o, i) => console.log(`   ${i + 1}) ${o[1]}${i === def ? '  ← Enter' : ''}`));
       const c = await ask('  무엇을 올릴까요? (번호 / Enter / 0 = 이 게임 빼기): ');
@@ -713,19 +791,21 @@ async function pickMode() {
       const oi = c === '' ? def : Number(c) - 1;
       if (!(oi >= 0 && oi < opts.length)) { console.log('  번호가 없어서 이 게임은 뺐어요.'); continue; }
       const what = opts[oi][0];
+      const video = what === 'vc' || what === 'v';
       let plan = r;
-      if (what !== 'c' && !(r.todo && r.todo.length)) plan = planRow(r.folder, games, pairs, log, onServer, { force: 'video' }); // 이미 올라간 영상도 다시
-      if (what !== 'c' && plan.status === '막힘') { console.log(`  영상 문제로 못 올려요: ${plan.why}`); continue; }
+      if (video && !(r.todo && r.todo.length)) plan = planRow(r.folder, games, pairs, log, onServer, { force: 'video' }); // 이미 올라간 영상도 다시
+      if (video && plan.status === '막힘') { console.log(`  영상 문제로 못 올려요: ${plan.why}`); continue; }
       chosen.push({
         ...plan,
-        todo: what === 'c' ? [] : plan.todo,
-        chapters: what === 'v' ? null : (plan.chParsed || null),
+        todo: video ? plan.todo : [],
+        chapters: ['c', 'cs', 'vc'].includes(what) ? (plan.chParsed || null) : null,
+        subs: (what === 's' || what === 'cs') ? (plan.subFiles || null) : what === 'vc' ? (plan.subs || null) : null, // 187차
       });
     }
     if (!chosen.length) continue;
     const bytes = chosen.reduce((n, r) => n + r.todo.reduce((t, q) => t + r[`q${q}`].size, 0), 0);
-    console.log(`\n  올릴 것: 게임 ${chosen.length}개 · 영상 파일 ${chosen.reduce((n, r) => n + r.todo.length, 0)}개(${mb(bytes)}) · 목차 ${chosen.filter((r) => r.chapters).length}개`);
-    for (const r of chosen) console.log(`    - ${r.folder} → ${r.title}: ${[r.todo.length ? `영상 ${r.todo.map((q) => q + 'p').join('·')}` : '', r.chapters ? '목차' : ''].filter(Boolean).join(' + ')}`);
+    console.log(`\n  올릴 것: 게임 ${chosen.length}개 · 영상 파일 ${chosen.reduce((n, r) => n + r.todo.length, 0)}개(${mb(bytes)}) · 목차 ${chosen.filter((r) => r.chapters).length}개 · 자막 ${chosen.filter((r) => r.subs).length}개`);
+    for (const r of chosen) console.log(`    - ${r.folder} → ${r.title}: ${[r.todo.length ? `영상 ${r.todo.map((q) => q + 'p').join('·')}` : '', r.chapters ? '목차' : '', r.subs ? '자막' : ''].filter(Boolean).join(' + ')}`);
     const y = await ask('  올릴까요? (y 입력 후 Enter): ');
     if (y.toLowerCase() !== 'y') { console.log('  취소했어요.'); continue; }
     const fails = await runUploads(chosen, log);
@@ -820,6 +900,20 @@ function listMode() {
   }
   if (notSent.length) show('[목차 아직 안 올림 — 3번 하면 목차만 올라감]', notSent);
   if (noFile.length) show('[목차 없음 — 같은 버전 챕터 파일 없음]', noFile);
+  // 187차: 외국어 자막 — 영상이 올라간 게임 중 번역 자막이 있는데 이 컴퓨터에서 아직 안 올린(또는 번역이 바뀐) 것 / 번역 전
+  const subByFolder = new Map(Object.values(log.subs || {}).map((x) => [norm(x.folder), x]));
+  const subNotSent = [], subNone = [];
+  for (const name of [...groups.up, ...groups.newer]) {
+    let pick;
+    try { pick = pickFiles(path.join(ROOT, name)); } catch { continue; }
+    if (pick.reason) continue;
+    const sub = subFilesOf(path.join(ROOT, name), pick.ver);
+    if (!sub || sub.missing) { subNone.push(name); continue; }
+    const lg = subByFolder.get(norm(name));
+    if (!lg || lg.hash !== sub.hash) subNotSent.push(name);
+  }
+  if (subNotSent.length) show('[자막 아직 안 올림 — 3번 하면 자막만 올라감]', subNotSent);
+  if (subNone.length) show("[자막 없음 — '룰 영상 자막 번역하기.bat'로 번역 먼저]", subNone);
   console.log('  ※ [아직 안 올림]도 1번 미리 보기에서 BGG 번호·파일 검사를 한 번 더 해요. 자세한 이유는 1번에서.');
 }
 

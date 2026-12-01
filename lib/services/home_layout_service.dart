@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:boardpad/l10n/guest_language.dart';
 import 'package:boardpad/models/home_layout.dart';
+import 'package:boardpad/services/companion_settings.dart';
 import 'package:boardpad/services/store_scope.dart';
 
 /// 홈 화면 배치 읽기·저장 (Firestore settings/homeLayout)
@@ -13,6 +14,7 @@ class HomeLayoutService {
       .snapshots()
       .map((snap) {
         StoreTexts.update(snap.data()?['textTranslations']); // 168차: 사장님 글 번역
+        CompanionSettings.update(snap.data()?['companionTools']); // 189차: 게임 진행 도구 보이기 설정
         return HomeLayout.fromMap(snap.data()) ?? HomeLayout.defaults();
       })
       .handleError((_) {});

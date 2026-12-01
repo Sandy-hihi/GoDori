@@ -1239,38 +1239,48 @@ class _StoreHoursWidgetState extends State<StoreHoursWidget> {
             ],
           );
     if (widget.w == 1) {
-      return HomeCard(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(children: [
-              const Icon(Icons.storefront_outlined, size: 20, color: kOrange),
-              const Spacer(),
-              if (open != null)
-                Container(
-                  width: 9,
-                  height: 9,
-                  decoration: BoxDecoration(color: open ? _green : kMuted, shape: BoxShape.circle),
+      // 191차: 가운데 큰 가게 아이콘(영업 중이면 초록 점) + 영업시간 + 전화번호
+      return HomeCenteredTile(
+        icon: Icons.storefront_outlined,
+        iconColor: kOrange,
+        color: const Color(0xFFFFF2E6),
+        badge: open == null
+            ? null
+            : Container(
+                width: 16,
+                height: 16,
+                decoration: BoxDecoration(
+                  color: open ? _green : kMuted,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 2.5),
                 ),
-            ]),
-            if (hours.hasHours)
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const GuestText('영업시간', style: TextStyle(fontSize: 11.5, color: kMuted)),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(hours.rangeText,
-                        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: kInk)),
-                  ),
-                ],
               ),
-            if (phoneRow != null) phoneRow,
+        children: [
+          if (hours.hasHours) ...[
+            const GuestText('영업시간', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: kMuted)),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(hours.rangeText,
+                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: kInk)),
+            ),
           ],
-        ),
+          if (phone.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.call_outlined, size: 15, color: kInk),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(phone, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: kInk)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
       );
     }
     return HomeCard(

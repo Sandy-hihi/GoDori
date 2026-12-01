@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+5
+version: 1.0.0+8
 
 environment:
   sdk: ^3.13.1
@@ -90,6 +90,12 @@ flutter:
   assets:
     - assets/images/
     - assets/sounds/
+    # 189차: 게임 진행 도우미 더빙 음성 (boardpad-app\게임 진행 음성.bat이 채움 — 없는 대사는 기기 음성)
+    - assets/voice/
+    - assets/voice/ko/
+    - assets/voice/en/
+    - assets/voice/zh/
+    - assets/voice/ja/
 
   # 130차: 게임도구 주사위 셰이더 (lib/widgets/tools/dice_roller.dart — 못 불러오면 삼각형 망으로 그림)
   shaders:

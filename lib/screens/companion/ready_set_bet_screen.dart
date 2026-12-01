@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:boardpad/models/companion/ready_set_bet_commentary.dart';
 import 'package:boardpad/models/companion/ready_set_bet_race.dart';
 import 'package:boardpad/widgets/companion/companion_kit.dart';
 import 'package:boardpad/widgets/home/home_theme.dart';
@@ -32,15 +35,14 @@ const Map<RsbColor, Tr> _colorNames = {
   RsbColor.none: Tr('색 없음(7)', 'No color (7)', '无颜色（7）', '色なし（7）'),
 };
 
-/// 소리로 읽을 말 이름 — '2/3'을 분수로 읽지 않게
-String _spoken(int horse) => rsbHorses[horse].label.replaceAll('/', ', ');
-
 class _ReadySetBetScreenState extends State<ReadySetBetScreen> {
   int _raceNo = 1;
   int _redLine = RsbRace.defaultRedLine;
   int _speedMs = 1300;
   late RsbRace _race = RsbRace(redLine: _redLine);
+  RsbCommentator _caster = RsbCommentator();
   RsbRoll? _last;
+  String? _caption; // 189차: 중계 자막
   bool _running = false;
   bool _started = false;
   String? _countdown;
@@ -56,31 +58,44 @@ class _ReadySetBetScreenState extends State<ReadySetBetScreen> {
 
   void _newRace({bool next = false}) {
     _run++;
-    Narrator.instance.stop();
+    Voice.instance.stop();
     setState(() {
       if (next && _raceNo < 4) _raceNo++;
       _race = RsbRace(redLine: _redLine);
+      _caster = RsbCommentator();
       _last = null;
+      _caption = null;
       _running = false;
       _started = false;
       _countdown = null;
     });
   }
 
+  /// 189차: 중계 대사 — 화면 아래 자막 + 소리(더빙 파일 또는 기기 음성)
+  void _say(VoiceLine line, int priority) {
+    if (Voice.instance.offer(line, priority) || priority >= 3) {
+      setState(() => _caption = line.text.text);
+    }
+  }
+
   Future<void> _start() async {
     final id = ++_run;
     setState(() => _started = true);
-    for (final n in const ['3', '2', '1']) {
+    setState(() => _caption = RaceVoice.ready.text.text);
+    await Voice.instance.play(RaceVoice.ready);
+    for (final n in const [RaceVoice.three, RaceVoice.two, RaceVoice.one]) {
       if (!_alive(id)) return;
-      setState(() => _countdown = n);
-      Narrator.instance.shout(n);
+      setState(() => _countdown = n.text.text);
+      unawaited(Voice.instance.play(n));
       await Future.delayed(const Duration(milliseconds: 850));
     }
     if (!_alive(id)) return;
-    const go = Tr('출발!', 'And they\'re off!', '出发！', 'スタート！');
-    setState(() => _countdown = go.text);
-    Narrator.instance.shout(go.text);
-    await Future.delayed(const Duration(milliseconds: 900));
+    setState(() {
+      _countdown = RaceVoice.go.text.text;
+      _caption = RaceVoice.go.text.text;
+    });
+    unawaited(Voice.instance.play(RaceVoice.go, priority: 3));
+    await Future.delayed(const Duration(milliseconds: 1100));
     if (!_alive(id)) return;
     setState(() => _countdown = null);
     _loop(id);
@@ -96,26 +111,29 @@ class _ReadySetBetScreenState extends State<ReadySetBetScreen> {
   Future<void> _loop(int id) async {
     setState(() => _running = true);
     while (_alive(id) && !_race.finished) {
+      final before = List.of(_race.pos);
       final r = _race.roll();
+      final call = _caster.after(before, _race, r);
       setState(() => _last = r);
       if (r.finished) {
-        Narrator.instance.shout(const Tr('{h}번 말 우승!', 'Horse {h} wins!', '{h}号马获胜！', '{h}番の馬が優勝！').fill({'h': _spoken(r.horse)}).text);
+        setState(() => _caption = call.line.text.text);
+        await Voice.instance.play(call.line, priority: call.priority);
+        final second = _caster.secondPlace(_race);
+        if (second != null && _alive(id)) {
+          setState(() => _caption = second.text.text);
+          await Voice.instance.play(second, priority: 5);
+        }
         break;
       }
-      if (r.betsJustClosed) {
-        Narrator.instance.shout(const Tr('베팅 마감!', 'No more bets!', '停止下注！', 'ベット締め切り！').text);
-        await Future.delayed(Duration(milliseconds: _speedMs + 1300));
-        continue;
-      }
-      Narrator.instance.shout(r.bonus > 0
-          ? const Tr('{n}, 보너스!', '{n}, bonus!', '{n}，奖励！', '{n}、ボーナス！').fill({'n': '${r.sum}'}).text
-          : '${r.sum}');
-      await Future.delayed(Duration(milliseconds: _speedMs));
+      _say(call.line, call.priority);
+      // 중요한 중계(선두·마감)가 나오면 조금 더 기다려 대사가 들리게
+      final extra = r.betsJustClosed ? 1300 : (call.priority >= 3 ? 600 : 0);
+      await Future.delayed(Duration(milliseconds: _speedMs + extra));
     }
     if (!_alive(id)) return;
     setState(() => _running = false);
     if (_race.finished) {
-      await Future.delayed(const Duration(milliseconds: 1600));
+      await Future.delayed(const Duration(milliseconds: 900));
       if (_alive(id)) _showResult();
     }
   }
@@ -136,6 +154,25 @@ class _ReadySetBetScreenState extends State<ReadySetBetScreen> {
           Expanded(
             child: Stack(children: [
               Positioned.fill(child: _Track(race: _race, last: _last)),
+              if (_caption != null && _countdown == null)
+                Positioned(
+                  left: 110,
+                  right: 16,
+                  bottom: 12,
+                  child: Center(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 180),
+                      child: Container(
+                        key: ValueKey(_caption),
+                        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
+                        decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.62), borderRadius: BorderRadius.circular(16)),
+                        child: Text(_caption!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: Colors.white)),
+                      ),
+                    ),
+                  ),
+                ),
               if (_countdown != null)
                 Positioned.fill(
                   child: Container(

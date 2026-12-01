@@ -12,22 +12,30 @@ import 'package:flutter/material.dart';
 /// [label]·[hint]  한국어 원문. 손님 화면은 GuestText 가 번역하고(guest_messages.dart),
 ///        관리자 화면은 한국어 그대로 보여 줌.
 class StaffCallReason {
-  const StaffCallReason(this.key, this.label, this.hint, this.icon);
+  const StaffCallReason(this.key, this.label, this.hint, this.icon, {this.guestVisible = true});
 
   final String key;
   final String label;
   final String hint;
   final IconData icon;
+
+  /// 191차: false면 손님 직원 호출 창에는 안 보임 (예전 호출 기록·보안 규칙 때문에 목록에는 남겨 둠)
+  final bool guestVisible;
 }
 
 const List<StaffCallReason> staffCallReasons = [
   StaffCallReason('rule', '게임 설명', '룰을 알려 주세요', Icons.menu_book_rounded),
-  StaffCallReason('swap', '게임 추천·교체', '다른 게임으로 바꾸고 싶어요', Icons.swap_horiz_rounded),
-  StaffCallReason('water', '물·컵', '물이나 컵이 필요해요', Icons.local_drink_rounded),
+  // 191차: '게임 추천·교체' → '게임 추천' (key는 그대로 swap — 예전 호출·보안 규칙과 맞춤)
+  StaffCallReason('swap', '게임 추천', '어떤 게임을 할지 추천해 주세요', Icons.recommend_rounded),
+  // 191차: 물·컵·계산은 손님 창에서 뺌 (사용자 결정 12-01)
+  StaffCallReason('water', '물·컵', '물이나 컵이 필요해요', Icons.local_drink_rounded, guestVisible: false),
   StaffCallReason('clean', '테이블 정리', '자리를 치워 주세요', Icons.cleaning_services_rounded),
-  StaffCallReason('pay', '계산', '계산하고 싶어요', Icons.receipt_long_rounded),
+  StaffCallReason('pay', '계산', '계산하고 싶어요', Icons.receipt_long_rounded, guestVisible: false),
   StaffCallReason('staff', '직원 부르기', '그 밖의 요청이 있어요', Icons.notifications_active_rounded),
 ];
+
+/// 191차: 손님 직원 호출 창에 보이는 사유만
+List<StaffCallReason> get guestStaffCallReasons => [for (final r in staffCallReasons) if (r.guestVisible) r];
 
 /// 저장된 reason 값 → 사유. 예전 호출(사유 없음)이나 모르는 값이면 null → 화면은 그냥 '직원 호출'로 표시
 StaffCallReason? staffCallReasonOf(Object? key) {

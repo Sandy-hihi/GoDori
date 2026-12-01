@@ -70,31 +70,29 @@ class _AvalonScreenState extends State<AvalonScreen> {
     });
   }
 
-  /// 원정 결과·게임 끝을 음성으로 알림
-  void _announce() {
+  /// 원정 결과·게임 끝을 음성으로 알림 (189차: 대사 여러 개를 차례로 — 더빙 파일)
+  Future<void> _announce() async {
     final b = _board;
     if (b.fiveRejects) {
-      Narrator.instance.say(const Tr('원정대가 다섯 번 거부되었어요. 악의 승리입니다!', 'The team was rejected five times. Evil wins!',
-              '队伍被连续否决五次。邪恶方获胜！', 'チームが5回否決されました。悪の勝利です！')
-          .text);
+      await Voice.instance.play(AvalonVoice.fiveRejects);
       return;
     }
     if (b.quests.isEmpty || b.rejects > 0) return;
     final last = b.quests.last;
-    final head = last.success
-        ? const Tr('원정 성공!', 'Quest succeeded!', '任务成功！', 'クエスト成功！')
-        : const Tr('원정 실패!', 'Quest failed!', '任务失败！', 'クエスト失敗！');
-    final fails = const Tr('실패 카드 {n}장.', '{n} fail cards.', '失败卡{n}张。', '失敗カード{n}枚。').fill({'n': '${last.fails}'});
-    var text = '${head.text} ${fails.text}';
-    if (b.evilThree) {
-      text += ' ${const Tr('원정 세 번 실패, 악의 승리입니다!', 'Three quests failed. Evil wins!', '三次任务失败，邪恶方获胜！', 'クエスト3回失敗、悪の勝利です！').text}';
-    } else if (b.goodThree) {
-      text += _hasMerlin
-          ? ' ${const Tr('원정 세 번 성공! 이제 암살자가 멀린을 찾아 지목하세요.', 'Three quests succeeded! Now the Assassin must name Merlin.', '三次任务成功！现在刺客要找出并指认梅林。', 'クエスト3回成功！暗殺者はマーリンを指名してください。').text}'
-          : ' ${const Tr('원정 세 번 성공, 선의 승리입니다!', 'Three quests succeeded. Good wins!', '三次任务成功，正义方获胜！', 'クエスト3回成功、善の勝利です！').text}';
+    final lines = <VoiceLine>[
+      last.success ? AvalonVoice.questSuccess : AvalonVoice.questFail,
+      AvalonVoice.fails(last.fails.clamp(0, 5).toInt()),
+      if (b.evilThree) AvalonVoice.evilThree,
+      if (b.goodThree) _hasMerlin ? AvalonVoice.goodThreeAssassin : AvalonVoice.goodThree,
+    ];
+    final mark = ++_announceRun;
+    for (final l in lines) {
+      if (!mounted || mark != _announceRun) return;
+      await Voice.instance.play(l);
     }
-    Narrator.instance.say(text);
   }
+
+  int _announceRun = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -338,9 +336,8 @@ class _AvalonScreenState extends State<AvalonScreen> {
             color: _evil,
             onTap: () {
               setState(() => _assassinHit = true);
-              Narrator.instance.say(const Tr('암살 성공! 악의 승리입니다!', 'Merlin assassinated! Evil wins!', '刺杀成功！邪恶方获胜！',
-                      '暗殺成功！悪の勝利です！')
-                  .text);
+              _announceRun++;
+              Voice.instance.play(AvalonVoice.assassinHit);
             },
           ),
           BigButton(
@@ -348,9 +345,8 @@ class _AvalonScreenState extends State<AvalonScreen> {
             color: _good,
             onTap: () {
               setState(() => _assassinHit = false);
-              Narrator.instance.say(const Tr('암살 실패! 선의 승리입니다!', 'The Assassin missed! Good wins!', '刺杀失败！正义方获胜！',
-                      '暗殺失敗！善の勝利です！')
-                  .text);
+              _announceRun++;
+              Voice.instance.play(AvalonVoice.assassinMiss);
             },
           ),
         ]),
@@ -394,9 +390,8 @@ class _AvalonScreenState extends State<AvalonScreen> {
           onTap: () {
             _push(b.reject());
             if (_board.rejects < 5) {
-              Narrator.instance.say(const Tr('거부되었어요. 대표가 다음 사람으로 넘어가요.', 'Rejected. Leadership passes to the next player.',
-                      '被否决。队长交给下一个人。', '否決されました。リーダーは次の人に移ります。')
-                  .text);
+              _announceRun++;
+              Voice.instance.play(AvalonVoice.rejected);
             }
           },
         ),

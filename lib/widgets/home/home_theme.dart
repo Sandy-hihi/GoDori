@@ -138,31 +138,85 @@ class HomeShortcutTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 191차: 아이콘을 가운데 크게 (왼쪽 위 작은 아이콘 + 빈 흰 바탕이 허전해 보여서)
+    return HomeCenteredTile(
+      icon: icon,
+      iconColor: iconColor,
+      circleColor: iconBg == kBg ? iconColor.withValues(alpha: 0.12) : iconBg,
+      color: color,
+      onTap: onTap,
+      children: [
+        GuestText(label,
+            maxLines: 1,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: textColor)),
+        if (sub != null)
+          GuestText(sub!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12.5, color: textColor.withValues(alpha: 0.65))),
+      ],
+    );
+  }
+}
+
+/// 1×1 타일: 가운데 큰 아이콘 동그라미 + 아래 글 (191차 — 이용안내·게임도구·시계·영업시간 등)
+/// 칸이 작으면 내용 전체를 같이 줄여서 넘치지 않게 함
+class HomeCenteredTile extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final Color circleColor;
+  final Color color;
+  final Widget? badge; // 동그라미 오른쪽 위 작은 표시 (영업 중 점 등)
+  final List<Widget> children;
+  final VoidCallback? onTap;
+
+  const HomeCenteredTile({
+    super.key,
+    required this.icon,
+    required this.children,
+    this.iconColor = kInk,
+    this.circleColor = Colors.white,
+    this.color = Colors.white,
+    this.badge,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
     return HomeCard(
       color: color,
       onTap: onTap,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(color: iconBg, borderRadius: BorderRadius.circular(13)),
-            child: Icon(icon, color: iconColor, size: 22),
+      padding: const EdgeInsets.all(14),
+      child: LayoutBuilder(
+        builder: (context, c) => Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: SizedBox(
+              width: c.maxWidth.isFinite ? c.maxWidth : 200,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Container(
+                        width: 64,
+                        height: 64,
+                        decoration: BoxDecoration(color: circleColor, shape: BoxShape.circle),
+                        child: Icon(icon, color: iconColor, size: 34),
+                      ),
+                      if (badge != null) Positioned(right: 0, top: 2, child: badge!),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  ...children,
+                ],
+              ),
+            ),
           ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              GuestText(label, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: textColor)),
-              if (sub != null)
-                GuestText(sub!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: textColor.withValues(alpha: 0.65))),
-            ],
-          ),
-        ],
+        ),
       ),
     );
   }

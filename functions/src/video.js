@@ -32,6 +32,14 @@
 //   play-url 응답에 chapters를 같이 줌 (따로 읽기 없음)
 // 166차: 시간 순서가 뒤바뀐 목차는 정렬하지 않고 거절. 저장 시각 chaptersAt(영상 uploadedAt보다 이르면 '예전 영상 기준일 수 있음')
 //
+// 186차 외국어 자막(WebVTT, en·zh·ja): 영상에 박힌 한국어 자막의 번역 — tools/rule_video_subtitles.mjs가 만든 .vtt
+//   파일 키 <영상 폴더>/<시각>_sub_<언어>.vtt (영상과 같은 폴더 — 매장 rule-videos/<매장>/<게임>/, 공용 rule-videos/_shared/<BGG>/)
+//   기록은 작게 subs: { base, at, langs: ['en','zh','ja'], cues: { en: 줄 수 } } (키는 base + at + '_sub_' + 언어 + '.vtt')
+//     — 공용 기록 shared/ruleVideos는 패드가 하루 1번 통째로 읽는 문서라 키를 언어마다 따로 적지 않음
+//   POST /api/video/subtitles (관리자) { gameId, subs: { en: 'WEBVTT…', zh, ja } } · POST /api/ops/shared-video/subtitles (운영자) { bggId, subs }
+//     보낸 언어들로 통째로 바꿈(빠진 언어는 지움, subs가 비면 자막 전부 지움). 서버가 R2에 직접 올림(작은 글 파일이라)
+//   play-url 응답에 subtitles: { en: 주소, zh, ja } (따로 읽기 없음). 영상을 다 지우면 자막도 지움
+//
 // 영상 규격(41차): 1080p 30fps H.264 + AAC, MP4. 720p 파일은 선택(있으면 패드가 버퍼링 때 720p로 바꿔 틂).
 // R2 설정이 없으면(아직 Cloudflare 연결 전) 모든 영상 API가 503 R2_NOT_CONNECTED.
 
@@ -51,6 +59,9 @@ const INTRO_SLACK_SEC = 0.5; // 인코딩하면 길이가 조금씩 달라져서
 const MAX_CHAPTERS = 30;
 const CHAPTER_TITLE_MAX = 40;
 const CHAPTER_LANGS = [['en', 'en'], ['zh', 'zh-CN'], ['ja', 'ja']]; // translate.js LANGS와 같게
+const SUB_LANGS = ['en', 'zh', 'ja']; // 186차 외국어 자막
+const SUB_MAX_BYTES = 256 * 1024; // 자막 하나 보통 5~20KB
+const SUB_TYPE = 'text/vtt; charset=utf-8';
 
 function fmtSec(sec) {
   const s = Math.floor(sec);
@@ -119,6 +130,33 @@ function cleanChapters(v, durationSec) {
     out.push({ t: rt, title });
   }
   return out;
+}
+
+// 186차: WebVTT 글 검사 → { text, cues } (BOM·CRLF 정리). durationSec가 있으면 자막이 영상보다 2초 넘게 길면 거절
+function cleanVtt(v, durationSec, lang) {
+  const name = { en: '영어', zh: '중국어', ja: '일본어' }[lang] || lang;
+  if (typeof v !== 'string') throw httpError(400, 'INVALID_SUBTITLE', `${name} 자막이 글이 아니에요.`);
+  let t = v.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  if (Buffer.byteLength(t, 'utf8') > SUB_MAX_BYTES) throw httpError(413, 'SUBTITLE_TOO_LARGE', `${name} 자막 파일이 너무 커요.`);
+  if (!/^WEBVTT(?:[ \t][^\n]*)?(?:\n|$)/.test(t)) throw httpError(400, 'NOT_VTT', `${name} 자막이 WebVTT 형식이 아니에요.`);
+  if (t.includes('\u0000')) throw httpError(400, 'INVALID_SUBTITLE', `${name} 자막에 이상한 글자가 있어요.`);
+  const re = /(?:(\d+):)?(\d{2}):(\d{2})\.(\d{3})[ \t]+-->[ \t]+(?:(\d+):)?(\d{2}):(\d{2})\.(\d{3})/g;
+  const sec = (h, m, s, ms) => Number(h || 0) * 3600 + Number(m) * 60 + Number(s) + Number(ms) / 1000;
+  let cues = 0;
+  let maxEnd = 0;
+  for (let m = re.exec(t); m; m = re.exec(t)) {
+    const a = sec(m[1], m[2], m[3], m[4]);
+    const b = sec(m[5], m[6], m[7], m[8]);
+    if (b < a) throw httpError(400, 'INVALID_SUBTITLE', `${name} 자막 ${cues + 1}번째 줄: 끝 시간이 시작보다 빨라요.`);
+    cues++;
+    maxEnd = Math.max(maxEnd, b);
+  }
+  if (!cues) throw httpError(400, 'EMPTY_SUBTITLE', `${name} 자막에 자막 줄이 없어요.`);
+  if (durationSec && maxEnd > durationSec + 2) {
+    throw httpError(400, 'SUBTITLE_TOO_LONG', `${name} 자막(${fmtSec(maxEnd)})이 영상 길이(${fmtSec(durationSec)})보다 길어요. 영상 버전이 맞는지 확인해 주세요.`);
+  }
+  if (!t.endsWith('\n')) t += '\n';
+  return { text: t, cues };
 }
 
 const num = (v, max) => {
@@ -265,6 +303,11 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
       }
       if (key) await storage.remove(key).catch((e) => console.warn('[영상] 파일 삭제 실패', key, e && e.message));
     }
+    // 186차: 영상을 다 지우면 자막도
+    if (game && rv.subs && !QUALITIES.some((q) => rv[`q${q}`] && !fields.includes(`q${q}`))) {
+      await games.setRuleVideo(storeId, gameId, 'subs', null);
+      await removeSubFiles(rv.subs);
+    }
     // 157차: 영상을 다 지우면 목차도
     if (game && rv.chapters && !QUALITIES.some((q) => rv[`q${q}`] && !fields.includes(`q${q}`))) {
       await games.setRuleVideo(storeId, gameId, 'chapters', null);
@@ -296,6 +339,9 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
     // 157차: 목차 (재생바 표시) — 영상 기록에 같이 있어서 따로 안 읽음
     const ch = chaptersOut(rv.chapters);
     if (ch.length) out.chapters = ch;
+    // 186차: 외국어 자막 주소 (영상 기록에 같이 있어서 따로 안 읽음)
+    const su = subUrls(rv.subs);
+    if (su) out.subtitles = su;
     // 146차: 매장 인트로 영상 (있으면 패드가 룰 영상 앞에 틂). 기록을 못 읽어도 룰 영상은 그대로
     let introBytes = 0;
     if (intros) {
@@ -454,6 +500,8 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
       if (entry[f]) await shared.set(bggId, f, null);
       if (key) await storage.remove(key).catch((e) => console.warn('[공용 영상] 파일 삭제 실패', key, e && e.message));
     }
+    // 186차: 영상이 다 없어지면(기록도 같이 없어짐) 자막 파일도 지움
+    if (entry.subs && !QUALITIES.some((q) => entry[`q${q}`] && !fields.includes(`q${q}`))) await removeSubFiles(entry.subs);
     return { ok: true };
   }
 
@@ -480,6 +528,8 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
         const at = iso(e.chaptersAt); // 166차
         item.chaptersAt = at ? at.toISOString() : null;
       }
+      const si = subsInfo(e && e.subs); // 186차
+      if (si) item.subtitles = si;
       if (item.q1080 || item.q720) out.push(item);
     }
     out.sort((a, b) => a.title.localeCompare(b.title) || a.bggId.localeCompare(b.bggId));
@@ -586,6 +636,10 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
             await stats.recordRemove(storeId, Number(rv[f].sizeBytes || 0)).catch((e) => console.warn('[영상] 용량 기록 실패', e && e.message));
           }
         }
+        if (subKeys(rv.subs).length) { // 186차: 자막도 같이 (파일은 그대로 — 기록의 base가 매장 폴더를 가리킴)
+          await shared.set(bggId, 'subs', rv.subs);
+          await games.setRuleVideo(storeId, g.id, 'subs', null);
+        }
         if (Array.isArray(rv.chapters) && rv.chapters.length) { // 157차: 목차도 같이
           await shared.set(bggId, 'chapters', rv.chapters);
           if (rv.chaptersAt) await shared.set(bggId, 'chaptersAt', rv.chaptersAt);
@@ -598,8 +652,93 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
     return { dryRun, storeId, moved, skipped };
   }
 
+  // ── 186차 외국어 자막 ──
+
+  // 기록 → [[언어, 키]] (모양이 이상하면 빈 목록)
+  function subKeys(subs) {
+    if (!subs || typeof subs.base !== 'string' || !subs.base.startsWith(KEY_PREFIX) || !subs.base.endsWith('/')) return [];
+    const at = Number(subs.at);
+    if (!Number.isFinite(at) || at <= 0) return [];
+    const langs = Array.isArray(subs.langs) ? subs.langs.filter((l) => SUB_LANGS.includes(l)) : [];
+    return langs.map((l) => [l, `${subs.base}${at}_sub_${l}.vtt`]);
+  }
+  function subUrls(subs) {
+    const keys = subKeys(subs);
+    if (!keys.length || !storage) return null;
+    const out = {};
+    for (const [l, key] of keys) out[l] = storage.downloadUrl(key, PLAY_EXPIRES);
+    return out;
+  }
+  function subsInfo(subs) {
+    const keys = subKeys(subs);
+    if (!keys.length) return null;
+    return { langs: keys.map(([l]) => l), cues: (subs.cues && typeof subs.cues === 'object') ? subs.cues : {},
+      uploadedAt: new Date(Number(subs.at)).toISOString() };
+  }
+  async function removeSubFiles(subs, keep = null) {
+    const keepSet = new Set(subKeys(keep).map(([, k]) => k));
+    for (const [, key] of subKeys(subs)) {
+      if (keepSet.has(key) || !storage) continue;
+      await storage.remove(key).catch((e) => console.warn('[자막] 파일 삭제 실패', key, e && e.message));
+    }
+  }
+  // { subs: { en, zh, ja } } → 새 기록(없으면 null). 파일은 R2에 직접 올림
+  async function putSubs(base, body, durationSec) {
+    needStorage();
+    if (typeof storage.put !== 'function') throw httpError(503, 'R2_NOT_CONNECTED', '영상 저장소가 자막 올리기를 지원하지 않아요.');
+    const input = body && body.subs && typeof body.subs === 'object' ? body.subs : {};
+    const unknown = Object.keys(input).filter((k) => !SUB_LANGS.includes(k));
+    if (unknown.length) throw httpError(400, 'INVALID_LANG', `자막 언어는 ${SUB_LANGS.join('·')}만 돼요. (${unknown.join(', ')})`);
+    const clean = {};
+    for (const l of SUB_LANGS) {
+      const v = input[l];
+      if (v == null || v === '') continue;
+      clean[l] = cleanVtt(v, durationSec, l);
+    }
+    const langs = Object.keys(clean);
+    if (!langs.length) return null;
+    const at = now();
+    const done = [];
+    try {
+      for (const l of langs) {
+        const key = `${base}${at}_sub_${l}.vtt`;
+        await storage.put(key, clean[l].text, SUB_TYPE);
+        done.push(key);
+      }
+    } catch (e) {
+      for (const k of done) await storage.remove(k).catch(() => {});
+      throw httpError(502, 'SUBTITLE_UPLOAD_FAILED', '자막을 저장소에 올리지 못했어요. 다시 시도해 주세요.');
+    }
+    return { base, at, langs, cues: Object.fromEntries(langs.map((l) => [l, clean[l].cues])) };
+  }
+
+  // 매장 영상 자막 (관리자) { gameId, subs }
+  async function setSubtitles(body, storeId) {
+    needStore(storeId);
+    const gameId = cleanGameId(body.gameId);
+    const game = await needGame(storeId, gameId);
+    const rv = game.ruleVideo || {};
+    if (!rv.q1080 && !rv.q720) throw httpError(404, 'NO_VIDEO', '매장 룰 영상을 먼저 올려 주세요.');
+    const subs = await putSubs(`${KEY_PREFIX}${storeId}/${gameId}/`, body, durationOf(rv));
+    await games.setRuleVideo(storeId, gameId, 'subs', subs);
+    await removeSubFiles(rv.subs, subs);
+    return { subtitles: subsInfo(subs) };
+  }
+
+  // 공용 영상 자막 (운영자) { bggId, subs }
+  async function sharedSubtitles(body) {
+    needShared();
+    const bggId = cleanBggId(body.bggId);
+    const entry = await shared.get(bggId);
+    if (!entry || (!entry.q1080 && !entry.q720)) throw httpError(404, 'NO_VIDEO', '이 BGG 번호의 공용 영상이 없어요.');
+    const subs = await putSubs(`${SHARED_PREFIX}${bggId}/`, body, durationOf(entry));
+    await shared.set(bggId, 'subs', subs);
+    await removeSubFiles(entry.subs, subs);
+    return { subtitles: subsInfo(subs) };
+  }
+
   return { uploadUrl, confirm, remove, playUrl, sharedUploadUrl, sharedConfirm, sharedRemove, sharedList, moveStoreToShared,
-    introUploadUrl, introConfirm, introRemove, introList, setChapters, sharedChapters };
+    introUploadUrl, introConfirm, introRemove, introList, setChapters, sharedChapters, setSubtitles, sharedSubtitles };
 }
 
 // 메모리 인트로 기록 (테스트·로컬 개발용) — Firestore 쪽은 index.js createIntroVideos
@@ -631,4 +770,4 @@ function createMemorySharedVideos() {
   };
 }
 
-module.exports = { createVideoApi, cleanChapters, MAX_CHAPTERS, createMemorySharedVideos, createMemoryIntroVideos, INTRO_PREFIX, INTRO_MAX_BYTES, MAX_BYTES, PLAY_EXPIRES, UPLOAD_EXPIRES, SHARED_PREFIX };
+module.exports = { createVideoApi, cleanChapters, cleanVtt, SUB_LANGS, MAX_CHAPTERS, createMemorySharedVideos, createMemoryIntroVideos, INTRO_PREFIX, INTRO_MAX_BYTES, MAX_BYTES, PLAY_EXPIRES, UPLOAD_EXPIRES, SHARED_PREFIX };

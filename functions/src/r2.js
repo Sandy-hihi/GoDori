@@ -107,6 +107,13 @@ function createR2Storage({ accountId, bucket, accessKeyId, secretAccessKey, fetc
       if (!res.ok) throw new Error(`R2 GET ${res.status}`);
       return Buffer.from(await res.arrayBuffer()).subarray(0, n);
     },
+    /** 186차: 작은 파일(자막 등)을 서버가 직접 올림 */
+    async put(key, body, contentType) {
+      const res = await fetchImpl(sign('PUT', key, 60, { 'content-type': contentType }), {
+        method: 'PUT', headers: { 'content-type': contentType }, body,
+      });
+      if (!res.ok) throw new Error(`R2 PUT ${res.status}`);
+    },
     /** 파일 지우기 (없어도 성공) */
     async remove(key) {
       const res = await fetchImpl(sign('DELETE', key, 60), { method: 'DELETE' });

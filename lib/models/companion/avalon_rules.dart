@@ -1,4 +1,5 @@
-import 'package:boardpad/widgets/companion/companion_kit.dart';
+import 'package:boardpad/models/companion/tr.dart';
+import 'package:boardpad/models/companion/voice_lines.dart';
 
 /// 173차: 레지스탕스 아발론 진행자 — 인원별 규칙 + 밤 대본
 /// (화면: lib/screens/companion/avalon_screen.dart, 테스트: test/companion_rules_test.dart)
@@ -63,7 +64,7 @@ class AvalonRules {
   /// 카드 나누기 안내: 선 n장(특수 역할 포함) · 악 m장
   static (int good, int evil) cardCounts(int players) => (goodCount(players), evilCount(players));
 
-  /// 밤 대본 — 공식 대본 순서(악끼리 확인 → 멀린 → 퍼시벌)
+  /// 밤 대본 — 공식 대본 순서(악끼리 확인 → 멀린 → 퍼시벌). 대사는 voice_lines.dart AvalonVoice
   static List<ScriptLine> nightScript(Set<AvalonRole> roles, {int look = 5}) {
     final merlin = roles.contains(AvalonRole.merlin);
     final percival = roles.contains(AvalonRole.percival) && merlin;
@@ -71,73 +72,20 @@ class AvalonRules {
     final mordred = roles.contains(AvalonRole.mordred);
     final oberon = roles.contains(AvalonRole.oberon);
     return [
-      const ScriptLine(
-        Tr('모두 눈을 감고, 주먹 쥔 손을 테이블 앞으로 내밀어 주세요.', 'Everyone, close your eyes and put your fist out in front of you.',
-            '所有人闭上眼睛，把握拳的手伸到桌前。', '全員目を閉じて、握りこぶしをテーブルの前に出してください。'),
-        pause: 3,
-      ),
-      ScriptLine(
-        oberon
-            ? const Tr('오베론을 뺀 악의 하수인들은 눈을 뜨고 서로를 확인하세요.',
-                'Minions of Mordred, except Oberon, open your eyes and look at each other.', '除奥伯伦外的莫德雷德爪牙，睁开眼睛互相确认。',
-                'オベロン以外のモードレッドの手下は、目を開けてお互いを確認してください。')
-            : const Tr('악의 하수인들은 눈을 뜨고 서로를 확인하세요.', 'Minions of Mordred, open your eyes and look at each other.',
-                '莫德雷德的爪牙，睁开眼睛互相确认。', 'モードレッドの手下は、目を開けてお互いを確認してください。'),
-        pause: look,
-        countdown: true,
-      ),
-      const ScriptLine(
-        Tr('악의 하수인들은 눈을 감으세요.', 'Minions of Mordred, close your eyes.', '莫德雷德的爪牙，闭上眼睛。',
-            'モードレッドの手下は目を閉じてください。'),
-      ),
+      const ScriptLine(AvalonVoice.closeEyes, pause: 3),
+      ScriptLine(oberon ? AvalonVoice.evilOpenNoOberon : AvalonVoice.evilOpen, pause: look, countdown: true),
+      const ScriptLine(AvalonVoice.evilClose),
       if (merlin) ...[
-        ScriptLine(
-          mordred
-              ? const Tr('모드레드를 뺀 악의 하수인들은 엄지손가락을 세워 주세요.',
-                  'Minions of Mordred, except Mordred himself, raise your thumb.', '除莫德雷德本人外的爪牙，竖起大拇指。',
-                  'モードレッド本人以外の手下は、親指を立ててください。')
-              : const Tr('악의 하수인들은 엄지손가락을 세워 주세요.', 'Minions of Mordred, raise your thumb.', '莫德雷德的爪牙，竖起大拇指。',
-                  'モードレッドの手下は、親指を立ててください。'),
-          pause: 1,
-        ),
-        ScriptLine(
-          const Tr('멀린은 눈을 뜨고 악의 하수인들을 확인하세요.', 'Merlin, open your eyes and see the agents of evil.',
-              '梅林，睁开眼睛确认邪恶方。', 'マーリンは目を開けて、悪の手下を確認してください。'),
-          pause: look,
-          countdown: true,
-        ),
-        const ScriptLine(
-          Tr('멀린은 눈을 감고, 악의 하수인들은 엄지손가락을 내려 주세요.', 'Merlin, close your eyes. Minions, put your thumbs down.',
-              '梅林闭上眼睛，爪牙放下大拇指。', 'マーリンは目を閉じて、手下は親指を下ろしてください。'),
-        ),
+        ScriptLine(mordred ? AvalonVoice.thumbNoMordred : AvalonVoice.thumb, pause: 1),
+        ScriptLine(AvalonVoice.merlinOpen, pause: look, countdown: true),
+        const ScriptLine(AvalonVoice.merlinClose),
       ],
       if (percival) ...[
-        ScriptLine(
-          morgana
-              ? const Tr('멀린과 모르가나는 엄지손가락을 세워 주세요.', 'Merlin and Morgana, raise your thumb.', '梅林和莫甘娜，竖起大拇指。',
-                  'マーリンとモルガナは、親指を立ててください。')
-              : const Tr('멀린은 엄지손가락을 세워 주세요.', 'Merlin, raise your thumb.', '梅林，竖起大拇指。', 'マーリンは親指を立ててください。'),
-          pause: 1,
-        ),
-        ScriptLine(
-          morgana
-              ? const Tr('퍼시벌은 눈을 뜨고 멀린과 모르가나를 확인하세요.', 'Percival, open your eyes and see Merlin and Morgana.',
-                  '派西维尔，睁开眼睛确认梅林和莫甘娜。', 'パーシヴァルは目を開けて、マーリンとモルガナを確認してください。')
-              : const Tr('퍼시벌은 눈을 뜨고 멀린을 확인하세요.', 'Percival, open your eyes and see Merlin.', '派西维尔，睁开眼睛确认梅林。',
-                  'パーシヴァルは目を開けて、マーリンを確認してください。'),
-          pause: look,
-          countdown: true,
-        ),
-        const ScriptLine(
-          Tr('퍼시벌은 눈을 감고, 엄지손가락을 내려 주세요.', 'Percival, close your eyes. Thumbs down.', '派西维尔闭上眼睛，放下大拇指。',
-              'パーシヴァルは目を閉じて、親指を下ろしてください。'),
-        ),
+        ScriptLine(morgana ? AvalonVoice.merlinMorganaThumb : AvalonVoice.merlinThumb, pause: 1),
+        ScriptLine(morgana ? AvalonVoice.percivalOpenMorgana : AvalonVoice.percivalOpen, pause: look, countdown: true),
+        const ScriptLine(AvalonVoice.percivalClose),
       ],
-      const ScriptLine(
-        Tr('모두 손을 내리고 눈을 뜨세요. 첫 원정을 시작합니다!', 'Everyone, hands down and open your eyes. The first quest begins!',
-            '所有人放下手，睁开眼睛。第一次任务开始！', '全員手を下ろして目を開けてください。最初のクエストを始めます！'),
-        pause: 0,
-      ),
+      const ScriptLine(AvalonVoice.nightEnd, pause: 0),
     ];
   }
 }

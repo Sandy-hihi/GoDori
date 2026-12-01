@@ -65,6 +65,7 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
   String _searchQuery = '';
   String _genreFilter = '전체';
   bool _pickedOnly = false;
+  String? _videoFilter; // 191차: null 전체 · 'has' 설명 영상 있음(매장·공용) · 'none' 없음
   int _currentPage = 1;
 
   // 장르
@@ -177,6 +178,19 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
       );
 
   // 107차: 장르 = 왼쪽 세로 목록(게임 수) — 장르가 많아도 아래로 스크롤. 좁은 화면은 드롭다운
+  // 191차: 패드에서 앱 안으로 틀 설명 영상이 있는지 — 매장 영상(R2·예전 방식) 또는 공용 룰 영상(운영자, BGG 번호). 유튜브 링크는 뺌
+  bool _hasRuleVideo(Map<String, dynamic> g) {
+    if (RuleVideoService.hasVideo(g)) return true;
+    if ((g['ruleVideoUrl'] ?? '').toString().isNotEmpty) return true;
+    final geekId = (g['geekId'] ?? '').toString();
+    return geekId.isNotEmpty && _sharedVideos.containsKey(geekId);
+  }
+
+  void _setVideoFilter(String? v) => setState(() {
+        _videoFilter = _videoFilter == v ? null : v;
+        _currentPage = 1;
+      });
+
   int _genreCount(String g, Map<String, int> counts, int total) => g == '전체' ? total : (counts[g] ?? 0);
 
   Widget _genreTile(String label, int n, bool on, VoidCallback onTap) {
@@ -206,7 +220,7 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
     );
   }
 
-  Widget _genrePanel(List<String> genres, Map<String, int> counts, int total, int pickN) {
+  Widget _genrePanel(List<String> genres, Map<String, int> counts, int total, int pickN, int videoN) {
     return Container(
       width: 210,
       decoration: BoxDecoration(
@@ -228,12 +242,15 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                 _pickedOnly = !_pickedOnly;
                 _currentPage = 1;
               })),
+          // 191차: 설명 영상 있는/없는 게임만
+          _genreTile('▶ 설명 영상 있음', videoN, _videoFilter == 'has', () => _setVideoFilter('has')),
+          _genreTile('설명 영상 없음', total - videoN, _videoFilter == 'none', () => _setVideoFilter('none')),
         ],
       ),
     );
   }
 
-  Widget _genreDropdown(List<String> genres, Map<String, int> counts, int total) {
+  Widget _genreDropdown(List<String> genres, Map<String, int> counts, int total, int videoN) {
     return Row(children: [
       Expanded(
         child: Container(
@@ -266,6 +283,12 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
           _pickedOnly = v;
           _currentPage = 1;
         }),
+      ),
+      const SizedBox(width: 8),
+      FilterChip(
+        label: Text('▶ 설명 영상 $videoN'),
+        selected: _videoFilter == 'has',
+        onSelected: (_) => _setVideoFilter('has'),
       ),
     ]);
   }
@@ -1502,6 +1525,7 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
       if (q.isNotEmpty && !title.contains(q) && !bggName.contains(q)) return false;
       if (_genreFilter != '전체' && !gameGenres(g).contains(_genreFilter)) return false;
       if (_pickedOnly && g['isRecommended'] != true) return false;
+      if (_videoFilter != null && _hasRuleVideo(g) != (_videoFilter == 'has')) return false;
       return true;
     }).toList();
 
@@ -1746,11 +1770,13 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                         // 장르별 게임 수 — 장르 목록에 없는 장르(게임에만 있음)는 뒤에 가나다순
                         final counts = <String, int>{};
                         var pickN = 0;
+                        var videoN = 0; // 191차
                         for (final d in all) {
                           for (final g in gameGenres(d.data())) {
                             counts[g] = (counts[g] ?? 0) + 1;
                           }
                           if (d.data()['isRecommended'] == true) pickN++;
+                          if (_hasRuleVideo(d.data())) videoN++;
                         }
                         final extra = counts.keys.where((g) => g.isNotEmpty && !_genreList.contains(g)).toList()..sort();
                         final genres = ['전체', ..._genreList, ...extra];
@@ -1760,7 +1786,7 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                           return Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              _genreDropdown(genres, counts, all.length),
+                              _genreDropdown(genres, counts, all.length, videoN),
                               const SizedBox(height: 12),
                               Expanded(child: _buildListCard(all)),
                             ],
@@ -1769,7 +1795,7 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                         return Row(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            _genrePanel(genres, counts, all.length, pickN),
+                            _genrePanel(genres, counts, all.length, pickN, videoN),
                             const SizedBox(width: 16),
                             Expanded(child: _buildListCard(all)),
                           ],

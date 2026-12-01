@@ -404,10 +404,12 @@ class _GameListScreenState extends State<GameListScreen> {
                     Wrap(spacing: 8, runSpacing: 8, children: chips),
                   ]),
                 );
-            Widget chip(String label, bool selected, VoidCallback onTap) => _PanelChip(label: label, selected: selected, onTap: onTap);
-            List<Widget> choices(String? current, List<String> items, void Function(String?) set) => [
+            Widget chip(String label, bool selected, VoidCallback onTap, {Color? color}) =>
+                _PanelChip(label: label, selected: selected, onTap: onTap, color: color);
+            List<Widget> choices(String? current, List<String> items, void Function(String?) set, {Color? Function(String)? colorOf}) => [
                   chip('전체', current == null, () => change(() => set(null))),
-                  for (final it in items) chip(it, current == it, () => change(() => set(current == it ? null : it))),
+                  for (final it in items)
+                    chip(it, current == it, () => change(() => set(current == it ? null : it)), color: colorOf?.call(it)),
                 ];
 
             final count = _lastGames == null ? null : _countWith(_lastGames!);
@@ -461,7 +463,8 @@ class _GameListScreenState extends State<GameListScreen> {
                               choices(selectedPlayers, playerOptions, (v) => selectedPlayers = v)),
                           section('소요시간', Icons.schedule, choices(selectedTime, timeOptions, (v) => selectedTime = v)),
                           section('난이도', Icons.signal_cellular_alt,
-                              choices(selectedDifficulty, difficultyOptions, (v) => selectedDifficulty = v)),
+                              choices(selectedDifficulty, difficultyOptions, (v) => selectedDifficulty = v,
+                                  colorOf: difficultyColor)), // 난이도 스티커 색
                           section('장르', Icons.tag, [
                             chip('# 모든 장르', selectedGenre == '전체', () => change(() => selectedGenre = '전체')),
                             for (final g in _genreList)
@@ -1306,22 +1309,40 @@ class _PanelChip extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
-  const _PanelChip({required this.label, required this.selected, required this.onTap});
+  /// 난이도처럼 정해진 색이 있는 칸 — 안 골랐을 때 색 점·테두리, 고르면 그 색으로 채움
+  final Color? color;
+  const _PanelChip({required this.label, required this.selected, required this.onTap, this.color});
 
   @override
   Widget build(BuildContext context) {
+    final c = color;
+    final fill = selected ? (c ?? kInk) : Colors.white;
+    final border = selected ? (c ?? kInk) : (c == null ? kLine : c.withValues(alpha: 0.45));
     return Material(
-      color: selected ? kInk : Colors.white,
-      shape: StadiumBorder(side: BorderSide(color: selected ? kInk : kLine)),
+      color: fill,
+      shape: StadiumBorder(side: BorderSide(color: border, width: c != null && !selected ? 1.5 : 1)),
       child: InkWell(
         customBorder: const StadiumBorder(),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-          child: GuestText(
-            label,
-            style: TextStyle(fontSize: 16, fontWeight: selected ? FontWeight.w800 : FontWeight.w600, color: selected ? Colors.white : kBody),
-          ),
+          padding: EdgeInsets.fromLTRB(c == null ? 18 : 14, 12, 18, 12),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (c != null) ...[
+              Container(
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: selected ? Colors.white : c,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
+            GuestText(
+              label,
+              style: TextStyle(fontSize: 16, fontWeight: selected ? FontWeight.w800 : FontWeight.w600, color: selected ? Colors.white : kBody),
+            ),
+          ]),
         ),
       ),
     );

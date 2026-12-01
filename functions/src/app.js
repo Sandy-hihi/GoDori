@@ -575,6 +575,7 @@ function createHandler({
       'POST /api/ops/shared-video/delete': 'sharedRemove',
       'POST /api/ops/shared-video/move-store': 'moveStoreToShared', // 93차: 매장 영상 → 공용 { storeId, dryRun }
       'POST /api/ops/shared-video/chapters': 'sharedChapters', // 157차: 목차 { bggId, chapters }
+      'POST /api/ops/shared-video/subtitles': 'sharedSubtitles', // 186차: 외국어 자막 { bggId, subs: { en, zh, ja } }
     };
     const sharedFn = sharedRoutes[`${req.method} ${path}`];
     if (sharedFn) {
@@ -688,6 +689,7 @@ function createHandler({
       '/api/video/confirm': 'confirm',
       '/api/video/delete': 'remove',
       '/api/video/chapters': 'setChapters', // 157차: 매장 영상 목차 { gameId, chapters }
+      '/api/video/subtitles': 'setSubtitles', // 186차: 매장 영상 외국어 자막 { gameId, subs }
     };
     if (routes[path] && req.method === 'POST') {
       const user = await requireAdmin(req);

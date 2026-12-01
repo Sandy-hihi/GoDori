@@ -1,6 +1,11 @@
 import 'package:boardpad/models/companion/avalon_rules.dart';
 import 'package:boardpad/models/companion/cheese_thief_rules.dart';
+import 'dart:math';
+
+import 'package:boardpad/models/companion/companion_registry.dart';
+import 'package:boardpad/models/companion/ready_set_bet_commentary.dart';
 import 'package:boardpad/models/companion/ready_set_bet_race.dart';
+import 'package:boardpad/models/companion/voice_lines.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // 173차: 게임 진행 도우미 규칙 (아발론 · 누가 치즈를 훔쳤을까 · 레디 셋 벳)
@@ -135,6 +140,119 @@ void main() {
       expect(s.thirdGap, 1);
       expect(s.winnerColor, RsbColor.blue);
       expect(s.allMovedSix, isTrue);
+    });
+  });
+
+  // 189차: 더빙 대사 · 경마 중계 · 매장별 보이기
+  group('대사 목록', () {
+    test('이름표가 겹치지 않고 네 언어 모두 있음', () {
+      final all = allVoiceLines();
+      expect(all.map((l) => l.id).toSet().length, all.length);
+      for (final l in all) {
+        for (final lang in ['ko', 'en', 'zh', 'ja']) {
+          expect(l.text.toJson()[lang]!.trim(), isNotEmpty, reason: '${l.id} $lang');
+          expect(l.spoken.toJson()[lang]!.contains('{'), isFalse, reason: '${l.id} $lang');
+        }
+        expect(l.spoken.ko.contains('/'), isFalse, reason: l.id); // '2/3'은 '2, 3'으로 읽음
+      }
+    });
+
+    test('밤 대본의 모든 줄이 대사 목록에 있음 (더빙 빠짐 없음)', () {
+      final ids = allVoiceLines().map((l) => l.id).toSet();
+      final roles = AvalonRole.values;
+      for (var mask = 0; mask < 1 << roles.length; mask++) {
+        final set = {for (var i = 0; i < roles.length; i++) if (mask & (1 << i) != 0) roles[i]};
+        for (final l in AvalonRules.nightScript(set)) {
+          expect(ids, contains(l.line.id));
+        }
+      }
+      for (var p = 4; p <= 8; p++) {
+        for (final l in CheeseThiefRules.nightScript(p)) {
+          expect(ids, contains(l.line.id));
+        }
+      }
+      for (var n = 0; n <= 5; n++) {
+        expect(ids, contains(AvalonVoice.fails(n).id));
+      }
+    });
+
+    test('말 이름: 화면은 2/3, 읽기는 2, 3', () {
+      final l = RaceVoice.horse('lead', 0);
+      expect(l.id, 'rsb.lead.2-3');
+      expect(l.text.ko, '2/3번 말이 선두로 나섭니다!');
+      expect(l.spoken.ko, '2, 3번 말이 선두로 나섭니다!');
+      expect(RaceVoice.horse('win', 8).text.en, contains('Horse 11/12'));
+    });
+  });
+
+  group('경마 중계', () {
+    test('첫 이동은 가장 먼저 치고 나감, 선두가 바뀌면 추월', () {
+      final race = RsbRace();
+      final c = RsbCommentator(random: Random(1));
+      var before = List.of(race.pos);
+      var r = race.roll(3, 4); // 7번 말
+      var call = c.after(before, race, r);
+      expect(call.line.id, 'rsb.first.7');
+      expect(call.priority, 3);
+      before = List.of(race.pos);
+      r = race.roll(4, 4); // 8번 말 1칸 → 7과 나란히
+      call = c.after(before, race, r);
+      expect(call.line.id, 'rsb.level.8');
+      before = List.of(race.pos);
+      r = race.roll(2, 6); // 8번 말 연속 → 1+1 → 3칸, 혼자 선두
+      call = c.after(before, race, r);
+      expect(call.priority, 3);
+      expect(call.line.id, anyOf('rsb.pass.8', 'rsb.lead.8'));
+    });
+
+    test('베팅 마감 · 우승', () {
+      final race = RsbRace(redLine: 3);
+      final c = RsbCommentator(random: Random(2));
+      RsbCall? last;
+      for (final d in [(1, 1), (1, 2), (2, 2), (1, 3), (6, 6), (5, 6)]) {
+        final before = List.of(race.pos);
+        last = c.after(before, race, race.roll(d.$1, d.$2));
+      }
+      expect(last!.priority, 4);
+      expect(last.line.id, anyOf('rsb.close', 'rsb.close2'));
+      while (!race.finished) {
+        final before = List.of(race.pos);
+        last = c.after(before, race, race.roll(1, 1));
+      }
+      expect(last!.priority, 5);
+      expect(last.line.id, anyOf('rsb.win.2-3', 'rsb.win2.2-3'));
+      expect(c.secondPlace(race)?.id, 'rsb.photo'); // 4번·11/12번 말이 5칸으로 같음
+    });
+
+    test('평범한 굴림은 말 이름 부르기', () {
+      final race = RsbRace();
+      final c = RsbCommentator(random: Random(3));
+      c.after(List.of(race.pos), race, race.roll(3, 4)); // 7 선두
+      c.after(List.of(race.pos), race, race.roll(1, 2)); // 2/3 나란히
+      final before = List.of(race.pos);
+      final call = c.after(before, race, race.roll(2, 2)); // 4 나란히 → level
+      expect(call.priority, 2);
+      final before2 = List.of(race.pos);
+      final call2 = c.after(before2, race, race.roll(5, 1)); // 6번 말 → 선두와 나란히
+      expect(call2.line.id, 'rsb.level.6');
+      c.after(List.of(race.pos), race, race.roll(3, 4)); // 7번 말 다시 혼자 선두
+      final call3 = c.after(List.of(race.pos), race, race.roll(3, 4)); // 7번 연속이지만 보너스 없음, 선두 그대로
+      expect(call3.priority, 0);
+      expect(call3.line.id, anyOf('rsb.call.7', 'rsb.call2.7'));
+    });
+  });
+
+  group('매장별 게임 진행 도구', () {
+    test('자동은 매장 게임 목록에 있을 때만', () {
+      final avalon = companionTools.firstWhere((t) => t.id == 'avalon');
+      expect(companionVisible(avalon, 'auto', {128882}), isTrue);
+      expect(companionVisible(avalon, 'auto', {367396}), isTrue);
+      expect(companionVisible(avalon, 'auto', {526}), isFalse); // 아발론 클래식(구슬)
+      expect(companionVisible(avalon, 'on', {}), isTrue);
+      expect(companionVisible(avalon, 'off', {128882}), isFalse);
+      expect(geekIdOf('294175'), 294175);
+      expect(geekIdOf(351040.0), 351040);
+      expect(geekIdOf(null), isNull);
     });
   });
 }

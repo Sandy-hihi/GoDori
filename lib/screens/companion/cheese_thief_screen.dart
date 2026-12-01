@@ -62,7 +62,7 @@ class _CheeseThiefScreenState extends State<CheeseThiefScreen> {
       }
       setState(() => _talkLeft--);
       if (_talkLeft == 30) {
-        Narrator.instance.shout(const Tr('30초 남았어요!', '30 seconds left!', '还剩30秒！', '残り30秒！').text);
+        Voice.instance.play(CheeseVoice.thirtySeconds);
       }
       if (_talkLeft <= 0) {
         t.cancel();
@@ -79,21 +79,16 @@ class _CheeseThiefScreenState extends State<CheeseThiefScreen> {
       _voted = false;
       _voteShow = '';
     });
-    await Narrator.instance.say(const Tr('치즈 도둑은 누구일까요?', 'Who is the Cheese Thief?', '谁是奶酪小偷？', 'チーズ泥棒は誰でしょう？').text);
-    for (final n in const [
-      Tr('셋', 'Three', '三', '3'),
-      Tr('둘', 'Two', '二', '2'),
-      Tr('하나', 'One', '一', '1'),
-    ]) {
+    await Voice.instance.play(CheeseVoice.voteQuestion);
+    for (final n in const [CheeseVoice.three, CheeseVoice.two, CheeseVoice.one]) {
       if (!mounted || id != _voteRun) return;
-      setState(() => _voteShow = n.text);
-      Narrator.instance.shout(n.text);
+      setState(() => _voteShow = n.text.text);
+      unawaited(Voice.instance.play(n));
       await Future.delayed(const Duration(milliseconds: 1000));
     }
     if (!mounted || id != _voteRun) return;
-    const go = Tr('지목!', 'Vote!', '指认！', '指さして！');
-    setState(() => _voteShow = go.text);
-    Narrator.instance.shout(go.text);
+    setState(() => _voteShow = CheeseVoice.point.text.text);
+    unawaited(Voice.instance.play(CheeseVoice.point));
     await Future.delayed(const Duration(milliseconds: 1600));
     if (!mounted || id != _voteRun) return;
     setState(() {

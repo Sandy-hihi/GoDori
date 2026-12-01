@@ -15,6 +15,7 @@ import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/widgets/admin_busy_dialog.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
 import 'package:boardpad/widgets/store_features_card.dart';
+import 'package:boardpad/widgets/companion/companion_tools_card.dart';
 import 'admin_event_manage_screen.dart';
 import 'admin_game_manage_screen.dart';
 import 'admin_home_layout_screen.dart';
@@ -44,6 +45,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
   final _featuresKey = GlobalKey();
   final _phoneKey = GlobalKey();
   final _deviceKey = GlobalKey(); // 142차
+  final _companionKey = GlobalKey(); // 189차: 게임 진행 도구
   final _loginKey = GlobalKey();
   final _viewportKey = GlobalKey();
   final _scroll = ScrollController();
@@ -58,6 +60,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
     _Section('features', _featuresKey, Icons.tune, '기능 사용'),
     _Section('phone', _phoneKey, Icons.call_outlined, '매장 전화번호'),
     _Section('device', _deviceKey, Icons.tablet_mac_outlined, '태블릿 자동 실행'),
+    _Section('companion', _companionKey, Icons.theater_comedy_outlined, '게임 진행 도구'),
     _Section('login', _loginKey, Icons.lock_outline, '로그인'),
   ];
   String _active = 'room';
@@ -263,6 +266,8 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
           _PhoneCard(key: _phoneKey), // 120차: 손님 패드에 보이는 매장 전화번호
           const SizedBox(height: 24),
           _PadDeviceCard(key: _deviceKey), // 142차: 태블릿이 켜지면 고도리 자동 실행
+          const SizedBox(height: 24),
+          CompanionToolsCard(key: _companionKey), // 189차: 손님 패드 '게임 진행' 탭에 보일 도구 (자동/항상/숨기기)
           const SizedBox(height: 24),
           _LoginCard(key: _loginKey),
         ],

@@ -24,6 +24,7 @@ function fakeStorage() {
   const files = new Map();
   const removed = [];
   const starts = new Map(); // 145차: 파일 앞부분(없으면 MP4 머리)
+  const texts = new Map(); // 186차: 서버가 직접 올린 글 파일(자막)
   const MP4_START = Buffer.from([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 2, 0]);
   return {
     files,
@@ -33,7 +34,9 @@ function fakeStorage() {
     uploadUrl: (key, ct, exp) => `https://r2.test/PUT/${key}?ct=${ct}&exp=${exp}`,
     downloadUrl: (key, exp) => `https://r2.test/GET/${key}?exp=${exp}`,
     async head(key) { return files.has(key) ? { size: files.get(key), contentType: 'video/mp4' } : null; },
-    async remove(key) { removed.push(key); files.delete(key); },
+    async remove(key) { removed.push(key); files.delete(key); texts.delete(key); },
+    texts,
+    async put(key, body, ct) { texts.set(key, { body, ct }); files.set(key, Buffer.byteLength(body)); }, // 186차 자막
   };
 }
 
@@ -572,3 +575,111 @@ test('157차 목차: 공용 영상 — 운영자만, 목록·재생에 나오고
   assert.deepEqual(ctx.shared.map.get('148228').chapters, [{ t: 0, title: '규칙' }]);
   assert.equal(ctx.games.docs.get('g2').ruleVideo.chapters, undefined);
 });
+
+// ── 186차 외국어 자막 ──
+const VTT = (lang, end = '00:00:04.000') => `WEBVTT\n\n1\n00:00:00.000 --> ${end}\n${lang} hello\n\n2\n00:00:04.000 --> 00:00:08.500\n${lang} bye\n`;
+
+test('186차 자막: 검사 — WebVTT 아님·줄 없음·끝이 시작보다 빠름·영상보다 김·너무 큼은 거절, BOM·CRLF 정리', () => {
+  const { cleanVtt } = require('../src/video');
+  const ok = cleanVtt('\uFEFF' + VTT('en').replace(/\n/g, '\r\n'), 60, 'en');
+  assert.equal(ok.cues, 2);
+  assert.ok(ok.text.startsWith('WEBVTT\n') && !ok.text.includes('\r'));
+  assert.equal(cleanVtt('WEBVTT\n\n01:00:00.000 --> 01:00:01.000\nx', null, 'en').cues, 1); // 시 단위·길이 모르면 검사 안 함
+  const code = (fn) => { try { fn(); return null; } catch (e) { return e.code; } };
+  assert.equal(code(() => cleanVtt('1\n00:00:00.000 --> 00:00:01.000\nx', 60, 'en')), 'NOT_VTT');
+  assert.equal(code(() => cleanVtt('WEBVTT\n\n', 60, 'en')), 'EMPTY_SUBTITLE');
+  assert.equal(code(() => cleanVtt('WEBVTT\n\n00:00:05.000 --> 00:00:01.000\nx', 60, 'zh')), 'INVALID_SUBTITLE');
+  assert.equal(code(() => cleanVtt(VTT('ja', '00:01:10.000'), 60, 'ja')), 'SUBTITLE_TOO_LONG');
+  assert.equal(code(() => cleanVtt('WEBVTT\n' + 'x'.repeat(300 * 1024), 60, 'en')), 'SUBTITLE_TOO_LARGE');
+  assert.equal(code(() => cleanVtt(123, 60, 'en')), 'INVALID_SUBTITLE');
+});
+
+test('186차 자막: 매장 영상 — 관리자만, 영상 먼저, R2에 올리고 재생 주소에 같이, 바꾸면 예전 파일 지움, 영상 다 지우면 자막도', async () => {
+  const ctx = setup();
+  const save = (gameId, subs, token = 'admin-token') => ctx.h(req('POST', '/api/video/subtitles', { token, body: { gameId, subs } }));
+  assert.equal((await save('g1', { en: VTT('en') }, 'guest-token')).status, 403);
+  assert.equal((await save('g1', { en: VTT('en') })).status, 404); // 영상 없음
+  await upload(ctx, 'g1', '1080', 1000, { durationSec: 60 });
+  assert.equal((await save('g1', { ko: VTT('ko') })).status, 400); // 모르는 언어
+  assert.equal((await save('g1', { en: VTT('en', '00:01:30.000') })).status, 400); // 영상(60초)보다 김
+  const r = await save('g1', { en: VTT('en'), zh: VTT('zh'), ja: VTT('ja') });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.subtitles.langs, ['en', 'zh', 'ja']);
+  assert.deepEqual(r.body.subtitles.cues, { en: 2, zh: 2, ja: 2 });
+  const keys = [...ctx.storage.texts.keys()];
+  assert.equal(keys.length, 3);
+  for (const k of keys) assert.match(k, /^rule-videos\/platform6\/g1\/\d+_sub_(en|zh|ja)\.vtt$/);
+  assert.equal(ctx.storage.texts.get(keys[0]).ct, 'text/vtt; charset=utf-8');
+  const rec = ctx.games.docs.get('g1').ruleVideo.subs;
+  assert.equal(rec.base, 'rule-videos/platform6/g1/');
+  assert.equal(Object.keys(rec).includes('en'), false); // 키를 따로 안 적음(작게)
+
+  const play = await ctx.h(req('GET', '/api/video/play-url', { token: 'guest-token', query: { gameId: 'g1', count: '0' } }));
+  assert.equal(play.status, 200);
+  assert.deepEqual(Object.keys(play.body.subtitles), ['en', 'zh', 'ja']);
+  assert.ok(play.body.subtitles.ja.includes('_sub_ja.vtt'));
+
+  // 영어만 다시 → 예전 세 파일 지우고 영어 하나
+  const r2 = await save('g1', { en: VTT('en2') });
+  assert.equal(r2.status, 200);
+  assert.deepEqual(r2.body.subtitles.langs, ['en']);
+  for (const k of keys) assert.ok(ctx.storage.removed.includes(k));
+  assert.equal(ctx.storage.texts.size, 1);
+  // 영상 다 지우면 자막 기록·파일도
+  const enKey = [...ctx.storage.texts.keys()][0];
+  await ctx.h(req('POST', '/api/video/delete', { body: { gameId: 'g1', quality: 'all' } }));
+  assert.equal(ctx.games.docs.get('g1').ruleVideo.subs, undefined);
+  assert.ok(ctx.storage.removed.includes(enKey));
+  // 빈 subs = 자막 지우기
+  await upload(ctx, 'g1', '1080');
+  await save('g1', { en: VTT('en') });
+  const off = await save('g1', {});
+  assert.equal(off.body.subtitles, null);
+  assert.equal(ctx.games.docs.get('g1').ruleVideo.subs, undefined);
+  assert.equal(ctx.storage.texts.size, 0);
+  const play2 = await ctx.h(req('GET', '/api/video/play-url', { token: 'guest-token', query: { gameId: 'g1', count: '0' } }));
+  assert.equal(play2.body.subtitles, undefined);
+});
+
+test('186차 자막: 공용 영상 — 운영자만, 목록·재생에 나오고, 공용 영상 지우면 자막 파일도, 매장 → 공용 옮기면 자막도', async () => {
+  const ctx = setupShared();
+  const save = (bggId, subs, token = 'ops-token') => ctx.h(req('POST', '/api/ops/shared-video/subtitles', { token, body: { bggId, subs } }));
+  assert.equal((await save('13', { en: VTT('en') })).status, 404);
+  await sharedUpload(ctx, '13', '1080');
+  assert.equal((await save('13', { en: VTT('en') }, 'admin-token')).status, 403);
+  const r = await save('13', { en: VTT('en'), ja: VTT('ja') });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  for (const k of ctx.storage.texts.keys()) assert.match(k, /^rule-videos\/_shared\/13\/\d+_sub_(en|ja)\.vtt$/);
+  const list = await ctx.h(req('GET', '/api/ops/shared-video/list', { token: 'ops-token' }));
+  assert.deepEqual(list.body.videos[0].subtitles.langs, ['en', 'ja']);
+  const play = await ctx.h(req('GET', '/api/video/play-url', { token: 'guest-token', query: { gameId: 'g1', count: '0' } }));
+  assert.equal(play.body.shared, true);
+  assert.deepEqual(Object.keys(play.body.subtitles), ['en', 'ja']);
+  const subKeys = [...ctx.storage.texts.keys()];
+  await ctx.h(req('POST', '/api/ops/shared-video/delete', { token: 'ops-token', body: { bggId: '13', quality: 'all' } }));
+  for (const k of subKeys) assert.ok(ctx.storage.removed.includes(k));
+
+  // 스플렌더(g2) 매장 영상 + 자막 → 공용으로 옮기면 자막 기록도 옮김(파일은 그대로)
+  ctx.games.listWithVideo = async () => [...ctx.games.docs.entries()].map(([id, d]) => ({ id, ...JSON.parse(JSON.stringify(d)) }))
+    .filter((g) => g.ruleVideo && (g.ruleVideo.q1080 || g.ruleVideo.q720));
+  await upload(ctx, 'g2', '1080');
+  assert.equal((await ctx.h(req('POST', '/api/video/subtitles', { body: { gameId: 'g2', subs: { zh: VTT('zh') } } }))).status, 200);
+  const mv = await ctx.h(req('POST', '/api/ops/shared-video/move-store', { token: 'ops-token', body: { storeId: 'platform6', dryRun: false } }));
+  assert.equal(mv.status, 200, JSON.stringify(mv.body));
+  assert.equal(ctx.shared.map.get('148228').subs.base, 'rule-videos/platform6/g2/');
+  assert.equal(ctx.games.docs.get('g2').ruleVideo.subs, undefined);
+  const play2 = await ctx.h(req('GET', '/api/video/play-url', { token: 'guest-token', query: { gameId: 'g2', count: '0' } }));
+  assert.ok(play2.body.subtitles.zh.includes('rule-videos/platform6/g2/'));
+});
+
+test('186차 R2 저장소: put은 content-type을 서명하고 같이 보냄', async () => {
+  const calls = [];
+  const s = createR2Storage({ accountId: 'acc', bucket: 'b', accessKeyId: 'k', secretAccessKey: 's',
+    fetchImpl: async (url, init) => { calls.push([url, init]); return { ok: true, status: 200 }; } });
+  await s.put('rule-videos/_shared/13/1_sub_en.vtt', 'WEBVTT\n', 'text/vtt; charset=utf-8');
+  assert.equal(calls[0][1].method, 'PUT');
+  assert.equal(calls[0][1].headers['content-type'], 'text/vtt; charset=utf-8');
+  assert.equal(calls[0][1].body, 'WEBVTT\n');
+  assert.match(calls[0][0], /X-Amz-SignedHeaders=content-type%3Bhost/);
+});
+

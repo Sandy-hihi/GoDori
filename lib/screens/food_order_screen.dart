@@ -754,13 +754,18 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
     final bool hasOptions = (menuData['optionGroups'] as List?)?.isNotEmpty == true;
     final bool soldOut = _isSoldOut(menuData);
 
+    // 191차: 사진을 자르지 않고 전부 보이게(contain) — 메뉴 사진은 대부분 흰 바탕이라 흰 칸에 맞춰 넣음
+    final bool hasPhoto = hasValidImage(imageUrl);
     final Widget photo = ColoredBox(
-      color: const Color(0xFFF1ECE2),
-      child: hasValidImage(imageUrl)
-          ? AppNetworkImage(
-              imageUrl: imageUrl!,
-              fit: BoxFit.cover,
-              errorWidget: (c, u, e) => const Icon(Icons.fastfood, color: kMuted, size: 40),
+      color: hasPhoto ? Colors.white : const Color(0xFFF1ECE2),
+      child: hasPhoto
+          ? Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+              child: AppNetworkImage(
+                imageUrl: imageUrl!,
+                fit: BoxFit.contain,
+                errorWidget: (c, u, e) => const Icon(Icons.fastfood, color: kMuted, size: 40),
+              ),
             )
           : const Icon(Icons.fastfood, color: kMuted, size: 40),
     );

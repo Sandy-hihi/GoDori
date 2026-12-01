@@ -497,7 +497,7 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
   void _reorderSidebar(int oldIndex, int newIndex) {
     final layout = _layout!;
     final items = [...layout.sidebarItems];
-    if (newIndex > oldIndex) newIndex -= 1;
+    // 182차: onReorderItem — newIndex는 이미 '뺀 뒤 목록' 기준
     final item = items.removeAt(oldIndex);
     items.insert(newIndex, item);
     _update(layout.copyWith(sidebarItems: items));
@@ -1224,7 +1224,7 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
               shrinkWrap: compact,
               physics: compact ? const NeverScrollableScrollPhysics() : null,
               itemCount: layout.sidebarItems.length,
-              onReorder: _reorderSidebar,
+              onReorderItem: _reorderSidebar,
               itemBuilder: (context, i) {
                 final item = layout.sidebarItems[i];
                 final spec = sidebarSpecOf(item.type)!;

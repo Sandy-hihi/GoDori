@@ -63,15 +63,20 @@ void main() {
     final sent = <List<String>>[];
     await pumpDialog(tester, (rs) async => sent.add([for (final r in rs) r.key]));
 
-    for (final r in staffCallReasons) {
+    for (final r in guestStaffCallReasons) {
       expect(find.text(r.label), findsOneWidget);
     }
+    // 191차: 물·컵·계산은 손님 창에 없음 (예전 호출 기록은 그대로 읽음)
+    expect(find.text('물·컵'), findsNothing);
+    expect(find.text('계산'), findsNothing);
+    expect(staffCallReasonOf('water')?.label, '물·컵');
+    expect(guestStaffCallReasons.map((r) => r.key), ['rule', 'swap', 'clean', 'staff']);
     expect(find.text('직원에게 전달했어요. 잠시만 기다려 주세요.'), findsNothing);
 
     // 고르기만 해서는 안 보냄
     await tester.tap(find.text('게임 설명'));
     await tester.pump();
-    await tester.tap(find.text('물·컵'));
+    await tester.tap(find.text('게임 추천'));
     await tester.pump();
     await tester.tap(find.text('테이블 정리'));
     await tester.pump();
@@ -83,7 +88,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     expect(sent, [
-      ['rule', 'water']
+      ['rule', 'swap']
     ]);
     expect(find.text('직원에게 전달했어요. 잠시만 기다려 주세요.'), findsOneWidget);
 

@@ -116,26 +116,20 @@ Widget buildGridWidget(BuildContext context, GridItem item, int? roomNumber, {bo
           ),
         );
       }
-      return HomeCard(
-        child: LiveClock(
-          builder: (context, now) => Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Icon(Icons.schedule, size: 26, color: kInk),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  GuestText(formatDateKo(now), style: const TextStyle(fontSize: 12, color: kMuted)),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: GuestText(formatTimeKo(now),
-                        style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: kInk)),
-                  ),
-                ],
-              ),
-            ],
-          ),
+      // 191차: 1×1 시계 — 가운데 큰 아이콘 + 날짜·시각
+      return LiveClock(
+        builder: (context, now) => HomeCenteredTile(
+          icon: Icons.schedule,
+          iconColor: kBlue,
+          color: const Color(0xFFEEF3FA),
+          children: [
+            GuestText(formatDateKo(now), textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: kMuted)),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: GuestText(formatTimeKo(now),
+                  style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: kInk)),
+            ),
+          ],
         ),
       );
     case 'room':
@@ -238,6 +232,9 @@ Widget buildGridWidget(BuildContext context, GridItem item, int? roomNumber, {bo
     case 'info':
       return HomeShortcutTile(
         icon: Icons.article_outlined,
+        iconColor: const Color(0xFF2E8B57), // 191차: 연한 초록 타일
+        iconBg: Colors.white,
+        color: const Color(0xFFECF6EF),
         label: '이용안내',
         onTap: () => openHomeTarget(context, 'notice', roomNumber),
       );
@@ -263,7 +260,8 @@ Widget buildGridWidget(BuildContext context, GridItem item, int? roomNumber, {bo
       return HomeShortcutTile(
         icon: Icons.timer_outlined,
         iconColor: const Color(0xFF0277BD),
-        iconBg: const Color(0xFFE3F2FB),
+        iconBg: Colors.white, // 191차: 연한 하늘색 타일
+        color: const Color(0xFFE6F2FA),
         label: '게임도구',
         onTap: () => openHomeTarget(context, 'tools', roomNumber),
       );
@@ -447,10 +445,19 @@ class _PhotoCard extends StatelessWidget {
                                     fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: -1, color: titleColor)),
                           ),
                           const SizedBox(height: 4),
-                          GuestText(subtitle,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 14, color: subColor)),
+                          // 191차: 설명이 한 줄이든 두 줄이든 아래 칸 높이를 같게 — 늘 두 줄 자리를 잡아 둠
+                          Stack(
+                            children: [
+                              Opacity(
+                                opacity: 0,
+                                child: Text('가\n가', maxLines: 2, style: TextStyle(fontSize: 14, color: subColor)),
+                              ),
+                              GuestText(subtitle,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 14, color: subColor)),
+                            ],
+                          ),
                         ],
                       ),
                     ),

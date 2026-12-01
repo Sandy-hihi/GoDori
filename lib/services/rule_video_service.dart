@@ -118,6 +118,60 @@ class RuleVideoChapter {
       list.map((c) => '${fmt(c.at)} ${c.title}').join('\n');
 }
 
+/// 188차: 외국어 자막 한 줄 (WebVTT — tools/rule_video_subtitles.mjs가 만들고 서버가 R2에 둠)
+class SubtitleCue {
+  final Duration start;
+  final Duration end;
+  final String text;
+  /// 영상에 박힌 한국어 자막 바를 덮을 폭 — 한국어 글자 폭 합(em, 1 = 한글 한 글자). 모르면 null(가장 넓게 덮음)
+  final double? koEm;
+  const SubtitleCue(this.start, this.end, this.text, {this.koEm});
+
+  /// WebVTT 글 → 자막 줄들 (시간 순). 식별자 줄 '<번호> ko=<em>'에서 한국어 폭을 읽음
+  static List<SubtitleCue> parseVtt(String text) {
+    final out = <SubtitleCue>[];
+    final t = text.replaceFirst('\uFEFF', '').replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    final time = RegExp(r'^(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})\s+-->\s+(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})');
+    Duration d(String? h, String m, String sec, String ms) => Duration(
+        hours: int.parse(h ?? '0'), minutes: int.parse(m), seconds: int.parse(sec), milliseconds: int.parse(ms));
+    for (final block in t.split(RegExp(r'\n\s*\n'))) {
+      final lines = block.split('\n').map((l) => l.trimRight()).where((l) => l.isNotEmpty).toList();
+      final i = lines.indexWhere((l) => l.contains('-->'));
+      if (i < 0) continue;
+      final m = time.firstMatch(lines[i].trim());
+      if (m == null) continue;
+      final body = lines.sublist(i + 1).join('\n').trim();
+      if (body.isEmpty) continue;
+      double? ko;
+      if (i > 0) {
+        final km = RegExp(r'ko=([\d.]+)').firstMatch(lines[i - 1]);
+        if (km != null) ko = double.tryParse(km.group(1)!);
+      }
+      out.add(SubtitleCue(d(m.group(1), m.group(2)!, m.group(3)!, m.group(4)!), d(m.group(5), m.group(6)!, m.group(7)!, m.group(8)!),
+          body, koEm: ko));
+    }
+    out.sort((a, b) => a.start.compareTo(b.start));
+    return out;
+  }
+
+  /// 지금 위치의 자막 (없으면 null)
+  static SubtitleCue? at(List<SubtitleCue> cues, Duration pos) {
+    var lo = 0, hi = cues.length - 1, found = -1;
+    while (lo <= hi) { // pos 이전에 시작한 마지막 줄
+      final mid = (lo + hi) >> 1;
+      if (cues[mid].start <= pos) {
+        found = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (found < 0) return null;
+    final c = cues[found];
+    return pos < c.end ? c : null;
+  }
+}
+
 /// 재생 주소 묶음
 class RuleVideoUrls {
   final Map<String, String> urls; // '1080' / '720' → 주소
@@ -125,7 +179,9 @@ class RuleVideoUrls {
   final String? introUrl;
   /// 157차: 목차 (없으면 빈 목록)
   final List<RuleVideoChapter> chapters;
-  RuleVideoUrls(this.urls, {this.introUrl, this.chapters = const []});
+  /// 188차: 외국어 자막 주소 'en'·'zh'·'ja' → 주소 (없으면 빈 맵)
+  final Map<String, String> subtitles;
+  RuleVideoUrls(this.urls, {this.introUrl, this.chapters = const [], this.subtitles = const {}});
   bool has(String q) => urls.containsKey(q);
 }
 
@@ -214,7 +270,26 @@ class RuleVideoService {
     if (urls.isEmpty) throw RuleVideoException('등록된 룰 영상이 없어요.', 'NO_VIDEO');
     final intro = body['intro'];
     final introUrl = intro is Map && intro['url'] is String ? intro['url'] as String : null;
-    return RuleVideoUrls(urls, introUrl: introUrl, chapters: RuleVideoChapter.listFrom(body['chapters']));
+    final subs = <String, String>{};
+    final sb = body['subtitles'];
+    if (sb is Map) {
+      for (final l in subtitleLangs) {
+        if (sb[l] is String) subs[l] = sb[l] as String;
+      }
+    }
+    return RuleVideoUrls(urls, introUrl: introUrl, chapters: RuleVideoChapter.listFrom(body['chapters']), subtitles: subs);
+  }
+
+  /// 188차: 자막 언어 (서버 SUB_LANGS와 같게)
+  static const subtitleLangs = ['en', 'zh', 'ja'];
+
+  /// 188차: 자막 파일 받기 → 자막 줄들. 못 받으면 예외
+  static Future<List<SubtitleCue>> loadSubtitles(String url) async {
+    final r = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 15));
+    if (r.statusCode != 200) throw RuleVideoException('자막을 불러오지 못했어요.', 'SUBTITLE');
+    final cues = SubtitleCue.parseVtt(utf8.decode(r.bodyBytes, allowMalformed: true));
+    if (cues.isEmpty) throw RuleVideoException('자막을 불러오지 못했어요.', 'SUBTITLE');
+    return cues;
   }
 
   // ── 관리자 웹 ──

@@ -1,51 +1,36 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:boardpad/l10n/guest_language.dart';
+import 'package:boardpad/models/companion/tr.dart';
+import 'package:boardpad/models/companion/voice_lines.dart';
 import 'package:boardpad/widgets/home/home_theme.dart';
 import 'package:boardpad/widgets/pad_idle_home.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_tts/flutter_tts.dart';
 
+export 'package:boardpad/models/companion/tr.dart';
+export 'package:boardpad/models/companion/voice_lines.dart';
+
 /// 173차: 게임 진행 도우미(아발론 · 누가 치즈를 훔쳤을까 · 레디 셋 벳) 공용 도구
-/// - [Tr]: 한·영·중·일 글. 진행 대본은 음성으로도 읽어서 고정 번역표(guestMessages) 대신 여기서 바로 고름
-/// - [Narrator]: 태블릿 기기 음성(TTS) — 서버 비용 없음. 음성이 안 되는 기기면 글 길이만큼 기다리며 화면 글로 진행
+/// - [Tr]: 한·영·중·일 글 (189차: lib/models/companion/tr.dart로 옮김 — [bindTrLanguage]가 손님 언어를 이어 줌)
+/// - [Voice]: 189차 — 대사(VoiceLine)를 더빙 파일(assets/voice/<언어>/<id>.mp3)로 재생, 파일이 없으면 [Narrator](기기 음성)
 /// - [CompanionScaffold]: 진행 화면 틀(닫기 · 제목 · 음성 켜기/끄기), 열려 있는 동안 30분 자동 홈으로 가지 않음
 
-class Tr {
-  final String ko;
-  final String en;
-  final String zh;
-  final String ja;
-  const Tr(this.ko, this.en, this.zh, this.ja);
+/// Tr.text가 손님 언어를 따르게 (화면을 그리기 전에 부름 — 여러 번 불러도 됨)
+void bindTrLanguage() {
+  Tr.langOf = () => GuestLanguage.instance.code;
+}
 
-  String get text {
-    switch (GuestLanguage.instance.code) {
-      case 'en':
-        return en;
-      case 'zh':
-        return zh;
-      case 'ja':
-        return ja;
-      default:
-        return ko;
-    }
-  }
-
+extension TrContext on Tr {
   String of(BuildContext context) {
+    bindTrLanguage();
     GuestLocaleScope.maybeWatch(context);
     return text;
   }
-
-  /// '{n}' 같은 자리를 값으로 바꾼 새 글
-  Tr fill(Map<String, String> values) =>
-      Tr(_fill(ko, values), _fill(en, values), _fill(zh, values), _fill(ja, values));
-}
-
-String _fill(String s, Map<String, String> values) {
-  var r = s;
-  values.forEach((k, v) => r = r.replaceAll('{$k}', v));
-  return r;
 }
 
 /// 언어가 바뀌면 다시 그리는 글
@@ -57,7 +42,9 @@ class TrText extends StatelessWidget {
   const TrText(this.tr, {super.key, this.style, this.textAlign, this.maxLines});
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) {
+    bindTrLanguage();
+    return ListenableBuilder(
         listenable: GuestLanguage.instance,
         builder: (context, _) => Text(
           tr.text,
@@ -67,6 +54,7 @@ class TrText extends StatelessWidget {
           overflow: maxLines == null ? null : TextOverflow.ellipsis,
         ),
       );
+  }
 }
 
 /// 기기 음성으로 대본 읽기
@@ -140,6 +128,102 @@ class Narrator {
       Future.delayed(Duration(milliseconds: (700 + text.length * 80).clamp(900, 7000).toInt()));
 }
 
+/// 189차: 대사 재생 — 더빙 파일(assets/voice/<언어>/<파일>)이 있으면 그 소리, 없으면 기기 음성(Narrator)
+/// 더빙 파일 목록은 assets/voice/manifest.json {"files": {"ko": {"av.n.close": "av.n.close.mp3", …}, "en": …}}
+/// (boardpad-app\게임 진행 음성.bat이 만듦 — 일레븐랩스 자동 더빙 또는 Vrew 등에서 만든 파일 가져오기)
+class Voice {
+  Voice._();
+  static final instance = Voice._();
+
+  static const manifestAsset = 'assets/voice/manifest.json';
+
+  Map<String, Map<String, String>> _files = const {};
+  Future<void>? _loading;
+  AudioPlayer? _player;
+  StreamSubscription<void>? _doneSub;
+  Completer<void>? _playing;
+  int _priority = -1;
+  int _token = 0;
+
+  /// 더빙 파일 목록 읽기 (한 번만)
+  Future<void> prepare() => _loading ??= _load();
+
+  Future<void> _load() async {
+    try {
+      final raw = await rootBundle.loadString(manifestAsset);
+      final m = jsonDecode(raw);
+      final files = m is Map ? m['files'] : null;
+      if (files is Map) {
+        _files = {
+          for (final e in files.entries)
+            if (e.value is Map) '${e.key}': {for (final f in (e.value as Map).entries) '${f.key}': '${f.value}'},
+        };
+      }
+    } catch (e) {
+      debugPrint('게임 진행 더빙 파일 목록이 없어요(기기 음성으로 읽음): $e');
+    }
+  }
+
+  /// 지금 소리가 나오는 중인지
+  bool get busy => _playing != null && !_playing!.isCompleted;
+
+  /// 이 대사의 더빙 파일 이름 (지금 손님 언어) — 없으면 null
+  String? fileOf(VoiceLine line) => _files[GuestLanguage.instance.code]?[line.id];
+
+  /// 대사 재생 — 앞 소리는 끊고, 끝날 때까지 기다림
+  Future<void> play(VoiceLine line, {int priority = 0}) async {
+    await prepare();
+    final token = ++_token;
+    await _stopCurrent();
+    if (token != _token) return;
+    final done = Completer<void>();
+    _playing = done;
+    _priority = priority;
+    final lang = GuestLanguage.instance.code;
+    final file = Narrator.instance.enabled.value ? fileOf(line) : null;
+    if (file != null) {
+      try {
+        final p = _player ??= AudioPlayer();
+        _doneSub ??= p.onPlayerComplete.listen((_) {
+          final c = _playing;
+          if (c != null && !c.isCompleted) c.complete();
+        });
+        await p.play(AssetSource('voice/$lang/$file'));
+        await done.future.timeout(const Duration(seconds: 20), onTimeout: () {});
+      } catch (e) {
+        debugPrint('더빙 파일 재생 실패 $file: $e');
+        if (!done.isCompleted && token == _token) await Narrator.instance.say(line.spoken.text);
+      }
+    } else {
+      await Narrator.instance.say(line.spoken.text);
+    }
+    if (!done.isCompleted) done.complete();
+    if (token == _token) _priority = -1;
+  }
+
+  /// 지금 나오는 소리보다 중요할 때만 끊고 재생 (기다리지 않음) — 경마 중계. 재생하면 true
+  bool offer(VoiceLine line, int priority) {
+    if (busy && priority <= _priority) return false;
+    unawaited(play(line, priority: priority));
+    return true;
+  }
+
+  Future<void> _stopCurrent() async {
+    final c = _playing;
+    if (c != null && !c.isCompleted) c.complete();
+    try {
+      await _player?.stop();
+    } catch (_) {/* 이미 멈춤 */}
+    await Narrator.instance.stop();
+  }
+
+  Future<void> stop() async {
+    _token++;
+    _priority = -1;
+    await _stopCurrent();
+  }
+}
+
 /// 진행 화면 틀 — 위에 [닫기] · 제목 · [음성] 버튼
 class CompanionScaffold extends StatefulWidget {
   final Tr title;
@@ -165,12 +249,14 @@ class _CompanionScaffoldState extends State<CompanionScaffold> {
   void initState() {
     super.initState();
     PadIdleHome.hold(this); // 게임 진행 중에는 30분 자동 홈으로 가지 않음
+    bindTrLanguage();
+    Voice.instance.prepare(); // 189차: 더빙 파일 목록 미리 읽기
   }
 
   @override
   void dispose() {
     PadIdleHome.release(this);
-    Narrator.instance.stop();
+    Voice.instance.stop();
     super.dispose();
   }
 
@@ -191,7 +277,7 @@ class _CompanionScaffoldState extends State<CompanionScaffold> {
                     label: const Tr('닫기', 'Close', '关闭', '閉じる'),
                     dark: widget.dark,
                     onTap: () {
-                      Narrator.instance.stop();
+                      Voice.instance.stop();
                       if (widget.onClose != null) {
                         widget.onClose!();
                       } else {
@@ -214,7 +300,7 @@ class _CompanionScaffoldState extends State<CompanionScaffold> {
                       dark: widget.dark,
                       onTap: () {
                         Narrator.instance.enabled.value = !on;
-                        if (on) Narrator.instance.stop();
+                        if (on) Voice.instance.stop();
                       },
                     ),
                   ),
@@ -355,17 +441,6 @@ class SetupCard extends StatelessWidget {
       );
 }
 
-/// 대본 한 줄 — 읽고 나서 [pause]초 기다림. [countdown]이면 기다리는 동안 남은 초를 크게 보여 줌
-class ScriptLine {
-  final Tr text;
-  final int pause;
-  final bool countdown;
-
-  /// 화면에만 보이는 도움말 (깨어 있는 사람만 봄) — 읽지 않음
-  final Tr? hint;
-  const ScriptLine(this.text, {this.pause = 2, this.countdown = false, this.hint});
-}
-
 /// 밤 대본을 차례로 읽는 화면 (어두운 바탕, 지금 줄 크게)
 /// [onDone]은 끝까지 읽었을 때 부름. 화면을 닫거나 [멈추기]를 누르면 바로 멈춤
 class NightRunner extends StatefulWidget {
@@ -407,7 +482,8 @@ class _NightRunnerState extends State<NightRunner> {
 
   Future<void> _start(int from) async {
     final id = ++_run;
-    await Narrator.instance.stop();
+    await Voice.instance.stop();
+    if (!_alive(id)) return;
     setState(() {
       _finished = false;
       _index = from;
@@ -420,7 +496,7 @@ class _NightRunnerState extends State<NightRunner> {
         _index = i;
         _left = 0;
       });
-      await Narrator.instance.say(line.text.text);
+      await Voice.instance.play(line.line);
       if (!_alive(id)) return;
       for (var s = line.pause; s > 0; s--) {
         if (line.countdown) setState(() => _left = s);
@@ -483,7 +559,7 @@ class _NightRunnerState extends State<NightRunner> {
               outlined: true,
               onTap: () {
                 _run++;
-                Narrator.instance.stop();
+                Voice.instance.stop();
                 widget.onStop();
               },
             ),

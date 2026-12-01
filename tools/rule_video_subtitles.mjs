@@ -9,6 +9,7 @@
 //   ★ 이 파일이 번역의 원본. 사람이 고쳐도 되고, 새 게임은 Claude가 대본을 쓸 때 미리 채워 둘 수 있음(CLAUDE.md).
 //   이미 있는 줄은 다시 번역하지 않음 → 빠진 줄만 Claude API로 번역(게임 하나를 통째로 보내 용어를 맞춤).
 // 결과: 완성본/<SRT 이름>.en.vtt · .zh.vtt · .ja.vtt (이 도구가 관리하는 파일 — 번역이 바뀌면 다시 씀)
+//   188차: 자막 번호 줄에 'ko=<한국어 글자 폭>'을 붙임(예: '3 ko=14.2') — 패드가 박힌 한국어 자막 바를 덮을 폭
 // 키: ANTHROPIC_API_KEY 환경 변수 또는 실행할 때 물어봄(화면에 안 보임, 저장 안 함). 번역할 줄이 없으면 안 물어봄.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -33,7 +34,7 @@ const WEB_KEY = 'AIzaSyBhoce8Bguh7qXj8hHOL7-sWYcp8IBm5a8'; // 웹 앱 공개 키
 const SKIP_DIRS = new Set(['업로드용', 'Claude outputs', '게임 보조 종이들', '인트로 영상']);
 const LANGS = ['en', 'zh', 'ja'];
 const LIMIT = { en: 55, zh: 24, ja: 28 }; // 자막 바 한 줄 권장 길이(넘으면 보고서에 '긴 줄'로만 알림)
-const CHUNK = 120; // 한 번에 보내는 줄 수(대부분 게임은 한 번)
+const CHUNK = 80; // 한 번에 보내는 줄 수 (190차: 120 → 80 — 답이 잘리는 게임이 있어서, 잘리면 더 나눔)
 
 const norm = (s) => String(s || '').normalize('NFC').toLowerCase().replace(/[\s\-_:·.,!?'"’()\[\]~&+]/g, '');
 const keyOf = (s) => String(s || '').normalize('NFC').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
@@ -79,6 +80,18 @@ function vttTime(t) {
   const p = (n, w = 2) => String(n).padStart(w, '0');
   return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)}.${p(ms % 1000, 3)}`;
 }
+// 188차: 영상에 박힌 한국어 자막 바의 글자 폭(em = 29px 글자 크기 기준). 패드가 외국어 자막 띠를 이 폭 이상으로 그려 한국어를 덮음
+function koEm(text) {
+  let w = 0;
+  for (const ch of String(text)) {
+    if (ch === ' ') w += 0.25;
+    else if (/[0-9]/.test(ch)) w += 0.58;
+    else if (/[A-Za-z]/.test(ch)) w += 0.6;
+    else if (/[.,!?:;'"()\-~·…/%+=]/.test(ch)) w += 0.4;
+    else w += 0.88; // 한글 한 글자 ≈ 0.88em (꼬치의달인 1080p 화면에서 잰 바 폭 508~514px(1280 기준)에 맞춤)
+  }
+  return Math.round(w * 10) / 10;
+}
 function toVtt(cues, lines, lang) {
   let out = 'WEBVTT\n\n';
   let n = 0;
@@ -86,7 +99,7 @@ function toVtt(cues, lines, lang) {
     const tr = lines[c.text] && String(lines[c.text][lang] || '').trim();
     if (!tr) continue;
     n++;
-    out += `${n}\n${vttTime(c.start)} --> ${vttTime(c.end)}\n${tr.replace(/\s*\n\s*/g, ' ').replace(/-->/g, '→')}\n\n`;
+    out += `${n} ko=${koEm(c.text)}\n${vttTime(c.start)} --> ${vttTime(c.end)}\n${tr.replace(/\s*\n\s*/g, ' ').replace(/-->/g, '→')}\n\n`;
   }
   return out;
 }
@@ -160,11 +173,16 @@ const SYSTEM = [
   '1) 줄마다 en(영어), zh(중국어 간체), ja(일본어)로 옮겨. 줄을 합치거나 나누지 말고, 입력의 모든 i에 답해.',
   '2) 영상 아래 자막 바에 한 줄로 나와. 짧고 자연스럽게 — en 55자, zh 24자, ja 28자 이내를 목표로.',
   '3) 숫자·인원·횟수·조건은 하나도 빠뜨리거나 더하지 마. 원문에 없는 설명을 덧붙이지 마.',
-  '4) 카드·토큰·행동 이름 같은 게임 용어는 한 게임 안에서 같은 말로 통일. 공식 게임 이름이 주어지면 그 이름을 써.',
+  '4) 카드·토큰·행동 이름 같은 게임 용어는 한 게임 안에서 같은 말로 통일.',
   '5) 플레이어 이름은 고정: 철수=Cheolsu/哲洙/チョルス, 영희=Younghee/英姬/ヨンヒ, 민호=Minho/珉浩/ミノ, 수진=Sujin/秀珍/スジン, 지훈=Jihoon/志勋/ジフン, 은지=Eunji/恩智/ウンジ.',
   '6) 말투: en 간결한 현재형 설명, zh 简洁的书面语, ja です・ます調.',
   '7) "인원 : 2~4인 플레이 시간 : 15분" 같은 줄 → en "Players: 2–4 · Play time: 15 min", zh "人数：2–4人 · 游戏时间：15分钟", ja "人数：2〜4人 · プレイ時間：15分".',
-  '8) 줄바꿈·마크다운·따옴표 장식 쓰지 마.',
+  '8) 줄바꿈·마크다운 쓰지 마. 단 카드·문제 이름이나 소리 내어 말하는 대사(「」 또는 "" 안의 글)는 따옴표를 꼭 살려: en "…", zh “…”, ja 「…」. 영어 줄에 「」를 쓰지 마.',
+  '9) 게임 이름(이 게임 제목)은 en·zh·ja 모두 주어진 영어 공식 이름을 그대로 써(손님 패드가 외국어 화면에서 게임 이름을 영어로 보여 줘서 맞춤). 번역하거나 《》·「」로 감싸지 마. 영어 이름이 없을 때만 한국어 이름을 영어로 옮겨 세 언어에 똑같이.',
+  '10) 자리 표현은 통일: "Y의 왼쪽 X" → en "X, on Y\'s left" / zh "Y左边的X" / ja "Yの左隣のX" (오른쪽도 같은 모양).',
+  '11) 예시에서 누가 답을 말하는 줄은 세 언어 모두 "이름: 답, 답, 답!" 모양 — en "Cheolsu: sneakers, …!", zh "哲洙：运动鞋、…！", ja "チョルス：スニーカー、…！".',
+  '12) 타이머·모래시계를 뒤집다 → en "flip", zh "翻转", ja "ひっくり返す". 가장 어린 사람 → zh "年龄最小的玩家", ja "一番年下の人".',
+  '13) 직역투를 피하고 그 언어 원어민이 보드게임 설명서에서 쓰는 자연스러운 표현으로.',
   '답은 JSON 하나만: {"lines":[{"i":1,"en":"…","zh":"…","ja":"…"}, …]}',
 ].join('\n');
 
@@ -200,9 +218,7 @@ function askHidden(q) {
 const usage = { input: 0, output: 0, calls: 0 };
 async function callClaude(names, list) {
   const head = [`게임 이름(한국어): ${names.ko}`,
-    names.en ? `공식 영어 이름: ${names.en}` : null,
-    names.zh ? `공식 중국어 이름: ${names.zh}` : null,
-    names.ja ? `공식 일본어 이름: ${names.ja}` : null].filter(Boolean).join('\n');
+    names.en ? `영어 공식 이름(세 언어 모두 이걸로): ${names.en}` : null].filter(Boolean).join('\n'); // 185차: 외국어 화면 게임 이름 = 영어(167차 결정)
   const body = {
     model: MODEL, max_tokens: 16000, system: SYSTEM,
     messages: [{ role: 'user', content: `${head}\n\n자막 줄:\n${list.map((t, k) => `${k + 1}\t${t}`).join('\n')}` }],
@@ -217,7 +233,7 @@ async function callClaude(names, list) {
   const j = JSON.parse(txt);
   saveKey(); // 처음 입력한 키가 맞으면 저장
   usage.calls++; usage.input += j.usage?.input_tokens || 0; usage.output += j.usage?.output_tokens || 0;
-  if (j.stop_reason === 'max_tokens') throw new Error('답이 너무 길어서 잘림');
+  if (j.stop_reason === 'max_tokens') { const e = new Error('답이 너무 길어서 잘림'); e.code = 'MAX_TOKENS'; throw e; }
   const s = (j.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
   const a = s.indexOf('{'), b = s.lastIndexOf('}');
   if (a < 0 || b < a) throw new Error('JSON 없음');
@@ -238,20 +254,27 @@ async function callClaude(names, list) {
   }
   return res;
 }
+// 190차: 답이 잘리면(max_tokens) 같은 묶음을 다시 보내지 않고 반으로 나눠 보냄(예전엔 3번 다시 보내 토큰만 버림). 10줄까지 나눔
+async function translatePart(names, part) {
+  let last;
+  for (let t = 1; t <= 3; t++) {
+    try { return await callClaude(names, part); } catch (e) {
+      last = e;
+      if (e.code === 'MAX_TOKENS') {
+        if (part.length <= 10) throw e;
+        const half = Math.ceil(part.length / 2);
+        console.log(`    (${names.ko}: 답이 길어서 ${part.length}줄을 ${half}줄씩 나눠 다시)`);
+        return [...await translatePart(names, part.slice(0, half)), ...await translatePart(names, part.slice(half))];
+      }
+      if (e.status === 401 || e.status === 403 || e.status === 400 && /credit|balance/i.test(e.message)) throw e; // 키·크레딧 문제는 다시 해도 같음
+      await new Promise((r) => setTimeout(r, (e.status === 429 || e.status === 529 ? 20000 : 3000) * t));
+    }
+  }
+  throw last;
+}
 async function translate(names, list) {
   const out = [];
-  for (let s = 0; s < list.length; s += CHUNK) {
-    const part = list.slice(s, s + CHUNK);
-    let last;
-    for (let t = 1; t <= 3; t++) {
-      try { out.push(...await callClaude(names, part)); last = null; break; } catch (e) {
-        last = e;
-        if (e.status === 401 || e.status === 403 || e.status === 400 && /credit|balance/i.test(e.message)) throw e; // 키·크레딧 문제는 다시 해도 같음
-        await new Promise((r) => setTimeout(r, (e.status === 429 || e.status === 529 ? 20000 : 3000) * t));
-      }
-    }
-    if (last) throw last;
-  }
+  for (let s = 0; s < list.length; s += CHUNK) out.push(...await translatePart(names, list.slice(s, s + CHUNK)));
   return out;
 }
 

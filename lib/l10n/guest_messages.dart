@@ -2089,5 +2089,57 @@ const guestMessages = <String, List<String>> {
     "Show",
     "显示",
     "表示"
+  ],
+  // 188차: 룰 영상 외국어 자막
+  "자막": [
+    "Subtitles",
+    "字幕",
+    "字幕"
+  ],
+  "자막 끄기": [
+    "Subtitles off",
+    "关闭字幕",
+    "字幕オフ"
+  ],
+  "자막을 불러오지 못했어요.": [
+    "Couldn't load subtitles.",
+    "无法加载字幕。",
+    "字幕を読み込めませんでした。"
+  ],
+  // 191차: 직원 호출 '게임 추천', 유튜브 앱 여는 중
+  "게임 추천": [
+    "Game recommendation",
+    "推荐游戏",
+    "ゲームのおすすめ"
+  ],
+  "어떤 게임을 할지 추천해 주세요": [
+    "Please recommend a game for us",
+    "请给我们推荐游戏",
+    "おすすめのゲームを教えてください"
+  ],
+  "유튜브에서 찾는 중…": [
+    "Searching on YouTube…",
+    "正在YouTube上搜索…",
+    "YouTubeで検索中…"
+  ],
+  "유튜브 앱이 열릴 때까지 잠시만 기다려 주세요": [
+    "Please wait while the YouTube app opens",
+    "YouTube应用打开前请稍候",
+    "YouTubeアプリが開くまでお待ちください"
+  ],
+  "유튜브 설명 영상": [
+    "How-to-play videos on YouTube",
+    "YouTube规则视频",
+    "YouTube説明動画"
+  ],
+  "유튜브 앱에서 보기": [
+    "Open in YouTube app",
+    "在YouTube应用中观看",
+    "YouTubeアプリで見る"
+  ],
+  "유튜브를 열지 못했어요. 인터넷 연결을 확인해 주세요.": [
+    "Couldn't open YouTube. Please check the internet connection.",
+    "无法打开YouTube。请检查网络连接。",
+    "YouTubeを開けませんでした。インターネット接続を確認してください。"
   ]
 };

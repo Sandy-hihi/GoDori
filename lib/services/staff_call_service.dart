@@ -66,7 +66,7 @@ class _StaffCallDialogState extends State<StaffCallDialog> {
   List<StaffCallReason>? _lastSent; // 보낸 사유 (보낸 뒤에는 고르기 막음 — 또 부르려면 창을 다시 열기)
   String? _error;
 
-  List<StaffCallReason> get _pickedList => [for (final r in staffCallReasons) if (_picked.contains(r.key)) r];
+  List<StaffCallReason> get _pickedList => [for (final r in guestStaffCallReasons) if (_picked.contains(r.key)) r];
 
   void _toggle(StaffCallReason r) {
     if (_sending || _lastSent != null) return;
@@ -118,15 +118,16 @@ class _StaffCallDialogState extends State<StaffCallDialog> {
               const SizedBox(height: 18),
               LayoutBuilder(
                 builder: (context, c) {
-                  // 패드는 3칸, 좁은 화면(폰)은 2칸
-                  final cols = c.maxWidth >= 520 ? 3 : 2;
+                  // 패드는 3칸, 좁은 화면(폰)은 2칸. 191차: 항목이 4개면 패드도 2칸(2×2)
+                  final reasons = guestStaffCallReasons;
+                  final cols = c.maxWidth >= 520 && reasons.length % 3 == 0 ? 3 : 2;
                   const gap = 12.0;
                   final tileWidth = (c.maxWidth - gap * (cols - 1)) / cols;
                   return Wrap(
                     spacing: gap,
                     runSpacing: gap,
                     children: [
-                      for (final r in staffCallReasons) SizedBox(width: tileWidth, height: 136, child: _tile(r)),
+                      for (final r in reasons) SizedBox(width: tileWidth, height: 136, child: _tile(r)),
                     ],
                   );
                 },

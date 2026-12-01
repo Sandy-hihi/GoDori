@@ -13,6 +13,7 @@ import 'package:boardpad/services/rule_video_service.dart';
 import 'package:boardpad/widgets/home/home_theme.dart';
 import 'package:boardpad/widgets/pad_shell.dart';
 import 'package:boardpad/widgets/pad_idle_home.dart';
+import 'package:boardpad/widgets/youtube_in_app.dart';
 
 /// 룰 설명 영상 — 앞에 있는 것부터:
 ///  1) 매장에서 만든 영상 (Cloudflare R2, games.ruleVideo) → 서버에서 임시 주소를 받아 앱 안에서 재생.
@@ -28,6 +29,10 @@ import 'package:boardpad/widgets/pad_idle_home.dart';
 ///
 /// 157차 목차: 서버가 재생 주소와 같이 목차(chapters)를 주면 재생바에 구간 표시(끊긴 선) + 지금 구간 이름(재생바 위)
 ///  + '목차' 버튼(펼치는 메뉴, 누르면 그 시간으로). 제목은 손님 언어로 (서버가 저장할 때 번역해 둔 tr, 없으면 한국어)
+///
+/// 188차 외국어 자막: 서버가 재생 주소와 같이 자막 주소(en·zh·ja)를 주면 [자막] 버튼. 손님 언어가 영어·중국어·일본어면 자동으로 켬,
+///  한국어 손님은 꺼진 채로 시작(버튼으로 고름). 영상에 박힌 한국어 자막 바(엔진 ui.css .sub — 1280×720 기준 가운데 (640, 650),
+///  높이 60, 글자 29px)와 같은 자리·같은 모양의 어두운 띠로 덮고 그 위에 번역을 씀 — 띠 폭은 한국어 폭(VTT 식별자 ko=) 이상, 두 줄까지
 ///  인트로는 목차 시간에 안 들어감 (룰 영상 자체 시간 기준)
 /// 166차 목차 옆 패널: 전체화면이 아닐 때 [목차] 버튼·구간 이름을 누르면 영상 오른쪽에 목차 목록(한 줄 72px, 손가락용)
 ///  — 처음엔 접혀 있음(사용자 결정), 지금 구간 주황 + 자동 스크롤, [〉]로 접기. 전체화면에선 예전처럼 펼치는 메뉴
@@ -91,15 +96,39 @@ Future<void> openRuleVideo(BuildContext context, Map<String, dynamic> game) asyn
     );
     return;
   }
+  // 191차: 태블릿(안드로이드 앱)은 유튜브를 앱 안에서 (youtube_in_app.dart) — 웹 패드는 예전처럼 새 탭
+  final inApp = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  final title = _clean(game['title']);
   if (yt != null) {
+    final u = Uri.tryParse(yt);
+    if (inApp && u != null && youtubeInAppAllows(yt)) {
+      await YoutubeInAppPage.open(context, gameTitle: title, start: u);
+      return;
+    }
     await _openLink(context, yt);
     return;
   }
   // 159차: 영상이 준비 안 된 게임은 유튜브에서 '<게임 이름> 설명 영상'을 검색해서 엶
   // 172차: 태블릿(안드로이드 앱)은 유튜브 앱의 검색으로 바로 — 검색 주소로 열면 유튜브 앱이 첫 화면만 켰음
+  // 191차: 태블릿은 앱 안 검색 화면(손님이 골라서 앱 안에서 재생), 위 [유튜브 앱에서 보기]로 예전처럼 유튜브 앱도 가능
   final search = youtubeSearchUrlOf(game);
   if (search != null) {
-    if (await _youtubeAppSearch(youtubeSearchQueryOf(game)!)) return;
+    final query = youtubeSearchQueryOf(game)!;
+    if (inApp) {
+      await YoutubeInAppPage.open(
+        context,
+        gameTitle: title,
+        start: youtubeMobileSearchUri(query),
+        openInApp: () async {
+          if (!context.mounted) return;
+          if (!await _youtubeAppSearchWithLoading(context, query) && context.mounted) {
+            await _openLink(context, search);
+          }
+        },
+      );
+      return;
+    }
+    if (await _youtubeAppSearchWithLoading(context, query)) return;
     if (!context.mounted) return;
     await _openLink(context, search);
     return;
@@ -126,6 +155,85 @@ Future<bool> _youtubeAppSearch(String query) async {
     return await const MethodChannel('kr.godori.pad/device').invokeMethod<bool>('youtubeSearch', {'query': query}) ?? false;
   } catch (_) {
     return false; // 예전 앱(채널 없음) 등 → 검색 주소로
+  }
+}
+
+/// 191차: 유튜브 앱이 뜰 때까지 패드에 '유튜브에서 찾는 중…' 창을 띄움
+/// (앱이 뒤로 가면 = 유튜브가 앞에 뜨면 닫힘, 8초가 넘어도 닫힘). 유튜브 앱을 못 열면 창을 닫고 false
+Future<bool> _youtubeAppSearchWithLoading(BuildContext context, String query) async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+  final nav = Navigator.of(context, rootNavigator: true);
+  var showing = true;
+  unawaited(showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    barrierColor: Colors.black54,
+    builder: (_) => const _YoutubeLoading(),
+  ).then((_) => showing = false));
+  final ok = await _youtubeAppSearch(query);
+  if (!ok && showing) nav.pop();
+  return ok;
+}
+
+class _YoutubeLoading extends StatefulWidget {
+  const _YoutubeLoading();
+
+  @override
+  State<_YoutubeLoading> createState() => _YoutubeLoadingState();
+}
+
+class _YoutubeLoadingState extends State<_YoutubeLoading> {
+  late final AppLifecycleListener _life;
+  Timer? _timeout;
+  bool _closed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _life = AppLifecycleListener(onHide: _close, onPause: _close);
+    _timeout = Timer(const Duration(seconds: 8), _close);
+  }
+
+  void _close() {
+    if (_closed || !mounted) return;
+    _closed = true;
+    Navigator.of(context).pop();
+  }
+
+  @override
+  void dispose() {
+    _life.dispose();
+    _timeout?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      child: Center(
+        child: Material(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(24),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(40, 32, 40, 28),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: const [
+                Icon(Icons.smart_display_rounded, color: Color(0xFFE62117), size: 56),
+                SizedBox(height: 16),
+                SizedBox(width: 30, height: 30, child: CircularProgressIndicator(strokeWidth: 3, color: Color(0xFFE62117))),
+                SizedBox(height: 18),
+                GuestText('유튜브에서 찾는 중…', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: kInk)),
+                SizedBox(height: 6),
+                GuestText('유튜브 앱이 열릴 때까지 잠시만 기다려 주세요',
+                    textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: kMuted)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -200,6 +308,14 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
   int _panelIndex = -2; // 자동 스크롤을 한 목차 번호
   static const double _panelRowHeight = 72;
 
+  // 188차: 외국어 자막
+  Map<String, String> _subUrls = const {};
+  String? _subLang; // null = 끔(영상의 한국어 자막만)
+  List<SubtitleCue> _cues = const [];
+  bool _subMenuOpen = false;
+  int _subLoadSeq = 0;
+  static const Map<String, String> _subNames = {'en': 'English', 'zh': '中文', 'ja': '日本語'};
+
   bool get _showPanel => _panelOpen && !_fullscreen && _chapters.isNotEmpty && _error == null && !_introPlaying && _ready;
 
   bool get _hasBoth => _urls.containsKey('1080') && _urls.containsKey('720');
@@ -218,6 +334,9 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
         final r = await RuleVideoService.playUrls(widget.gameId!);
         _urls = r.urls;
         _chapters = r.chapters;
+        _subUrls = r.subtitles;
+        final lang = GuestLanguage.instance.code;
+        if (_subUrls.containsKey(lang)) _selectSubtitle(lang, quiet: true); // 188차: 외국어 손님은 자동으로 켬
         _quality = await _initialQuality();
         // 146차: 인트로를 먼저 틀기 시작 (기다리지 않음 — 그동안 아래에서 룰 영상을 미리 엶)
         if (r.introUrl != null && mounted) intro = _playIntro(r.introUrl!);
@@ -465,8 +584,50 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
     setState(() {
       _speedMenuOpen = !_speedMenuOpen;
       _chapterMenuOpen = false;
+      _subMenuOpen = false;
     });
     _poke();
+  }
+
+  // ── 188차 외국어 자막 ──
+
+  void _toggleSubMenu() {
+    setState(() {
+      _subMenuOpen = !_subMenuOpen;
+      _speedMenuOpen = false;
+      _chapterMenuOpen = false;
+    });
+    _poke();
+  }
+
+  /// lang == null 이면 끔. 자막 파일은 고를 때 받음(한 번 받은 언어는 다시 안 받음)
+  final Map<String, List<SubtitleCue>> _cueCache = {};
+  Future<void> _selectSubtitle(String? lang, {bool quiet = false}) async {
+    final seq = ++_subLoadSeq;
+    if (mounted) {
+      setState(() {
+        _subMenuOpen = false;
+        _subLang = lang;
+        _cues = lang == null ? const [] : (_cueCache[lang] ?? const []);
+      });
+    } else {
+      _subLang = lang;
+    }
+    if (lang == null || _cueCache.containsKey(lang)) return;
+    final url = _subUrls[lang];
+    if (url == null) return;
+    try {
+      final cues = await RuleVideoService.loadSubtitles(url);
+      _cueCache[lang] = cues;
+      if (mounted && seq == _subLoadSeq) setState(() => _cues = cues);
+    } catch (_) {
+      if (!mounted || seq != _subLoadSeq) return;
+      setState(() {
+        _subLang = null;
+        _cues = const [];
+      });
+      if (!quiet) _flash('자막을 불러오지 못했어요.');
+    }
   }
 
   // ── 157차 목차 ──
@@ -483,6 +644,7 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
   void _toggleChapterMenu() {
     setState(() {
       _speedMenuOpen = false;
+      _subMenuOpen = false;
       if (_fullscreen) {
         _chapterMenuOpen = !_chapterMenuOpen; // 전체화면: 펼치는 메뉴
       } else {
@@ -568,7 +730,7 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 3), () {
       // 배속 메뉴를 펼쳐 둔 동안은 숨기지 않음
-      if (mounted && !_speedMenuOpen && !_chapterMenuOpen && (_c?.value.isPlaying ?? false)) setState(() => _showControls = false);
+      if (mounted && !_speedMenuOpen && !_chapterMenuOpen && !_subMenuOpen && (_c?.value.isPlaying ?? false)) setState(() => _showControls = false);
     });
   }
 
@@ -860,7 +1022,14 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
         Center(
           child: AspectRatio(
             aspectRatio: v.aspectRatio > 0 ? v.aspectRatio : 16 / 9,
-            child: VideoPlayer(c),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                VideoPlayer(c),
+                // 188차: 외국어 자막 (영상에 박힌 한국어 자막 바를 덮음)
+                if (_subLang != null && _cues.isNotEmpty) IgnorePointer(child: _SubtitleOverlay(controller: c, cues: _cues, lang: _subLang!)),
+              ],
+            ),
           ),
         ),
         // 조작 영역 전체 (화면 누르기·버튼·진행 막대). 웹에서 영상이 탭을 가로채지 않게 PointerInterceptor
@@ -872,10 +1041,11 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
                   // 메뉴 바깥을 누르면 메뉴만 닫힘
-                  if (_speedMenuOpen || _chapterMenuOpen) {
+                  if (_speedMenuOpen || _chapterMenuOpen || _subMenuOpen) {
                     setState(() {
                       _speedMenuOpen = false;
                       _chapterMenuOpen = false;
+                      _subMenuOpen = false;
                     });
                   }
                   _poke();
@@ -956,6 +1126,10 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
                             const SizedBox(width: 12),
                             _chapterButton(),
                           ],
+                          if (_subUrls.isNotEmpty) ...[
+                            const SizedBox(width: 12),
+                            _subtitleButton(),
+                          ],
                           const SizedBox(width: 12),
                           _speedButton(),
                           const SizedBox(width: 8),
@@ -975,6 +1149,9 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
           // 배속 메뉴 (배속 버튼 바로 위, 오른쪽에 붙여서)
           if (_speedMenuOpen && _showControls)
             Positioned(right: 64, bottom: _chapters.isNotEmpty ? 96 : 66, child: _speedMenu()),
+          // 188차: 자막 메뉴 (오른쪽 아래, 조작 줄 위)
+          if (_subMenuOpen && _showControls)
+            Positioned(right: 20, bottom: _chapters.isNotEmpty ? 96 : 66, child: _subtitleMenu()),
           // 157차: 목차 메뉴 (목차 버튼 위)
           if (_chapterMenuOpen && _showControls)
             Positioned(right: 140, bottom: 96, child: _chapterMenu(v)),
@@ -1212,6 +1389,80 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
     );
   }
 
+  // 188차: 자막 버튼 — 켜져 있으면 주황 + 언어 이름, 꺼져 있으면 '자막'
+  Widget _subtitleButton() {
+    final on = _subLang != null;
+    return Material(
+      color: on || _subMenuOpen ? kOrange : Colors.black.withValues(alpha: 0.45),
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: _toggleSubMenu,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(on ? Icons.closed_caption_rounded : Icons.closed_caption_off_outlined, color: Colors.white, size: 22),
+              const SizedBox(width: 4),
+              on
+                  ? Text(_subNames[_subLang] ?? _subLang!,
+                      style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700,
+                          fontFamilyFallback: GuestLanguage.instance.fontFallback))
+                  : const GuestText('자막', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _subtitleMenu() {
+    Widget item(String? lang) {
+      final sel = _subLang == lang;
+      final style = TextStyle(
+        color: sel ? kOrange : Colors.white,
+        fontSize: 17,
+        fontWeight: sel ? FontWeight.w800 : FontWeight.w600,
+        fontFamilyFallback: GuestLanguage.instance.fontFallback,
+      );
+      return InkWell(
+        onTap: () => _selectSubtitle(lang),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 20, 10),
+          child: Row(
+            children: [
+              SizedBox(width: 28, child: sel ? const Icon(Icons.check_rounded, color: kOrange, size: 22) : null),
+              lang == null ? GuestText('자막 끄기', style: style) : Text(_subNames[lang] ?? lang, style: style),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Material(
+      color: const Color(0xEE202020),
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
+      child: IntrinsicWidth(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 6),
+              child: GuestText('자막', style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w700)),
+            ),
+            item(null),
+            for (final l in RuleVideoService.subtitleLangs)
+              if (_subUrls.containsKey(l)) item(l),
+            const SizedBox(height: 6),
+          ],
+        ),
+      ),
+    );
+  }
+
   // 배속 버튼: 누르면 바로 위에 속도 메뉴가 펼쳐짐
   // (Flutter 기본 팝업 메뉴는 새 화면으로 떠서 웹에서 영상 위에 뜨면 눌리지 않음 → 같은 화면 안에 직접 그림)
   Widget _speedButton() {
@@ -1292,5 +1543,64 @@ class _RuleVideoDialogState extends State<RuleVideoDialog> {
         child: SizedBox(width: size, height: size, child: Icon(icon, color: Colors.white, size: size * 0.55)),
       ),
     );
+  }
+}
+
+/// 188차: 외국어 자막 띠 — 영상에 박힌 한국어 자막 바(엔진 ui.css .sub)와 같은 자리·크기로 덮고 번역을 씀.
+/// 엔진 화면 1280×720 기준: 가운데 (640, 650), 높이 60, 좌우 여백 40, 모서리 12, 글자 29px·600, 최대 폭 820.
+/// 띠 폭 = max(한국어 글자 폭(ko=, 없으면 최대 폭) + 여백, 번역 글 폭) → 한국어 글자가 삐져나오지 않게. 두 줄까지.
+class _SubtitleOverlay extends StatelessWidget {
+  final VideoPlayerController controller;
+  final List<SubtitleCue> cues;
+  final String lang; // 일본어 자막은 일본식 한자 글꼴을 먼저 (한국어 손님이 고른 경우도)
+  const _SubtitleOverlay({required this.controller, required this.cues, required this.lang});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, box) {
+      final k = box.maxHeight / 720; // 엔진 1px → 화면 px
+      return ValueListenableBuilder<VideoPlayerValue>(
+        valueListenable: controller,
+        builder: (context, v, _) {
+          final cue = SubtitleCue.at(cues, v.position);
+          if (cue == null) return const SizedBox.shrink();
+          // 한국어 바 폭(+ 가장자리 여유 6px), 모르면 가장 넓게(820)
+          final double koBar = cue.koEm == null ? 826.0 : (cue.koEm! * 29 * 1.04 + 80 + 6).clamp(120.0, 826.0).toDouble();
+          final double maxW = box.maxWidth * 0.86;
+          final double minW = koBar * k < maxW ? koBar * k : maxW;
+          return Padding(
+            padding: EdgeInsets.only(top: 580 * k), // 580~720 띠의 가운데 = 650
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minWidth: minW, maxWidth: maxW, minHeight: 64 * k),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(color: const Color(0xFF151518), borderRadius: BorderRadius.circular(12 * k)),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 40 * k, vertical: 8 * k),
+                    child: Center(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: Text(
+                        cue.text,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 29 * k,
+                          height: 1.25,
+                          fontWeight: FontWeight.w600,
+                          fontFamilyFallback: lang == 'ja' ? const ['NotoSansJP', 'NotoSansSC'] : const ['NotoSansSC', 'NotoSansJP'],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    });
   }
 }
