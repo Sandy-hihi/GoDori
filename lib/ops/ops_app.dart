@@ -323,6 +323,31 @@ class _StoresTabState extends State<_StoresTab> {
     }
   }
 
+  // 216차: 매장 비밀번호 초기화 (사장님·내가 잊었을 때) — 관리자 웹 '매장 설정 > 로그인'과 같은 규칙
+  Future<void> _resetPasswords(Map<String, dynamic> s) async {
+    final id = s['id'] as String;
+    final fields = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (ctx) => _PasswordResetDialog(id: id, name: (s['name'] ?? '').toString()),
+    );
+    if (fields == null || fields.isEmpty || !mounted) return;
+    setState(() => _busy.add(id));
+    try {
+      final r = await OpsService.resetStorePasswords(id, fields);
+      final out = (r['loggedOut'] as Map?) ?? const {};
+      final kicked = out['pads'] == true
+          ? ' · 이 매장 손님·관리자 패드가 모두 로그아웃돼요'
+          : out['adminPad'] == true
+              ? ' · 관리자 패드(방 0)가 로그아웃돼요'
+              : '';
+      if (mounted) _toast(context, '$id: 비밀번호를 바꿨어요$kicked.');
+    } on OpsException catch (e) {
+      if (mounted) _toast(context, e.message);
+    } finally {
+      if (mounted) setState(() => _busy.remove(id));
+    }
+  }
+
   // 132차: 매장 탈퇴 — 정지한 매장만, 아이디를 한 번 더 써야 지움 (게임·메뉴·주문·사진·룰 영상 전부)
   Future<void> _deleteAll(Map<String, dynamic> s) async {
     final id = s['id'] as String;
@@ -437,6 +462,8 @@ class _StoresTabState extends State<_StoresTab> {
         ),
       if (status == 'active' || status == 'suspended')
         TextButton(onPressed: busy ? null : () => _rename(s), child: const Text('이름 바꾸기')),
+      if (status == 'active' || status == 'suspended')
+        TextButton(onPressed: busy ? null : () => _resetPasswords(s), child: const Text('비밀번호 초기화')), // 216차
       if (status == 'suspended')
         TextButton(
           onPressed: busy ? null : () => _deleteAll(s),
@@ -895,6 +922,103 @@ class _RenameDialogState extends State<_RenameDialog> {
       actions: [
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
         FilledButton(onPressed: _ok ? () => Navigator.pop(context, _name) : null, child: const Text('바꾸기')),
+      ],
+    );
+  }
+}
+
+// 216차: 매장 비밀번호 초기화 창 — 바꿀 칸만 채움(빈 칸은 그대로). 규칙은 서버 app.js applyPasswords와 같게
+class _PasswordResetDialog extends StatefulWidget {
+  const _PasswordResetDialog({required this.id, required this.name});
+  final String id;
+  final String name;
+
+  @override
+  State<_PasswordResetDialog> createState() => _PasswordResetDialogState();
+}
+
+class _PasswordResetDialogState extends State<_PasswordResetDialog> {
+  final _web = TextEditingController();
+  final _pad = TextEditingController();
+  final _pin = TextEditingController();
+  bool _show = false;
+
+  @override
+  void dispose() {
+    _web.dispose();
+    _pad.dispose();
+    _pin.dispose();
+    super.dispose();
+  }
+
+  String? get _webErr {
+    final v = _web.text.trim();
+    return v.isEmpty || (v.length >= 6 && v.length <= 100) ? null : '6자 이상';
+  }
+
+  String? get _padErr {
+    final v = _pad.text.trim();
+    return v.isEmpty || (v.length >= 4 && v.length <= 50) ? null : '4~50자';
+  }
+
+  String? get _pinErr {
+    final v = _pin.text.trim();
+    return v.isEmpty || RegExp(r'^\d{4,10}$').hasMatch(v) ? null : '숫자 4~10자리';
+  }
+
+  Map<String, String> get _fields => {
+        if (_web.text.trim().isNotEmpty) 'webPassword': _web.text.trim(),
+        if (_pad.text.trim().isNotEmpty) 'padPassword': _pad.text.trim(),
+        if (_pin.text.trim().isNotEmpty) 'pin': _pin.text.trim(),
+      };
+
+  bool get _ok => _fields.isNotEmpty && _webErr == null && _padErr == null && _pinErr == null;
+
+  Widget _field(TextEditingController c, String label, String hint, String? err, {bool number = false}) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextField(
+          controller: c,
+          obscureText: !_show,
+          keyboardType: number ? TextInputType.number : TextInputType.visiblePassword,
+          autocorrect: false,
+          enableSuggestions: false,
+          decoration: InputDecoration(labelText: label, helperText: hint, errorText: err, border: const OutlineInputBorder()),
+          onChanged: (_) => setState(() {}),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final kicks = _pad.text.trim().isNotEmpty
+        ? '★패드 비밀번호를 바꾸면 이 매장 손님 패드·관리자 패드가 모두 로그아웃돼요(새 비밀번호로 다시 로그인). 영업 중이면 나중에 하세요.'
+        : _pin.text.trim().isNotEmpty
+            ? '관리자 PIN을 바꾸면 관리자 패드(방 0)가 로그아웃돼요.'
+            : '관리자 웹 비밀번호만 바꾸면 패드는 그대로예요.';
+    return AlertDialog(
+      title: Text('${widget.id} — 비밀번호 초기화'),
+      content: SizedBox(
+        width: 400,
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${widget.name.isEmpty ? widget.id : widget.name} — 바꿀 칸만 채우세요. 빈 칸은 그대로예요.',
+                style: const TextStyle(color: Colors.black54, fontSize: 13)),
+            const SizedBox(height: 14),
+            _field(_web, '관리자 웹 비밀번호', '6자 이상 — 관리자 웹(godori-pad) 로그인', _webErr),
+            _field(_pad, '패드 비밀번호', '4~50자 — 손님 패드·관리자 패드 로그인', _padErr),
+            _field(_pin, '관리자 PIN', '숫자 4~10자리 — 패드 방 0', _pinErr, number: true),
+            Row(children: [
+              Checkbox(value: _show, onChanged: (v) => setState(() => _show = v == true)),
+              const Text('입력한 글자 보기'),
+            ]),
+            Text(kicks,
+                style: TextStyle(
+                    fontSize: 13, color: _pad.text.trim().isNotEmpty ? _red : Colors.black54)),
+          ]),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
+        FilledButton(onPressed: _ok ? () => Navigator.pop(context, _fields) : null, child: const Text('바꾸기')),
       ],
     );
   }

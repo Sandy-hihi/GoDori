@@ -321,6 +321,26 @@ test('운영자: 로그인, 매장 목록(승인 대기가 위), 정지하면 �
   assert.equal((await ops(h, 'POST', '/api/ops/store-delete', { body: { storeId: 'new-cafe' } })).status, 200);
   assert.equal(h.stores.stores.has('new-cafe'), false);
 });
+// 216차: 운영자 페이지 '비밀번호 초기화' — 관리자 웹과 같은 규칙·같은 패드 로그아웃
+test('216차 운영자: 매장 비밀번호 초기화', async () => {
+  const h = make();
+  const call = (body, token) => ops(h, 'POST', '/api/ops/store-passwords', { body, token });
+  assert.equal((await call({ storeId: 'platform6', webPassword: 'reset-web-1' }, 'admin-token')).status, 403); // 사장님 토큰은 안 됨
+  assert.equal((await call({ storeId: 'nope-cafe', webPassword: 'reset-web-1' })).status, 404);
+  assert.equal((await call({ storeId: 'platform6' })).status, 400);
+  assert.equal((await call({ storeId: 'platform6', pin: '12ab' })).status, 400);
+  const w = await call({ storeId: 'platform6', webPassword: 'reset-web-1' });
+  assert.equal(w.status, 200, JSON.stringify(w.body));
+  assert.deepEqual(w.body.changed, ['webPassword']);
+  assert.deepEqual(w.body.loggedOut, { pads: false, adminPad: false });
+  assert.equal(h.stores.stores.get('platform6').authEpoch, undefined); // 웹 비밀번호만이면 패드 그대로
+  assert.equal((await webLogin(h, 'reset-web-1')).status, 200);
+  const p = await call({ storeId: 'platform6', padPassword: 'reset-pad', pin: '246810' });
+  assert.equal(p.status, 200);
+  assert.deepEqual(p.body.loggedOut, { pads: true, adminPad: true });
+  assert.equal((await padLogin(h, { password: 'reset-pad', room: 1 })).status, 200);
+  assert.equal((await padLogin(h, { password: 'reset-pad', room: 0, pin: '246810' })).status, 200);
+});
 test('132차 운영자: 매장 이름 바꾸기, 승인하면 기본 데이터 한 번만, 정지한 매장은 아이디 확인 후 통째로 삭제', async () => {
   const h = make();
   assert.equal((await ops(h, 'POST', '/api/ops/store-rename', { body: { storeId: 'platform6', name: '  ' } })).status, 400);

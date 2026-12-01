@@ -272,14 +272,21 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
   async function pluginStore(merchantId, { fresh = false } = {}) {
     const hit = linkCache.get(merchantId);
     if (!fresh && hit && now() - hit.at < 30 * 1000) return hit.v;
+    // 216차: 한 가맹점이 두 매장에 연결돼 있으면(예: 테스트 포스를 platform6에서 안 끊고 test1에도 연결) 예전엔 목록에서
+    //   먼저 나온 매장으로 감 → 토스 연동을 켠 매장(features.tossPos)을 먼저, 없으면 예전처럼 처음 연결된 매장
     let v = null;
+    let off = null;
     for (const s of await stores.listStores()) {
       const cfg = await data.getConfig(s.id);
       if (cfg && cfg.mode === 'live' && String(cfg.merchantId) === merchantId) {
-        v = { storeId: s.id, cfg };
-        break;
+        if (s.features && s.features.tossPos === true) {
+          v = { storeId: s.id, cfg };
+          break;
+        }
+        if (!off) off = { storeId: s.id, cfg };
       }
     }
+    if (!v) v = off;
     linkCache.set(merchantId, { v, at: now() });
     return v;
   }

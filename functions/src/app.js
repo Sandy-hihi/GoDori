@@ -12,7 +12,7 @@
 //   POST /api/usage/report        (패드·관리자) { reads }  앱이 센 Firestore 읽기 수 보고
 //   POST /api/auth/verify-exit    (패드·관리자) { password }  패드 로그아웃 전 확인 — 패드 비밀번호 또는 관리자 PIN (55차)
 //   POST /api/store/features      (관리자) { adminDashboard }  패드 관리자 대시보드 켜기·끄기 (59차, tossPos는 운영자만)
-//   /api/ops/*                    운영자 페이지 (로그인, 매장 목록·승인·정지·삭제, 이용 통계) — 아래 opsRoute
+//   /api/ops/*                    운영자 페이지 (로그인, 매장 목록·승인·정지·삭제, 이용 통계, 216차 비밀번호 초기화) — 아래 opsRoute
 //   GET  /api/bgg/search?q=이름     이름으로 검색 -> { results: [{ id, name, yearPublished, thumbnail }] }
 //   GET  /api/bgg/lookup?id=13     geek ID 상세 -> { geekId, name, bggName, minPlayers, maxPlayers, recommendedPlayers, weight, rank, difficulty }
 //   GET  /api/bgg/image?id=13      사진 -> { dataUrl, contentType }
@@ -503,6 +503,17 @@ function createHandler({
       statusCache.delete(storeId);
       return { ok: true, store: storeId, name };
     }
+    // 216차: 매장 비밀번호 초기화(사장님이 잊었을 때) { storeId, padPassword?, pin?, webPassword? } — 관리자 웹과 같은 규칙·같은 패드 로그아웃
+    //   패드 비밀번호를 바꾸면 그 매장 손님·관리자 패드가 모두 로그아웃(120차) — 운영자 페이지 확인 창에서 알림
+    if (path === '/api/ops/store-passwords' && req.method === 'POST') {
+      const storeId = cleanStoreId(body.storeId);
+      const status = await stores.getStatus(storeId);
+      if (status == null) throw httpError(404, 'NO_STORE', '없는 매장이에요.');
+      rate(`ops-pw:${storeId}`, 10, MIN, '비밀번호 변경');
+      const r = await applyPasswords(storeId, body);
+      console.log(`[운영] ${storeId} 비밀번호 초기화: ${r.changed.join(', ')}`);
+      return { ...r, store: storeId };
+    }
     // 59차: 매장 기능 켜기·끄기 { storeId, adminDashboard?, tossPos? }
     if (path === '/api/ops/store-features' && req.method === 'POST') {
       const storeId = cleanStoreId(body.storeId);
@@ -607,7 +618,11 @@ function createHandler({
   async function setPasswords(req) {
     const user = await requireAdmin(req);
     rate(`pw:${user.store}`, 10, MIN, '비밀번호 변경');
-    const body = req.body || {};
+    return applyPasswords(user.store, req.body || {});
+  }
+
+  // 216차: 매장 비밀번호 바꾸기 본체 — 관리자 웹(setPasswords)과 운영자 페이지 '비밀번호 초기화'(/api/ops/store-passwords)가 같이 씀
+  async function applyPasswords(storeId, body) {
     const fields = {};
     if (body.padPassword != null) {
       const v = String(body.padPassword).trim();
@@ -625,7 +640,7 @@ function createHandler({
       fields.webPasswordHash = hashSecret(v);
     }
     if (!Object.keys(fields).length) throw httpError(400, 'NOTHING', '바꿀 비밀번호를 입력해 주세요.');
-    await stores.setSecrets(user.store, fields);
+    await stores.setSecrets(storeId, fields);
     // 120차: 패드 강제 로그아웃 — stores/{매장}.authEpoch {pad, admin} = 지금. 패드가 이 값을 보고 로그인 시각이 앞이면 로그아웃(pad_session_guard.dart)
     //   패드 비밀번호 → 손님 패드 + 관리자 패드(방 0도 패드 비밀번호로 들어옴) / PIN → 관리자 패드만 / 관리자 웹 비밀번호 → 패드는 그대로
     const kick = {};
@@ -636,10 +651,10 @@ function createHandler({
     }
     if (fields.pinHash) kick.admin = t;
     if (Object.keys(kick).length) {
-      await stores.setAuthEpoch(user.store, kick);
+      await stores.setAuthEpoch(storeId, kick);
       // 앱이 꺼져 있던 패드도 다음에 켤 때·1시간 안에 풀리게 갱신 토큰 취소 (관리자 웹은 그대로)
-      await Promise.resolve(revokeStoreTokens(user.store, { pads: kick.pad != null, adminPad: kick.admin != null, adminWeb: false }))
-        .catch((e) => console.warn('[비밀번호] 패드 로그인 끊기 실패', user.store, e && e.message));
+      await Promise.resolve(revokeStoreTokens(storeId, { pads: kick.pad != null, adminPad: kick.admin != null, adminWeb: false }))
+        .catch((e) => console.warn('[비밀번호] 패드 로그인 끊기 실패', storeId, e && e.message));
     }
     return {
       ok: true,

@@ -969,3 +969,38 @@ test('125차: 관리자 패드에서 지운 주문이 결제 대기에 남아도
   assert.deepEqual(data.rooms.get('platform6/3').open, []);
   assert.deepEqual(data.rooms.get('platform6/3').cycle, []);
 });
+
+// 216차: 한 가맹점이 두 매장에 연결돼 있으면(테스트 포스를 platform6에서 안 끊고 test1에도 연결) 토스 연동을 켠 매장으로
+test('216차: 같은 가맹점이 두 매장에 연결 — 플러그인은 토스 연동을 켠 매장 주문을 가져감', async () => {
+  const catalog = fakeCatalogFromMenus(MENUS);
+  const live = { mode: 'live', listCatalogItems: async () => catalog, createOrder: async () => { throw new Error('no'); } };
+  // 'aaa-cafe'가 목록에서 먼저 나오고 토스 연동은 꺼짐(예전엔 이 매장으로 갔음)
+  const stores = createMemoryStores({
+    'aaa-cafe': { name: '먼저', account: {}, features: { tossPos: false } },
+    platform6: { name: '플랫폼6', account: {}, features: { tossPos: true } },
+  });
+  const PORDER = { ...ORDER, lines: ORDER.lines.slice(0, 2), price: '9000' };
+  const data = createMemoryTossData({ menus: { platform6: MENUS, 'aaa-cafe': MENUS }, orders: { platform6: { a: PORDER } } });
+  const toss = createTossRoutes({
+    data, stores, live, webhookSecret: 'whsec', now: () => 1_800_000_000_000,
+    httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
+  });
+  const h = createHandler({ bgg: {}, stores, verifyIdToken: fakeVerify, createToken: async () => 'x', attempts: createMemoryAttempts(), toss, now: () => 1_800_000_000_000 });
+  const call = (method, path, { token, body } = {}) =>
+    h({ method, path, query: {}, body, headers: token ? { authorization: `Bearer ${token}` } : {} });
+  for (const storeId of ['aaa-cafe', 'platform6']) {
+    assert.equal((await call('POST', '/api/ops/toss/link', { token: 'ops', body: { storeId, mode: 'live', merchantId: '738910' } })).status, 200);
+    assert.equal((await call('POST', '/api/ops/toss/config', { token: 'ops', body: { storeId, via: 'plugin' } })).status, 200);
+  }
+  await call('POST', '/api/toss/menu-map', { token: 'admin', body: { map: { m1: catalog[0].id, m2: catalog[1].id } } });
+  assert.equal((await call('POST', '/api/toss/send-order', { token: 'pad3', body: { orderId: 'a' } })).body.tossPos.state, 'queued');
+  const dev = { merchantId: 738910, serial: 'POS1', version: '0.4.9' };
+  const token = (await call('POST', '/api/toss/plugin/hello', { body: dev })).body.deviceToken;
+  await call('POST', '/api/ops/toss/plugin-device', { token: 'ops', body: { merchantId: '738910', serial: 'POS1', approved: true } });
+  const hi = await call('POST', '/api/toss/plugin/hello', { body: { ...dev, token } });
+  assert.equal(hi.body.linkedStore, 'platform6');
+  const p = await call('POST', '/api/toss/plugin/poll', { body: { ...dev, token } });
+  assert.equal(p.status, 200, JSON.stringify(p.body));
+  assert.deepEqual(p.body.orders.map((o) => o.orderId), ['a']);
+});
+

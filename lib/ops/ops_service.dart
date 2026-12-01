@@ -165,6 +165,10 @@ class OpsService {
   static Future<void> renameStore(String storeId, String name) =>
       _call('POST', '/api/ops/store-rename', body: {'storeId': storeId, 'name': name});
 
+  /// 216차: 매장 비밀번호 초기화 — [fields]: webPassword·padPassword·pin 중 바꿀 것만 → { changed, loggedOut }
+  static Future<Map<String, dynamic>> resetStorePasswords(String storeId, Map<String, String> fields) =>
+      _call('POST', '/api/ops/store-passwords', body: {'storeId': storeId, ...fields});
+
   static Future<Map<String, dynamic>> usage(int days) => _call('GET', '/api/ops/usage', query: {'days': '$days'});
 
   /// 매장 통계 (65차) — storeId: 매장 아이디 또는 'all'(운영 중인 매장 전체). 인기 메뉴·게임·시간대별 주문
