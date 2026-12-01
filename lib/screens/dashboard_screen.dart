@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:boardpad/models/home_layout.dart';
 import 'package:boardpad/services/home_layout_service.dart';
+import 'package:boardpad/services/pad_image_cache.dart';
 import 'package:boardpad/widgets/home/home_theme.dart';
 import 'package:boardpad/widgets/home/home_view.dart';
 
@@ -17,6 +18,13 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   late final Stream<HomeLayout> _layoutStream = HomeLayoutService.watch();
+
+  @override
+  void initState() {
+    super.initState();
+    // 196차: 홈이 뜨고 조금 뒤 아직 기기에 없는 게임 사진을 미리 받아 둠 (태블릿 앱만, 웹은 아무것도 안 함)
+    PadImageCache.warmUp();
+  }
 
   @override
   Widget build(BuildContext context) {

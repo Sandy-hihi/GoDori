@@ -684,7 +684,8 @@ class _GameListScreenState extends State<GameListScreen> {
 
   // 게임 상세 팝업 (159차: 크게 — 왼쪽 사진은 비율 그대로 선명하게, 오른쪽 빈 곳에 자세한 설명, 룰북은 있을 때만)
   void _showDetail(Map<String, dynamic> game) {
-    InsightService.gameViewed(game['_docId']?.toString()); // 매장 통계(65차) — 많이 찾는 게임
+    // 매장 통계(65차) — 많이 찾는 게임. 197차: 검색어가 있는 목록에서 열면 '검색해서 연 것'(인기 순위 가중치)
+    InsightService.gameViewed(game['_docId']?.toString(), fromSearch: searchQuery.trim().isNotEmpty);
     final title = guestField(context, game, 'title');
     final koTitle = (game['title'] ?? '').toString().trim();
     final bggName = (game['bggName'] ?? '').toString().trim();

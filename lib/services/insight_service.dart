@@ -15,6 +15,7 @@ import 'store_scope.dart';
 /// 실패해도 손님 화면에는 아무 영향 없음 (주문은 못 센 채로 지나감, 게임 조회는 다음에 다시 보냄)
 class InsightService {
   static final Map<String, int> _views = {};
+  static final Map<String, int> _searches = {}; // 197차: 그중 검색해서 연 횟수 (인기 보드게임 순위 가중치)
   static final Map<String, DateTime> _lastSeen = {};
   static Timer? _timer;
   static bool _sending = false;
@@ -28,8 +29,8 @@ class InsightService {
     }
   }
 
-  /// 게임 상세를 열었을 때 (게임 문서 ID)
-  static void gameViewed(String? gameId) {
+  /// 게임 상세를 열었을 때 (게임 문서 ID). fromSearch = 검색어를 넣은 목록에서 연 것 (197차)
+  static void gameViewed(String? gameId, {bool fromSearch = false}) {
     if (gameId == null || gameId.isEmpty || !StoreScope.isSet) return;
     final now = DateTime.now();
     final prev = _lastSeen[gameId];
@@ -37,6 +38,7 @@ class InsightService {
     _lastSeen[gameId] = now;
     if (!_views.containsKey(gameId) && _views.length >= 250) return; // 보고가 계속 실패할 때 너무 쌓이지 않게
     _views[gameId] = (_views[gameId] ?? 0) + 1;
+    if (fromSearch) _searches[gameId] = (_searches[gameId] ?? 0) + 1;
     _timer ??= Timer.periodic(const Duration(minutes: 10), (_) => flush());
     if (_views.values.fold<int>(0, (a, b) => a + b) >= 50) flush();
   }
@@ -44,9 +46,16 @@ class InsightService {
   static Future<void> flush() async {
     if (_sending || _views.isEmpty || !StoreScope.isSet) return;
     final batch = Map<String, int>.from(_views);
+    final searchBatch = {
+      for (final e in _searches.entries)
+        if (batch.containsKey(e.key)) e.key: e.value < batch[e.key]! ? e.value : batch[e.key]!,
+    };
     _sending = true;
     try {
-      final status = await _post('/api/stats/report', {'gameViews': batch});
+      final status = await _post('/api/stats/report', {
+        'gameViews': batch,
+        if (searchBatch.isNotEmpty) 'searchViews': searchBatch,
+      });
       // 200이면 보낸 만큼 빼고, 400(값이 이상함)이면 다시 보내도 소용없어서 버림. 그 밖(네트워크·429·5xx)은 다음에 다시
       if (status == 200 || status == 400) {
         batch.forEach((id, n) {
@@ -55,6 +64,14 @@ class InsightService {
             _views[id] = left;
           } else {
             _views.remove(id);
+          }
+        });
+        searchBatch.forEach((id, n) {
+          final left = (_searches[id] ?? 0) - n;
+          if (left > 0) {
+            _searches[id] = left;
+          } else {
+            _searches.remove(id);
           }
         });
       }

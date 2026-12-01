@@ -19,6 +19,7 @@ import 'package:boardpad/widgets/app_network_image.dart';
 import 'package:boardpad/widgets/home_common.dart';
 import 'ai_recommend_dialog.dart';
 import 'extra_widgets.dart';
+import 'popular_rank_widget.dart';
 import 'home_theme.dart';
 import 'wifi_widget.dart';
 import 'package:boardpad/services/store_scope.dart';
@@ -331,6 +332,8 @@ Widget buildGridWidget(BuildContext context, GridItem item, int? roomNumber, {bo
       return RandomGameWidget(roomNumber: roomNumber, w: item.w, h: item.h, preview: preview);
     case 'newGames':
       return NewGamesWidget(roomNumber: roomNumber, preview: preview);
+    case 'popularRank': // 197차
+      return PopularRankWidget(options: o, roomNumber: roomNumber, thin: item.h == 1, preview: preview);
     case 'storeHours':
       return StoreHoursWidget(options: o, w: item.w, h: item.h, preview: preview);
   }
@@ -411,7 +414,7 @@ class _PhotoCard extends StatelessWidget {
         boxShadow: const [BoxShadow(color: Color(0x143C2814), blurRadius: 20, offset: Offset(0, 6))],
       ),
       child: Material(
-        color: background,
+        color: homeTileColor(context, background), // 196차: 사장님이 고른 배경색
         borderRadius: BorderRadius.circular(24),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -536,7 +539,7 @@ class _SearchWidgetState extends State<_SearchWidget> {
         child: Container(
           height: 56,
           padding: const EdgeInsets.only(left: 18, right: 6),
-          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(28)),
+          decoration: BoxDecoration(color: homeTileColor(context, Colors.white), borderRadius: BorderRadius.circular(28)), // 196차
           child: _field(),
         ),
       );
@@ -776,7 +779,7 @@ class _MenuPickWidgetState extends State<_MenuPickWidget> {
         final imageUrl = m?['imageUrl']?.toString();
         final soldOut = m != null && SoldOutSchedule.menuSoldOut(m, menuId!, rulesSnap.data ?? const []);
         return Material(
-          color: kCreamCard,
+          color: homeTileColor(context, kCreamCard), // 196차
           borderRadius: BorderRadius.circular(22),
           clipBehavior: Clip.antiAlias,
           child: InkWell(

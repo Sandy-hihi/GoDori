@@ -2141,5 +2141,21 @@ const guestMessages = <String, List<String>> {
     "Couldn't open YouTube. Please check the internet connection.",
     "无法打开YouTube。请检查网络连接。",
     "YouTubeを開けませんでした。インターネット接続を確認してください。"
+  ],
+  // 197차: 홈 '인기 보드게임' 위젯
+  "인기 보드게임": [
+    "Popular games",
+    "热门桌游",
+    "人気ボードゲーム"
+  ],
+  "인기 보드게임 순위": [
+    "Popular board game ranking",
+    "热门桌游排行",
+    "人気ボードゲームランキング"
+  ],
+  "최근 30일 동안 손님들이 많이 찾은 게임이에요": [
+    "Games our guests looked up most in the last 30 days",
+    "最近30天顾客最常查看的游戏",
+    "最近30日間でお客様によく見られたゲームです"
   ]
 };

@@ -2,7 +2,8 @@
 // 매장 통계 (65차) — 매장별로 손님이 많이 주문한 메뉴·많이 찾은 게임. 운영자 페이지 '매장 통계' 탭에서 봄
 //
 //   POST /api/stats/order      (패드) { orderId }  주문 직후 패드가 부름 → 서버가 주문 문서를 읽어 메뉴별로 셈 (한 주문은 한 번만)
-//   POST /api/stats/report     (패드) { gameViews: { 게임 ID: 횟수 } }  손님이 게임 상세를 연 횟수 (패드가 모아서 10분마다)
+//   POST /api/stats/report     (패드) { gameViews: { 게임 ID: 횟수 }, searchViews?: { 게임 ID: 횟수 } }  손님이 게임 상세를 연 횟수 (패드가 모아서 10분마다)
+//                              197차 searchViews = 그중 검색해서 연 횟수 (인기 보드게임 순위 src/popular.js가 가중치를 더 줌)
 //   GET  /api/ops/insights?storeId=<매장 아이디 | all>&days=7|30|90   (운영자) 기간 합계 — 인기 메뉴·인기 게임·시간대별 주문
 //   GET  /api/ops/video-stats?storeId=<매장 아이디 | all>&days=1|7|30|90|0   (운영자, 112차) 룰 영상 재생 통계 — 0 = 전체(누적)
 //        (관리자 웹에서 보던 화면을 112차에 운영자 페이지로 옮김 — videoStats·videoStatsDaily는 보안 규칙상 이제 서버만 읽음)
@@ -11,7 +12,7 @@
 //   stores/{매장}/statsDaily/{YYYY-MM-DD}  (한국 날짜)
 //     { date, orders, revenue, items, hours: { '0'~'23': 주문 수 },
 //       menus: { <메뉴 키>: { name, category, qty, revenue, orders, options: { '그룹: 옵션': 개수 } } },
-//       views, gameViews: { <게임 ID>: 횟수 } }
+//       views, gameViews: { <게임 ID>: 횟수 }, searches, searchViews: { <게임 ID>: 횟수 } }  (197차 search*)
 //     메뉴 키 = 고도리 메뉴 ID (없으면 'n_' + 이름)
 //   stores/{매장}/orders/{주문}.statsAt   센 시각 (같은 주문을 두 번 세지 않게)
 //   룰 영상 재생은 원래 있던 stores/{매장}/videoStatsDaily (index.js createVideoStats)를 같이 읽음
@@ -295,7 +296,7 @@ function createFirestoreInsights(db) {
         return 'counted';
       });
     },
-    async addGameViews(storeId, date, views) {
+    async addGameViews(storeId, date, views, searches = {}) {
       const gameViews = {};
       let total = 0;
       for (const [id, n] of Object.entries(views)) {
@@ -303,7 +304,16 @@ function createFirestoreInsights(db) {
         total += n;
       }
       if (!total) return;
-      await store(storeId).collection('statsDaily').doc(date).set({ date, views: inc(total), gameViews }, { merge: true });
+      const data = { date, views: inc(total), gameViews };
+      // 197차: 검색해서 연 횟수 (있을 때만 — 빈 맵을 merge로 쓰면 기존 값이 지워짐)
+      const searchViews = {};
+      let sTotal = 0;
+      for (const [id, n] of Object.entries(searches)) {
+        searchViews[id] = inc(n);
+        sTotal += n;
+      }
+      if (sTotal) Object.assign(data, { searches: inc(sTotal), searchViews });
+      await store(storeId).collection('statsDaily').doc(date).set(data, { merge: true });
     },
     async daysSince(storeId, from) {
       const snap = await store(storeId).collection('statsDaily').where('date', '>=', from).get();
@@ -389,12 +399,17 @@ function createMemoryInsights({ orders = {}, games = {}, video = {}, videoTotals
       }
       return 'counted';
     },
-    async addGameViews(storeId, date, views) {
+    async addGameViews(storeId, date, views, searches = {}) {
       const d = doc(storeId, date);
       d.gameViews = d.gameViews || {};
       for (const [id, n] of Object.entries(views)) {
         add(d.gameViews, id, n);
         add(d, 'views', n);
+      }
+      for (const [id, n] of Object.entries(searches)) {
+        d.searchViews = d.searchViews || {};
+        add(d.searchViews, id, n);
+        add(d, 'searches', n);
       }
     },
     async daysSince(storeId, from) {
@@ -513,7 +528,18 @@ function createInsightRoutes({ data, stores, now = () => Date.now(), httpError }
         if (!ID_RE.test(id) || !Number.isFinite(c) || c < 1 || c > 500) throw httpError(400, 'INVALID', '보고 값이 올바르지 않아요.');
         views[id] = c;
       }
-      if (Object.keys(views).length) await data.addGameViews(user.store, seoulDateKey(new Date(now())), views);
+      // 197차: 그중 검색해서 연 횟수 (없어도 됨 — 예전 패드). 상세 연 횟수보다 많으면 상세 횟수까지만
+      const searches = {};
+      const rawS = body.searchViews;
+      if (rawS != null) {
+        if (typeof rawS !== 'object' || Array.isArray(rawS)) throw httpError(400, 'INVALID', '보고 값이 올바르지 않아요.');
+        for (const [id, n] of Object.entries(rawS).slice(0, MAX_REPORT_GAMES)) {
+          const c = Math.trunc(Number(n));
+          if (!ID_RE.test(id) || !Number.isFinite(c) || c < 1 || c > 500) throw httpError(400, 'INVALID', '보고 값이 올바르지 않아요.');
+          if (views[id]) searches[id] = Math.min(c, views[id]);
+        }
+      }
+      if (Object.keys(views).length) await data.addGameViews(user.store, seoulDateKey(new Date(now())), views, searches);
       return { ok: true };
     }
 

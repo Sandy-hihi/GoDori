@@ -85,6 +85,10 @@ const List<WidgetSpec> widgetCatalog = [
   // 134차
   WidgetSpec('randomGame', '랜덤 게임 뽑기', '인원을 고르면 게임 하나를 뽑아 줌', Icons.shuffle, WidgetCategory.game,
       [WidgetSize(2, 4), WidgetSize(2, 3), WidgetSize(3, 4)]),
+  // 197차: 인기 보드게임 순위 (실시간 검색어처럼 1~10위가 돌아감) — 관리자 고정 순위 + 자동(최근 30일)
+  WidgetSpec('popularRank', '인기 보드게임 순위', '1~10위가 돌아가며 보임 — 누르면 10위까지, 순위 고정 가능', Icons.local_fire_department_outlined,
+      WidgetCategory.game, [WidgetSize(2, 1), WidgetSize(3, 1), WidgetSize(4, 1), WidgetSize(2, 2), WidgetSize(3, 2)],
+      hasOptions: true),
   WidgetSpec('newGames', '새로 들어온 게임', '등록 30일 이내(NEW) 게임 사진 — 없으면 손님 화면에선 숨김', Icons.inventory_2_outlined,
       WidgetCategory.game, [WidgetSize(3, 2), WidgetSize(4, 2), WidgetSize(2, 4), WidgetSize(3, 4)]),
   // 주문
@@ -218,13 +222,86 @@ const Map<String, String> linkTargets = {
   'orders': '주문 내역', // 84차 — 토스 POS 연동 매장에서만 손님 화면에 보임
 };
 
-/// 왼쪽 영역 배경색 후보
+/// 왼쪽 영역 배경색 후보 (196차: 4색 → 16색. 밝은 색이면 글자가 저절로 진한 색 — HomeLayout.sidebarIsLight)
 const List<Color> sidebarColors = [
+  // 짙은 색 (글자 밝게)
   Color(0xFF2A2420), // 짙은 갈색
+  Color(0xFF4A3426), // 초콜릿
   Color(0xFF1F3A2A), // 짙은 초록
+  Color(0xFF0F4C4C), // 짙은 청록
   Color(0xFF23314D), // 짙은 남색
+  Color(0xFF1E2A38), // 차콜 블루
+  Color(0xFF2D2A4A), // 짙은 보라
+  Color(0xFF4A1F2B), // 와인
+  Color(0xFF333333), // 짙은 회색
+  // 밝은 색 (글자 진하게)
   Color(0xFFEFE6D6), // 밝은 크림
+  Color(0xFFFFFFFF), // 흰색
+  Color(0xFFF4EDE1), // 베이지
+  Color(0xFFE1EEFB), // 하늘
+  Color(0xFFE3F4E6), // 연초록
+  Color(0xFFFDE2EA), // 분홍
+  Color(0xFFECEAE5), // 연회색
 ];
+
+/// 196차: 격자 위젯 배경색 (GridItem options.bgColor = '#RRGGBB', 없으면 위젯 원래 색)
+/// 글자가 진한 위젯은 밝은 색만, 글자가 흰 위젯(방 번호·직원 호출)은 짙은·선명한 색만 고를 수 있음 → 글자가 안 묻힘
+const List<Color> widgetLightColors = [
+  Color(0xFFFFFFFF), // 흰색
+  Color(0xFFFFF7EA), // 크림
+  Color(0xFFF4EDE1), // 베이지
+  Color(0xFFFFE8D6), // 살구
+  Color(0xFFFFDCD3), // 복숭아
+  Color(0xFFFDE2EA), // 분홍
+  Color(0xFFEFE7FB), // 연보라
+  Color(0xFFE4E2F7), // 라벤더
+  Color(0xFFE1EEFB), // 하늘
+  Color(0xFFDDF2F0), // 민트
+  Color(0xFFE3F4E6), // 연초록
+  Color(0xFFEEF5D9), // 연두
+  Color(0xFFFFF4C7), // 레몬
+  Color(0xFFECEAE5), // 연회색
+];
+
+const List<Color> widgetDarkColors = [
+  Color(0xFF26211C), // 먹색
+  Color(0xFF4A3426), // 초콜릿
+  Color(0xFF23314D), // 남색
+  Color(0xFF2459A8), // 파랑
+  Color(0xFF1F3A2A), // 짙은 초록
+  Color(0xFF2E7D5B), // 초록
+  Color(0xFF0F6E6E), // 청록
+  Color(0xFF5B3FA8), // 보라
+  Color(0xFF6E2639), // 와인
+  Color(0xFFC0392B), // 빨강
+  Color(0xFFE2711D), // 주황
+  Color(0xFFA8741A), // 겨자
+];
+
+/// 위젯 종류별로 고를 수 있는 배경색 (빈 목록이면 배경색 설정 없음 — 사진 배너·인사말은 바탕이 없음)
+List<Color> widgetBgChoices(String type) {
+  switch (type) {
+    case 'banner':
+    case 'greeting':
+    case 'aiPick':
+      return const [];
+    case 'room':
+    case 'staffCall':
+      return widgetDarkColors;
+  }
+  return widgetLightColors;
+}
+
+/// 저장된 배경색 (고를 수 없는 색이면 무시 → 원래 색)
+Color? widgetBgColorOf(GridItem item) {
+  final raw = item.options['bgColor']?.toString();
+  if (raw == null || raw.isEmpty) return null;
+  final c = colorFromHex(raw, const Color(0x00000000));
+  for (final choice in widgetBgChoices(item.type)) {
+    if (choice.toARGB32() == c.toARGB32()) return choice;
+  }
+  return null;
+}
 
 String colorToHex(Color c) =>
     '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';

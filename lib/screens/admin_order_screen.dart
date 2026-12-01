@@ -10,6 +10,7 @@ import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/widgets/toss_send_badge.dart';
 import 'package:boardpad/screens/admin_room_board_screen.dart';
 import 'package:boardpad/widgets/admin_pad_gate.dart';
+import 'package:boardpad/utils/order_items.dart';
 
 class AdminOrderScreen extends StatefulWidget {
   const AdminOrderScreen({super.key});
@@ -29,12 +30,19 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
   bool _callsReady = false;
   final Set<String> _seenOrders = {};
   bool _ordersReady = false;
+  // 183차: 주문 카드 메뉴 줄을 같은 카테고리끼리 묶을 때 쓰는 [카테고리 관리] 순서 (문서 하나 구독)
+  StreamSubscription? _categorySubscription;
+  List<String> _categoryOrder = const [];
 
   @override
   void initState() {
     super.initState();
     _listenForStaffCalls();
     _listenForOrders();
+    _categorySubscription = StoreScope.col('settings').doc('categories').snapshots().listen((d) {
+      final list = (d.data()?['list'] as List?)?.map((e) => e.toString()).toList() ?? const <String>[];
+      if (mounted) setState(() => _categoryOrder = list);
+    }, onError: (_) {});
   }
 
   /// 새로 생긴 문서가 있으면 true. 서버 결과를 처음 받기 전까지는 목록만 채우고 false
@@ -75,6 +83,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
   void dispose() {
     _callSubscription?.cancel();
     _orderSubscription?.cancel();
+    _categorySubscription?.cancel();
     _audioPlayer.dispose();
     super.dispose();
   }
@@ -328,7 +337,9 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
                     final isCompleted = statusStr == 'completed';
                     final isReady = statusStr == 'ready';
 
-                    final items = data['items'] as List<dynamic>? ?? [];
+                    // 183차: 같은 카테고리 메뉴끼리 붙여서 (예: 음료는 음료끼리)
+                    final items = groupOrderItems(
+                        data['items'] as List<dynamic>? ?? const [], data['lines'] as List<dynamic>?, _categoryOrder);
 
                     // 폰 세로(폭 600 미만): 위아래로 쌓는 카드 — 가로 고정폭(방 100·가격 120·버튼 132)이 375px에 안 들어가서 (80차)
                     if (MediaQuery.sizeOf(context).width < 600) {
@@ -354,8 +365,11 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
                           BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 5, offset: const Offset(0, 2))
                         ],
                       ),
-                      height: 140,
+                      // 183차: 높이 140 고정 → 메뉴 줄 수만큼 늘어남 (최소 140). 왼쪽 방 번호 칸·버튼은 카드 높이만큼
+                      constraints: const BoxConstraints(minHeight: 140),
+                      child: IntrinsicHeight(
                       child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           // 왼쪽: 방 번호
                           Container(
@@ -404,15 +418,12 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        Expanded(
-                                          child: ListView.builder(
-                                            physics: const NeverScrollableScrollPhysics(),
-                                            itemCount: items.length,
-                                            itemBuilder: (context, i) {
-                                              return Text(items[i].toString(), style: TextStyle(fontSize: 16, color: isCompleted ? Colors.grey : Colors.black87));
-                                            },
+                                        for (final it in items)
+                                          Padding(
+                                            padding: const EdgeInsets.only(bottom: 2),
+                                            child: Text(it, style: TextStyle(fontSize: 16, color: isCompleted ? Colors.grey : Colors.black87)),
                                           ),
-                                        ),
+                                        const Spacer(), // 메뉴가 적으면 요청사항은 카드 아래쪽에 (예전 모양)
                                         Divider(color: Colors.grey[300]),
                                         Text(data['notes'] ?? '', style: TextStyle(fontSize: 12, color: isCompleted ? Colors.grey : Colors.grey[600])),
                                       ],
@@ -430,6 +441,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
                             ),
                           ),
                         ],
+                      ),
                       ),
                     );
                   },
@@ -451,7 +463,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
     required OrderFlow flow,
     required bool isCompleted,
     required bool isReady,
-    required List<dynamic> items,
+    required List<String> items,
   }) {
     final Color roomColor = isCompleted ? Colors.black87 : Color((data['roomColor'] as int?) ?? 0xFFC2365A);
     final Color ink = isCompleted ? Colors.grey : Colors.black87;
@@ -502,7 +514,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
                 for (final it in items)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
-                    child: Text(it.toString(), style: TextStyle(fontSize: 16, color: ink, height: 1.3)),
+                    child: Text(it, style: TextStyle(fontSize: 16, color: ink, height: 1.3)),
                   ),
                 if (notes.isNotEmpty) ...[
                   const SizedBox(height: 4),
@@ -548,7 +560,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
       return ElevatedButton(
         onPressed: () => _deleteOrder(docId),
         style: ElevatedButton.styleFrom(
-          backgroundColor: Colors.redAccent,
+          backgroundColor: const Color(0xFFE53935), // 183차 신호등: 빨강
           fixedSize: fixed,
           minimumSize: minimum,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8.0)),
@@ -557,10 +569,12 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
       );
     }
 
-    final Color color = switch (currentStatus) {
-      'pending' => const Color(0xFFE67E22),
-      'ready' => const Color(0xFF27AE60),
-      _ => const Color(0xFFD35400),
+    // 183차 신호등: 준비 시작 = 연한 파랑, 서빙 완료(픽업은 준비 완료) = 노랑, 삭제 = 빨강.
+    //        밝은 바탕이라 글자는 진한 색. 픽업의 '받아 감'(ready)은 예전처럼 초록
+    final (Color color, Color textColor) = switch (currentStatus) {
+      'pending' => (const Color(0xFF90CAF9), const Color(0xFF0D3C61)),
+      'ready' => (const Color(0xFF27AE60), Colors.white),
+      _ => (const Color(0xFFFFD54F), const Color(0xFF4E3B00)),
     };
     return ElevatedButton(
       onPressed: () => _toggleOrderStatus(docId, currentStatus, flow),
@@ -573,7 +587,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
       ),
       child: Text(flow.buttonLabel(currentStatus),
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white, height: 1.25)),
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: textColor, height: 1.25)),
     );
   }
 }

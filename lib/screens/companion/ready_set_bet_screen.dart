@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show Random;
 
 import 'package:boardpad/models/companion/ready_set_bet_commentary.dart';
 import 'package:boardpad/models/companion/ready_set_bet_race.dart';
@@ -81,8 +82,9 @@ class _ReadySetBetScreenState extends State<ReadySetBetScreen> {
   Future<void> _start() async {
     final id = ++_run;
     setState(() => _started = true);
-    setState(() => _caption = RaceVoice.ready.text.text);
-    await Voice.instance.play(RaceVoice.ready);
+    final ready = Random().nextBool() ? RaceVoice.ready : RaceVoice.ready2; // 193차: 출발 멘트 두 가지
+    setState(() => _caption = ready.text.text);
+    await Voice.instance.play(ready);
     for (final n in const [RaceVoice.three, RaceVoice.two, RaceVoice.one]) {
       if (!_alive(id)) return;
       setState(() => _countdown = n.text.text);
@@ -90,11 +92,12 @@ class _ReadySetBetScreenState extends State<ReadySetBetScreen> {
       await Future.delayed(const Duration(milliseconds: 850));
     }
     if (!_alive(id)) return;
+    final go = Random().nextBool() ? RaceVoice.go : RaceVoice.go2;
     setState(() {
-      _countdown = RaceVoice.go.text.text;
-      _caption = RaceVoice.go.text.text;
+      _countdown = go.text.text;
+      _caption = go.text.text;
     });
-    unawaited(Voice.instance.play(RaceVoice.go, priority: 3));
+    unawaited(Voice.instance.play(go, priority: 3));
     await Future.delayed(const Duration(milliseconds: 1100));
     if (!_alive(id)) return;
     setState(() => _countdown = null);
@@ -122,6 +125,11 @@ class _ReadySetBetScreenState extends State<ReadySetBetScreen> {
         if (second != null && _alive(id)) {
           setState(() => _caption = second.text.text);
           await Voice.instance.play(second, priority: 5);
+        }
+        final third = _caster.thirdPlace(_race); // 193차
+        if (third != null && _alive(id)) {
+          setState(() => _caption = third.text.text);
+          await Voice.instance.play(third, priority: 5);
         }
         break;
       }

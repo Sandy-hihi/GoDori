@@ -2,6 +2,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
+import 'package:boardpad/services/pad_image_cache.dart';
+
 /// 인터넷 이미지 공용 위젯.
 /// - 웹(관리자 웹·크롬 실행): 브라우저 기본 방식(Image.network)으로 불러옴.
 ///   CachedNetworkImage는 웹에서 페이지를 옮겼다가 돌아오면 이미 본 이미지를 다시 못 그리고
@@ -61,6 +63,12 @@ class AppNetworkImage extends StatelessWidget {
       errorWidget: errorWidget,
       memCacheWidth: cacheWidth,
       filterQuality: filterQuality ?? FilterQuality.low,
+      // 196차: 200장만 남기던 기본 저장소 대신 3000장·180일 저장소 (pad_image_cache.dart)
+      cacheManager: PadImageCache.manager,
+      // 196차: 기기에 저장된 사진도 0.5초 동안 서서히 나타나서 '늦게 뜨는' 것처럼 보였음 → 거의 바로
+      fadeInDuration: const Duration(milliseconds: 120),
+      fadeOutDuration: Duration.zero,
+      placeholderFadeInDuration: Duration.zero,
     );
   }
 }

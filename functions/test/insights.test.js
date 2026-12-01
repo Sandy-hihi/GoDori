@@ -100,6 +100,13 @@ test('게임 상세 조회 보고: 패드만 세고 값 검사', async () => {
   const d = data.daily.get('platform6/2026-11-06');
   assert.deepEqual(d.gameViews, { g1: 3, g2: 1 });
   assert.equal(d.views, 4);
+  assert.equal(d.searchViews, undefined); // 예전 패드(searchViews 없음)
+  // 197차: 검색해서 연 횟수 — 상세 횟수까지만, 상세에 없는 게임은 버림
+  assert.equal((await call('POST', '/api/stats/report', { token: 'pad3', body: { gameViews: { g1: 2 }, searchViews: { g1: 5, g2: 1 } } })).status, 200);
+  assert.deepEqual(d.searchViews, { g1: 2 });
+  assert.equal(d.searches, 2);
+  assert.equal((await call('POST', '/api/stats/report', { token: 'pad3', body: { gameViews: { g1: 1 }, searchViews: [1] } })).status, 400);
+  assert.equal((await call('POST', '/api/stats/report', { token: 'pad3', body: { gameViews: { g1: 1 }, searchViews: { 'a/b': 1 } } })).status, 400);
 });
 
 test('운영자: 매장별·전체 매장 통계', async () => {

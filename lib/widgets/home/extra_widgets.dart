@@ -580,7 +580,7 @@ class LanguageWidget extends StatelessWidget {
         if (h == 1) {
           return Container(
             padding: const EdgeInsets.all(6),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
+            decoration: BoxDecoration(color: homeTileColor(context, Colors.white), borderRadius: BorderRadius.circular(18)), // 196차
             child: Row(
               children: [
                 for (var i = 0; i < 4; i++) ...[
@@ -1055,24 +1055,32 @@ class _NewGamesWidgetState extends State<NewGamesWidget> {
               InkWell(
                 borderRadius: BorderRadius.circular(8),
                 onTap: () => homeGo(context, GameListScreen(roomNumber: widget.roomNumber, initialTab: 'NEW')),
+                // 196차: 예전엔 제목(Flexible)과 Spacer가 남는 자리를 반씩 나눠 가져 '모두 보기'가 가운데쯤에 떠 있었음
+                // → 제목·NEW를 Expanded 안에 넣어 '모두 보기'가 위젯 오른쪽 위 끝에 붙게
                 child: Row(
                   children: [
-                    const Icon(Icons.inventory_2_outlined, color: kBlue, size: 20),
+                    Expanded(
+                      child: Row(
+                        children: [
+                          const Icon(Icons.inventory_2_outlined, color: kBlue, size: 20),
+                          const SizedBox(width: 8),
+                          const Flexible(
+                            child: GuestText('새로 들어온 게임',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kInk)),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(color: kBlue, borderRadius: BorderRadius.circular(8)),
+                            child: const Text('NEW',
+                                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white)),
+                          ),
+                        ],
+                      ),
+                    ),
                     const SizedBox(width: 8),
-                    const Flexible(
-                      child: GuestText('새로 들어온 게임',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kInk)),
-                    ),
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                      decoration: BoxDecoration(color: kBlue, borderRadius: BorderRadius.circular(8)),
-                      child: const Text('NEW',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white)),
-                    ),
-                    const Spacer(),
                     const GuestText('모두 보기', style: TextStyle(fontSize: 13, color: kMuted)),
                     const Icon(Icons.chevron_right, color: kMuted, size: 20),
                   ],
@@ -1084,9 +1092,36 @@ class _NewGamesWidgetState extends State<NewGamesWidget> {
                   const gap = 10.0;
                   final cols = max(1, ((c.maxWidth + gap) / (130 + gap)).floor());
                   final rows = max(1, ((c.maxHeight + gap) / (150 + gap)).floor());
-                  final cellW = (c.maxWidth - gap * (cols - 1)) / cols;
                   final cellH = (c.maxHeight - gap * (rows - 1)) / rows;
-                  final shown = list.take(cols * rows).toList();
+                  if (list.length > cols * rows) {
+                    // 196차: 칸보다 게임이 많으면 옆으로 밀어서 더 보기 — 다음 카드가 살짝 보이게(0.35장) 폭을 줄여 넘길 수 있다는 걸 알려 줌.
+                    // 세로로 여러 줄이면 한 칸(열)에 위→아래로 rows장씩. 사진은 화면에 들어올 때 불러옴(ListView.builder)
+                    final colW = (c.maxWidth - gap * cols) / (cols + 0.35);
+                    final colCount = (list.length + rows - 1) ~/ rows;
+                    return ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: colCount,
+                      separatorBuilder: (_, _) => const SizedBox(width: gap),
+                      itemBuilder: (context, ci) => SizedBox(
+                        width: colW,
+                        child: Column(
+                          children: [
+                            for (var r = 0; r < rows; r++) ...[
+                              if (r > 0) const SizedBox(height: gap),
+                              SizedBox(
+                                height: cellH,
+                                child: ci * rows + r < list.length
+                                    ? _NewGameCard(game: list[ci * rows + r], roomNumber: widget.roomNumber)
+                                    : null,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    );
+                  }
+                  final cellW = (c.maxWidth - gap * (cols - 1)) / cols;
+                  final shown = list;
                   return Wrap(
                     spacing: gap,
                     runSpacing: gap,

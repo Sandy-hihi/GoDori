@@ -104,6 +104,7 @@ function getHandle() {
   const { createOrderRoutes, createFirestoreOrders } = require('./src/orders');
   const { createP6SyncRoutes, createFirestoreP6Data, p6Fetcher } = require('./src/p6-sync');
   const { createGameInfoRoutes, createFirestoreGameInfoData } = require('./src/game-info');
+  const { createPopularRoutes, createFirestorePopular } = require('./src/popular');
 
   const db = getDb();
   const storesData = createFirestoreStores(db);
@@ -161,6 +162,11 @@ function getHandle() {
     insights: createInsightRoutes({
       data: createFirestoreInsights(db),
       stores: storesData,
+      httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
+    }),
+    // 인기 보드게임 순위 (197차): 관리자 웹 [지금 다시 계산] — 평소엔 아래 popularRanks가 매시간
+    popular: createPopularRoutes({
+      data: createFirestorePopular(db),
       httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
     }),
     // 손님 패드 주문 (147차): 가격·이름을 서버가 메뉴 문서로 계산해서 stores/{매장}/orders 에 씀
@@ -524,6 +530,25 @@ const dailyPicksFunction = AI_ENABLED && onSchedule(
     const { FieldValue } = require('firebase-admin/firestore');
     await db.collection('settings').doc('aiPicks').set({ ...result, generatedAt: FieldValue.serverTimestamp() });
     console.log(`[오늘의 추천] ${result.date} ${result.source} ${result.picks.map((p) => p.title).join(', ')}`);
+  }
+);
+
+// 197차: 인기 보드게임 순위 — 매시간 운영 중인 매장마다 최근 30일 상세 열람·검색·룰 영상 재생으로 계산
+//   → stores/{매장}/settings/popularGames (src/popular.js). 매장 하나에 읽기 약 100번 × 하루 24번
+exports.popularRanks = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every 60 minutes',
+    timeZone: 'Asia/Seoul',
+    timeoutSeconds: 300,
+    memory: '256MiB',
+  },
+  async () => {
+    const { createFirestorePopular, refreshAllStores } = require('./src/popular');
+    const { createFirestoreStores } = require('./src/stores');
+    const db = getDb();
+    const r = await refreshAllStores({ data: createFirestorePopular(db), stores: createFirestoreStores(db), nowMs: Date.now() });
+    console.log(`[인기 순위] 매장 ${r.ok}/${r.stores}`);
   }
 );
 

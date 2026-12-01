@@ -97,7 +97,14 @@ Future<void> showPadLogout(
 /// 30초 동안 입력이 없으면 창이 저절로 닫힘. 창 바깥 누르기는 창이 뜨고 2초 뒤부터만 닫힘(연타가 넘쳐도 창이 유지되게, 62차).
 class HoldToExit extends StatefulWidget {
   final Widget child;
-  const HoldToExit({super.key, required this.child});
+
+  /// 196차: 한 번 누를 때마다 부름 (사이드바 로고 → 홈으로). 10번 세기는 그대로
+  final VoidCallback? onTap;
+  const HoldToExit({super.key, required this.child, this.onTap});
+
+  /// 시험용: 연타 횟수 지우기 (196차부터 횟수를 화면끼리 같이 써서 시험끼리 섞이지 않게)
+  @visibleForTesting
+  static void debugResetTaps() => _HoldToExitState._resetTaps();
 
   @override
   State<HoldToExit> createState() => _HoldToExitState();
@@ -107,9 +114,16 @@ class _HoldToExitState extends State<HoldToExit> {
   static const _tapsNeeded = 10;
   static const _maxGap = Duration(milliseconds: 700);
 
-  int _taps = 0;
-  DateTime? _lastTap;
+  // 196차: 로고를 한 번 누르면 홈으로 돌아가서 내부 화면의 로고(이 위젯)가 사라짐
+  // → 연타 횟수를 화면끼리 같이 써야 내부 화면에서도 10번이 이어서 셈
+  static int _taps = 0;
+  static DateTime? _lastTap;
   bool _dialogOpen = false;
+
+  static void _resetTaps() {
+    _taps = 0;
+    _lastTap = null;
+  }
 
   void _onTap() {
     if (_dialogOpen) return;
@@ -121,7 +135,9 @@ class _HoldToExitState extends State<HoldToExit> {
       _taps = 0;
       _lastTap = null;
       _askExit();
+      return;
     }
+    widget.onTap?.call();
   }
 
   Future<void> _askExit() async {

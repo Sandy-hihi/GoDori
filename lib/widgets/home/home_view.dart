@@ -47,6 +47,16 @@ class HomeView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final view = _buildView();
+    if (!preview) return view;
+    // 196차: 관리자 미리보기도 손님 패드와 같은 글자 배율 (패드는 main.dart가 1.1배로 키움)
+    return MediaQuery(
+      data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(kGuestTextScale)),
+      child: view,
+    );
+  }
+
+  Widget _buildView() {
     return SizedBox(
       width: size.width,
       height: size.height,
@@ -130,7 +140,11 @@ class HomeView extends StatelessWidget {
                       key: ValueKey(
                         '${item.id}-${item.type}-${item.w}x${item.h}',
                       ),
-                      child: buildGridWidget(context, item, roomNumber, preview: preview),
+                      // 196차: 사장님이 고른 위젯 배경색
+                      child: HomeTileColor(
+                        color: widgetBgColorOf(item),
+                        child: Builder(builder: (context) => buildGridWidget(context, item, roomNumber, preview: preview)),
+                      ),
                     ),
                     if (item.id == highlightId)
                       IgnorePointer(child: _highlightBox()),
@@ -234,7 +248,9 @@ class HomeSidebar extends StatelessWidget {
         final hasLogo = hasValidImage(logoUrl);
         // 매장이 로고·이름을 설정했으면 그걸 보여 주고, 둘 다 비었으면 고도리 기본 브랜드 (80차).
         // 어느 경우든 이 자리를 빠르게 10번 누르면 패드 로그아웃 창.
+        // 196차: 한 번 누르면 '홈' 메뉴를 누른 것처럼 홈 화면으로 (홈에서는 아무 일 없음)
         return HoldToExit(
+          onTap: () => padNavigate(context, 'home', current, roomNumber),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 60),
             child: (!hasLogo && storeName.isEmpty)

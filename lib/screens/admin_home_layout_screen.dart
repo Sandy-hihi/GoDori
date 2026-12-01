@@ -18,6 +18,8 @@ import 'package:boardpad/widgets/admin_sidebar.dart';
 import 'package:boardpad/widgets/app_network_image.dart';
 import 'package:boardpad/widgets/home/grid_edit_overlay.dart';
 import 'package:boardpad/widgets/home/home_view.dart';
+import 'package:boardpad/widgets/home/popular_rank_editor.dart';
+import 'package:boardpad/widgets/home/home_theme.dart' show homeTargetIcon;
 import 'admin_event_manage_screen.dart';
 import 'admin_game_manage_screen.dart';
 import 'admin_menu_manage_screen.dart';
@@ -471,7 +473,10 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
   }
 
   Future<void> _editGridOptions(GridItem item) async {
-    final result = await _showOptionsDialog(item.type, item.options);
+    // 197차: 인기 보드게임 순위는 설정이 많아 따로 만든 창 (popular_rank_editor.dart)
+    final result = item.type == 'popularRank'
+        ? await showPopularRankEditor(context, item.options)
+        : await _showOptionsDialog(item.type, item.options);
     if (result != null) {
       final current = _layout!.widgets.where((w) => w.id == item.id);
       if (current.isNotEmpty) {
@@ -479,6 +484,83 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
         _update(_layout!.copyWith(widgets: [for (final w in _layout!.widgets) w.id == next.id ? next : w]));
       }
     }
+  }
+
+  /// 196차: 위젯 배경색 고르기 (색 동그라미 목록 + '원래 색')
+  Future<void> _pickWidgetColor(GridItem item) async {
+    final choices = widgetBgChoices(item.type);
+    if (choices.isEmpty) return;
+    final current = widgetBgColorOf(item);
+    final spec = specOf(item.type);
+    // 고른 값: 색 → 그 색, Colors.transparent → 원래 색으로, null → 취소
+    final picked = await showDialog<Color>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${spec?.name ?? item.type} 배경색', style: const TextStyle(fontWeight: FontWeight.bold)),
+        content: SizedBox(
+          width: adminDialogWidth(ctx, 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                item.type == 'room' || item.type == 'staffCall'
+                    ? '글자가 흰색인 위젯이라 짙은 색만 고를 수 있어요.'
+                    : '글자가 잘 보이도록 밝은 색만 고를 수 있어요.',
+                style: const TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: [
+                  for (final c in choices)
+                    _colorSwatch(c, selected: current?.toARGB32() == c.toARGB32(), onTap: () => Navigator.pop(ctx, c)),
+                ],
+              ),
+              const SizedBox(height: 14),
+              OutlinedButton.icon(
+                onPressed: () => Navigator.pop(ctx, Colors.transparent),
+                icon: const Icon(Icons.restart_alt, size: 18),
+                label: Text(current == null ? '원래 색 (지금)' : '원래 색으로'),
+              ),
+            ],
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('닫기'))],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final now = _layout!.widgets.where((w) => w.id == item.id);
+    if (now.isEmpty) return;
+    final options = Map<String, dynamic>.from(now.first.options);
+    if (picked == Colors.transparent) {
+      options.remove('bgColor');
+    } else {
+      options['bgColor'] = colorToHex(picked);
+    }
+    final next = now.first.copyWith(options: options);
+    _update(_layout!.copyWith(widgets: [for (final w in _layout!.widgets) w.id == next.id ? next : w]));
+  }
+
+  /// 색 동그라미 하나 (위젯 배경색·왼쪽 영역 배경색 공용)
+  Widget _colorSwatch(Color c, {required bool selected, required VoidCallback onTap}) {
+    return InkWell(
+      customBorder: const CircleBorder(),
+      onTap: onTap,
+      child: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: c,
+          shape: BoxShape.circle,
+          border: Border.all(color: selected ? _accent : Colors.black12, width: selected ? 3 : 1),
+        ),
+        child: selected
+            ? Icon(Icons.check, size: 20, color: c.computeLuminance() > 0.5 ? _adminNavy : Colors.white)
+            : null,
+      ),
+    );
   }
 
   // ── 왼쪽 영역 편집 ──
@@ -1050,6 +1132,23 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
                   Icon(spec.icon, size: 20, color: _adminNavy),
                   const SizedBox(width: 8),
                   Expanded(child: Text(spec.name, style: const TextStyle(fontWeight: FontWeight.bold))),
+                  // 196차: 배경색 (지금 색 동그라미가 아이콘)
+                  if (widgetBgChoices(item.type).isNotEmpty)
+                    IconButton(
+                      tooltip: '배경색',
+                      onPressed: () => _pickWidgetColor(item),
+                      icon: widgetBgColorOf(item) == null
+                          ? const Icon(Icons.palette_outlined, size: 20)
+                          : Container(
+                              width: 20,
+                              height: 20,
+                              decoration: BoxDecoration(
+                                color: widgetBgColorOf(item),
+                                shape: BoxShape.circle,
+                                border: Border.all(color: Colors.black26),
+                              ),
+                            ),
+                    ),
                   if (spec.hasOptions)
                     IconButton(
                       tooltip: '설정',
@@ -1171,27 +1270,16 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
           const SizedBox(height: 8),
           const Text('배경색', style: TextStyle(fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
-          Row(
+          // 196차: 4색 → 16색 (짙은 색 9 + 밝은 색 7), 넘치면 다음 줄로
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
             children: [
               for (final c in sidebarColors)
-                Padding(
-                  padding: const EdgeInsets.only(right: 10),
-                  child: InkWell(
-                    customBorder: const CircleBorder(),
-                    onTap: () => _update(layout.copyWith(sidebarColor: c)),
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: c,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: c.toARGB32() == layout.sidebarColor.toARGB32() ? _accent : Colors.black12,
-                          width: c.toARGB32() == layout.sidebarColor.toARGB32() ? 3 : 1,
-                        ),
-                      ),
-                    ),
-                  ),
+                _colorSwatch(
+                  c,
+                  selected: c.toARGB32() == layout.sidebarColor.toARGB32(),
+                  onTap: () => _update(layout.copyWith(sidebarColor: c)),
                 ),
             ],
           ),
@@ -1605,22 +1693,79 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
               final selected = (o['targets'] is List)
                   ? (o['targets'] as List).map((e) => e.toString()).toList()
                   : <String>['event', 'tools', 'notice'];
-              body = Column(mainAxisSize: MainAxisSize.min, children: [
-                for (final e in linkTargets.entries)
-                  CheckboxListTile(
-                    value: selected.contains(e.key),
-                    title: Text(e.value),
-                    // 84차: 결제가 끝나면 비워지는 목록이라 토스 POS 연동 매장에서만 손님 화면에 보임
-                    subtitle: e.key == 'orders' ? const Text('토스 POS 연동 매장에서만 손님 화면에 보여요') : null,
-                    onChanged: (v) => setDlg(() {
-                      if (v == true) {
-                        if (selected.length < 5) selected.add(e.key);
-                      } else {
-                        selected.remove(e.key);
-                      }
+              // 196차: 고른 메뉴는 위에 손님 화면 순서대로 — ⋮⋮ 손잡이를 끌어 순서 바꾸기. 안 고른 메뉴는 아래 (체크하면 맨 끝에 붙음)
+              selected.removeWhere((k) => !linkTargets.containsKey(k));
+              // 84차: 결제가 끝나면 비워지는 목록이라 토스 POS 연동 매장에서만 손님 화면에 보임
+              Widget? linkSub(String key) =>
+                  key == 'orders' ? const Text('토스 POS 연동 매장에서만 손님 화면에 보여요', style: TextStyle(fontSize: 12)) : null;
+              void toggle(String key, bool on) => setDlg(() {
+                    if (on) {
+                      if (selected.length < 5 && !selected.contains(key)) selected.add(key);
+                    } else {
+                      selected.remove(key);
+                    }
+                    o['targets'] = [...selected];
+                  });
+              body = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const Text('손님 화면에 보이는 순서 (맨 위 \'홈\' 아래에 이 순서로)',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 2),
+                const Text('왼쪽 ⋮⋮ 손잡이를 끌어서 순서를 바꿔요. 최대 5개.', style: TextStyle(fontSize: 12, color: Colors.black54)),
+                const SizedBox(height: 6),
+                if (selected.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 10),
+                    child: Text('고른 메뉴가 없어요 (\'홈\'만 보여요)', style: TextStyle(color: Colors.black45)),
+                  )
+                else
+                  ReorderableListView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    buildDefaultDragHandles: false,
+                    itemCount: selected.length,
+                    // onReorderItem: newIndex는 이미 '뺀 뒤 목록' 기준 (182차와 같음)
+                    onReorderItem: (from, to) => setDlg(() {
+                      final key = selected.removeAt(from);
+                      selected.insert(to, key);
                       o['targets'] = [...selected];
                     }),
+                    itemBuilder: (context, i) {
+                      final key = selected[i];
+                      return Material(
+                        key: ValueKey('link-$key'),
+                        color: Colors.transparent,
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: const EdgeInsets.only(left: 0, right: 0),
+                          leading: ReorderableDragStartListener(
+                            index: i,
+                            child: const Padding(
+                              padding: EdgeInsets.all(8),
+                              child: Icon(Icons.drag_indicator, color: Colors.black38),
+                            ),
+                          ),
+                          title: Row(children: [
+                            Icon(homeTargetIcon(key), size: 18, color: _adminNavy),
+                            const SizedBox(width: 8),
+                            Flexible(child: Text('${i + 1}. ${linkTargets[key]}')),
+                          ]),
+                          subtitle: linkSub(key),
+                          trailing: Checkbox(value: true, onChanged: (_) => toggle(key, false)),
+                        ),
+                      );
+                    },
                   ),
+                const Divider(height: 20),
+                for (final e in linkTargets.entries)
+                  if (!selected.contains(e.key))
+                    CheckboxListTile(
+                      dense: true,
+                      value: false,
+                      title: Text(e.value),
+                      subtitle: linkSub(e.key),
+                      enabled: selected.length < 5,
+                      onChanged: (v) => toggle(e.key, v == true),
+                    ),
               ]);
               break;
             case 'menuPick':

@@ -154,6 +154,7 @@ void main() {
           expect(l.spoken.toJson()[lang]!.contains('{'), isFalse, reason: '${l.id} $lang');
         }
         expect(l.spoken.ko.contains('/'), isFalse, reason: l.id); // '2/3'은 '2, 3'으로 읽음
+        expect(RegExp(r'[0-9]').hasMatch(l.spoken.ko), isFalse, reason: '${l.id} 한국어 읽을 글에 숫자'); // 194차
       }
     });
 
@@ -180,7 +181,11 @@ void main() {
       final l = RaceVoice.horse('lead', 0);
       expect(l.id, 'rsb.lead.2-3');
       expect(l.text.ko, '2/3번 말이 선두로 나섭니다!');
-      expect(l.spoken.ko, '2, 3번 말이 선두로 나섭니다!');
+      expect(l.spoken.ko, '이, 삼번 말이 선두로 나섭니다!'); // 194차: 한국어는 한글 숫자로 읽음
+      expect(RaceVoice.sevenSlow.spoken.ko, startsWith('우승 후보 칠번 말'));
+      expect(RaceVoice.horse('second', 8).spoken.ko, '이위는 십일, 십이번 말!');
+      expect(AvalonVoice.fails(2).spoken.ko, '실패 카드 두 장.');
+      expect(CheeseVoice.wake(3).spoken.ko, '새벽 세 시예요. 주사위가 삼인 생쥐는 눈을 뜨세요.');
       expect(RaceVoice.horse('win', 8).text.en, contains('Horse 11/12'));
     });
   });
@@ -202,7 +207,7 @@ void main() {
       r = race.roll(2, 6); // 8번 말 연속 → 1+1 → 3칸, 혼자 선두
       call = c.after(before, race, r);
       expect(call.priority, 3);
-      expect(call.line.id, anyOf('rsb.pass.8', 'rsb.lead.8'));
+      expect(call.line.id, anyOf('rsb.pass.8', 'rsb.lead.8', 'rsb.lead3.8'));
     });
 
     test('베팅 마감 · 우승', () {
@@ -220,8 +225,9 @@ void main() {
         last = c.after(before, race, race.roll(1, 1));
       }
       expect(last!.priority, 5);
-      expect(last.line.id, anyOf('rsb.win.2-3', 'rsb.win2.2-3'));
+      expect(last.line.id, 'rsb.blowout.2-3'); // 2/3번 말 15칸, 2위 5칸 → 압승
       expect(c.secondPlace(race)?.id, 'rsb.photo'); // 4번·11/12번 말이 5칸으로 같음
+      expect(c.thirdPlace(race), isNull); // 2위가 같은 칸이면 3위 알림 없음
     });
 
     test('평범한 굴림은 말 이름 부르기', () {
@@ -238,7 +244,24 @@ void main() {
       c.after(List.of(race.pos), race, race.roll(3, 4)); // 7번 말 다시 혼자 선두
       final call3 = c.after(List.of(race.pos), race, race.roll(3, 4)); // 7번 연속이지만 보너스 없음, 선두 그대로
       expect(call3.priority, 0);
-      expect(call3.line.id, anyOf('rsb.call.7', 'rsb.call2.7'));
+      expect(call3.line.id, anyOf('rsb.call.7', 'rsb.call2.7', 'rsb.call3.7'));
+    });
+  });
+
+  group('경마 중계 (193차 대사)', () {
+    test('같은 말 세 번 연속', () {
+      final race = RsbRace();
+      final c = RsbCommentator(random: Random(4));
+      c.after(List.of(race.pos), race, race.roll(3, 4));
+      c.after(List.of(race.pos), race, race.roll(3, 4));
+      final call = c.after(List.of(race.pos), race, race.roll(3, 4));
+      expect(call.line.id, 'rsb.triple.7');
+    });
+
+    test('이변 대사는 바깥쪽 말 4마리만', () {
+      final ids = allVoiceLines().map((l) => l.id).where((id) => id.startsWith('rsb.upset.')).toSet();
+      expect(ids, {'rsb.upset.2-3', 'rsb.upset.4', 'rsb.upset.10', 'rsb.upset.11-12'});
+      expect(allVoiceLines().where((l) => l.voice == 'race').length, 10 + 6 + 9 * 26 + 4);
     });
   });
 

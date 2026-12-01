@@ -15,6 +15,7 @@ import 'widgets/pad_device_sync.dart';
 import 'widgets/pad_session_guard.dart';
 import 'widgets/network_error_view.dart';
 import 'widgets/pad_shell.dart';
+import 'widgets/home/home_theme.dart' show kGuestTextScale;
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -42,7 +43,8 @@ void _padAppSetup() {
 }
 
 /// 159차: 손님 패드 글자 배율 (Pretendard 기준 크기 × 1.1). 더 키우거나 줄이려면 이 값만 바꾸면 됨
-const double guestTextScale = 1.1;
+// 196차: 값은 home_theme.dart kGuestTextScale — 관리자 웹 홈 꾸미기 미리보기도 같은 배율로 그려 글자 줄바꿈이 패드와 같게
+const double guestTextScale = kGuestTextScale;
 
 class GodoriApp extends StatelessWidget {
   const GodoriApp({super.key});

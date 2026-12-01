@@ -21,6 +21,11 @@ const kPurple = Color(0xFF6B3FC4);
 const kCreamCard = Color(0xFFFFF7EA);
 const kAmber = Color(0xFFF0B35A);
 
+/// 159차: 손님 패드 글자 배율 (main.dart guestTextScale가 이 값을 씀)
+/// 196차: 관리자 웹 '홈 화면 꾸미기' 미리보기(HomeView preview)도 이 배율로 그림 — 예전엔 미리보기만 1.0이라
+/// 미리보기에선 한 줄인 문구가 패드에선 끝 글자(…요!)가 다음 줄로 넘어갔음
+const double kGuestTextScale = 1.1;
+
 /// 손님 패드 화면 이동 — 왼쪽 메뉴처럼 애니메이션 없이 바로 바뀜 (덮이며 밀려 들어오는 효과 없음)
 Route<T> padRoute<T>(Widget page, {RouteSettings? settings}) => PageRouteBuilder<T>(
       settings: settings,
@@ -82,6 +87,21 @@ IconData homeTargetIcon(String target) {
   return Icons.arrow_forward;
 }
 
+/// 196차: 사장님이 '홈 화면 꾸미기'에서 고른 위젯 배경색 (GridItem options.bgColor)
+/// HomeView가 위젯마다 둘러 주고, HomeCard·사진 카드·알약 버튼 등 위젯 바탕이 이 색을 먼저 씀(없으면 원래 색)
+class HomeTileColor extends InheritedWidget {
+  final Color? color;
+  const HomeTileColor({super.key, required this.color, required super.child});
+
+  static Color? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<HomeTileColor>()?.color;
+
+  @override
+  bool updateShouldNotify(HomeTileColor oldWidget) => oldWidget.color != color;
+}
+
+/// 위젯 바탕색: 사장님이 고른 색이 있으면 그 색, 없으면 [fallback]
+Color homeTileColor(BuildContext context, Color fallback) => HomeTileColor.of(context) ?? fallback;
+
 /// 둥근 카드 (누를 수 있으면 물결 효과)
 class HomeCard extends StatelessWidget {
   final Color color;
@@ -102,7 +122,7 @@ class HomeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: color,
+      color: homeTileColor(context, color), // 196차
       borderRadius: BorderRadius.circular(radius),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -279,7 +299,7 @@ class HomePillButton extends StatelessWidget {
     GuestLocaleScope.maybeWatch(context);
     final labelSize = GuestLanguage.instance.code == 'en' ? 16.0 : 19.0;
     return Material(
-      color: Colors.white,
+      color: homeTileColor(context, Colors.white), // 196차
       borderRadius: BorderRadius.circular(16),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),

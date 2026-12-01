@@ -26,6 +26,13 @@ class VoiceLine {
       };
 }
 
+/// 194차: 한국어 읽을 글의 숫자는 한글로 (Vrew·기기 음성이 '7번 말'을 '일곱 번 말'로 읽는 문제)
+/// 한자어 숫자(번·위·시 앞) — 1~12
+const List<String> koSino = ['영', '일', '이', '삼', '사', '오', '육', '칠', '팔', '구', '십', '십일', '십이'];
+
+/// 고유어 숫자(장·마리·칸 앞) — 0~5
+const List<String> koNative = ['영', '한', '두', '세', '네', '다섯'];
+
 /// 대본 한 줄 — 읽고 나서 [pause]초 기다림. [countdown]이면 기다리는 동안 남은 초를 크게 보여 줌
 class ScriptLine {
   final VoiceLine line;
@@ -123,10 +130,12 @@ class AvalonVoice {
   static const questFail = VoiceLine('av.q_fail', Tr('원정 실패!', 'Quest failed!', '任务失败！', 'クエスト失敗！'), voice: _v);
 
   /// 실패 카드 n장 (0~5)
-  static VoiceLine fails(int n) => VoiceLine(
-      'av.fails.$n',
-      const Tr('실패 카드 {n}장.', '{n} fail cards.', '失败卡{n}张。', '失敗カード{n}枚。').fill({'n': '$n'}),
-      voice: _v);
+  static VoiceLine fails(int n) {
+    final text = const Tr('실패 카드 {n}장.', '{n} fail cards.', '失败卡{n}张。', '失敗カード{n}枚。').fill({'n': '$n'});
+    // 194차: '실패 카드 두 장.' (0장은 '실패 카드는 없어요.')
+    final ko = n <= 0 ? '실패 카드는 없어요.' : '실패 카드 ${koNative[n.clamp(1, 5).toInt()]} 장.';
+    return VoiceLine('av.fails.$n', text, say: Tr(ko, text.en, text.zh, text.ja), voice: _v);
+  }
   static const evilThree = VoiceLine(
       'av.evil3',
       Tr('원정 세 번 실패, 악의 승리입니다!', 'Three quests failed. Evil wins!', '三次任务失败，邪恶方获胜！', 'クエスト3回失敗、悪の勝利です！'),
@@ -175,9 +184,10 @@ class CheeseVoice {
       four ? '午前{h}時です。どちらかのサイコロが{h}のネズミは目を開けてください。' : '午前{h}時です。サイコロが{h}のネズミは目を開けてください。',
     ).fill({'h': '$h'});
     final hk = _hourKo[(h - 1).clamp(0, 5).toInt()];
+    final hs = koSino[h.clamp(1, 6).toInt()]; // 194차: 주사위 눈은 '삼인'
     return VoiceLine(four ? 'ct.wake4.$h' : 'ct.wake.$h', text,
         say: Tr(
-          four ? '새벽 $hk 시예요. 주사위 중 하나가 $h인 생쥐는 눈을 뜨세요.' : '새벽 $hk 시예요. 주사위가 $h인 생쥐는 눈을 뜨세요.',
+          four ? '새벽 $hk 시예요. 주사위 중 하나가 $hs인 생쥐는 눈을 뜨세요.' : '새벽 $hk 시예요. 주사위가 $hs인 생쥐는 눈을 뜨세요.',
           text.en,
           text.zh,
           text.ja,
@@ -268,8 +278,16 @@ Tr _horseName(int h) {
 
 Tr _horseSay(int h) {
   final l = _horseLabels[h].replaceAll('/', ', ');
-  return Tr('$l번 말', 'Horse $l', '$l号马', '$l番の馬');
+  // 194차: 한국어는 한글 숫자 — '칠번 말', '이, 삼번 말', '십일, 십이번 말'
+  final ko = _horseLabels[h].split('/').map((n) => koSino[int.parse(n)]).join(', ');
+  return Tr('$ko번 말', 'Horse $l', '$l号马', '$l番の馬');
 }
+
+/// 194차: 한국어 읽을 글이 화면 글과 다른 템플릿 (숫자 들어간 것)
+const Map<String, String> _koSayKinds = {
+  'second': '이위는 {H}!',
+  'third': '삼위는 {H}!',
+};
 
 class RaceVoice {
   static const _v = 'race';
@@ -277,7 +295,7 @@ class RaceVoice {
   static VoiceLine _h(String kind, int h, Tr tmpl, {String tag = ''}) => VoiceLine(
         'rsb.$kind.${_key(h)}',
         tmpl.fillEach('H', _horseName(h)),
-        say: tmpl.fillEach('H', _horseSay(h)),
+        say: (_koSayKinds[kind] == null ? tmpl : Tr(_koSayKinds[kind]!, tmpl.en, tmpl.zh, tmpl.ja)).fillEach('H', _horseSay(h)),
         voice: _v,
         tag: tag,
       );
@@ -303,9 +321,35 @@ class RaceVoice {
     'win': Tr('결승선 통과!! 우승은 {H}입니다!!', 'Across the line!! {H} wins it!!', '冲过终点！！冠军是{H}！！', 'ゴール！！優勝は{H}です！！'),
     'win2': Tr('{H}, 결승선을 통과합니다! 우승!!', '{H} crosses the finish line! Victory!!', '{H}冲过终点！夺冠！！', '{H}、ゴールイン！優勝！！'),
     'second': Tr('2위는 {H}!', 'Second place: {H}!', '第二名是{H}！', '2着は{H}！'),
+    // 193차: 대사 더 넣음
+    'call3': Tr('{H}, 전진합니다!', '{H} moves up!', '{H}，向前推进！', '{H}、前進します！'),
+    'lead3': Tr('{H}이 앞으로 치고 나옵니다!', '{H} surges to the front!', '{H}冲到了最前面！', '{H}が前に躍り出ます！'),
+    'upset': Tr('이변입니다! {H}이 선두로 올라섭니다!', 'What an upset! {H} takes the lead!', '爆冷门了！{H}跃居领先！', '波乱です！{H}が先頭に立ちました！'),
+    'bonus3': Tr('{H}, 거침없이 내달립니다! 보너스!', '{H} is unstoppable! Bonus!', '{H}势不可挡！奖励！', '{H}、止まらない！ボーナス！'),
+    'triple': Tr('{H} 또 나왔습니다! 세 번 연속!', '{H} again! Three in a row!', '又是{H}！连续三次！', 'また{H}！3連続です！'),
+    'chase': Tr('{H}이 선두를 바짝 뒤쫓습니다!', '{H} is right on the leader\'s heels!', '{H}紧追领头马！', '{H}が先頭にぴったり迫ります！'),
+    'runaway': Tr('{H}, 독주 체제! 뒤따르는 말들과 격차를 벌립니다!', '{H} is running away with it! The gap keeps growing!', '{H}一马当先！与后面的马拉开了差距！',
+        '{H}、独走態勢！後続との差を広げます！'),
+    'first_step': Tr('{H}, 드디어 첫발을 뗍니다!', '{H} finally gets moving!', '{H}终于迈出了第一步！', '{H}、ついに最初の一歩！'),
+    'blowout': Tr('{H}, 압도적인 차이로 우승합니다!!', '{H} wins by a mile!!', '{H}以压倒性优势夺冠！！', '{H}、圧倒的な差で優勝！！'),
+    'win_close': Tr('간발의 차이! {H}이 우승을 거머쥡니다!!', 'By a nose! {H} takes the win!!', '险胜！{H}夺得冠军！！', 'わずかな差！{H}が優勝をつかみました！！'),
+    'third': Tr('3위는 {H}!', 'Third place: {H}!', '第三名是{H}！', '3着は{H}！'),
   };
 
-  static const _tags = {'win': '[shouting]', 'win2': '[shouting]', 'pass': '[excited]', 'stretch': '[excited]'};
+  /// 193차: 일부 말에게만 있는 대사 (이변 = 바깥쪽 말 2/3·4·10·11/12가 선두)
+  static const Map<String, List<int>> onlyFor = {
+    'upset': [0, 1, 7, 8],
+  };
+
+  static const _tags = {
+    'win': '[shouting]',
+    'win2': '[shouting]',
+    'blowout': '[shouting]',
+    'win_close': '[shouting]',
+    'pass': '[excited]',
+    'upset': '[excited]',
+    'stretch': '[excited]',
+  };
 
   static VoiceLine horse(String kind, int h) => _h(kind, h, horseKinds[kind]!, tag: _tags[kind] ?? '');
 
@@ -337,16 +381,47 @@ class RaceVoice {
       'rsb.seven_slow',
       Tr('우승 후보 7번 말, 아직 힘을 못 쓰고 있습니다!', 'The favorite, Horse 7, still hasn\'t found its stride!', '夺冠热门7号马还没发力！',
           '優勝候補の7番の馬、まだ力を出せていません！'),
+      say: Tr('우승 후보 칠번 말, 아직 힘을 못 쓰고 있습니다!', 'The favorite, Horse 7, still hasn\'t found its stride!', '夺冠热门7号马还没发力！',
+          '優勝候補の7番の馬、まだ力を出せていません！'),
+      voice: _v);
+  // 193차: 공통 대사 더
+  static const ready2 = VoiceLine(
+      'rsb.ready2',
+      Tr('각 말들, 출발선에 섰습니다! 숨 막히는 순간입니다!', 'The horses are lined up! Here comes the moment!', '各匹赛马已站上起跑线！激动人心的时刻！',
+          '各馬、スタートラインに並びました！息をのむ瞬間です！'),
+      voice: _v);
+  static const go2 = VoiceLine('rsb.go2', Tr('일제히 출발합니다!!', 'They all break together!!', '一齐出发！！', '一斉にスタート！！'), voice: _v, tag: '[excited]');
+  static const hurry = VoiceLine(
+      'rsb.hurry',
+      Tr('빨간 선을 넘은 말이 벌써 두 마리! 곧 베팅 마감입니다!', 'Two horses past the red line already! Betting closes soon!',
+          '已经有两匹马越过红线！马上就要停止下注了！', '赤い線を越えた馬がもう2頭！まもなくベット締め切りです！'),
+      voice: _v);
+  static const half = VoiceLine(
+      'rsb.half',
+      Tr('레이스는 이제 중반! 아직 승부는 알 수 없습니다!', "We're at the halfway point! Anyone's race!", '比赛进入中段！胜负还未可知！',
+          'レースは中盤！まだ勝負はわかりません！'),
+      voice: _v);
+  static const pack = VoiceLine(
+      'rsb.pack',
+      Tr('모든 말이 한데 뭉쳐 달리고 있습니다!', 'The whole field is bunched together!', '所有赛马挤在一起奔跑！', '全ての馬がひとかたまりで走っています！'),
+      voice: _v);
+  static const longRace = VoiceLine(
+      'rsb.long_race',
+      Tr('치열한 레이스가 계속됩니다! 끝까지 눈을 뗄 수 없습니다!', "What a battle! You can't look away!", '激烈的比赛还在继续！一刻也不能移开视线！',
+          '激しいレースが続きます！最後まで目が離せません！'),
       voice: _v);
   static const photo = VoiceLine(
       'rsb.photo',
       Tr('2위 다툼은 사진 판정까지 가야겠습니다!', "Second place is a photo finish!", '第二名之争需要看摄影判定了！', '2着争いは写真判定です！'),
+      say: Tr('이위 다툼은 사진 판정까지 가야겠습니다!', "Second place is a photo finish!", '第二名之争需要看摄影判定了！', '2着争いは写真判定です！'),
       voice: _v);
 
   static List<VoiceLine> get all => [
         ready, three, two, one, go, close, close2, closeRace, sevenSlow, photo,
+        ready2, go2, hurry, half, pack, longRace,
         for (final k in horseKinds.keys)
-          for (var h = 0; h < _horseLabels.length; h++) horse(k, h),
+          for (var h = 0; h < _horseLabels.length; h++)
+            if (onlyFor[k] == null || onlyFor[k]!.contains(h)) horse(k, h),
       ];
 }
 
