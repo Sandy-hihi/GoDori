@@ -197,3 +197,58 @@ test('AI 실패 이유를 결과에, 429는 다시 시도', async () => {
   assert.equal(out.results[1].summary, 'failed');
   assert.match(out.results[1].reason, /키/);
 });
+
+// 205차: 못 찾은 게임은 기록해 두고, skipMissed면 BGG에 다시 묻지 않음 — 다시 찾기·이름/번호를 바꾸면 다시
+test('못 찾은 게임은 infoMiss로 남기고 skipMissed면 건너뜀', async () => {
+  const data = createMemoryGameInfoData({ s: {
+    c: { title: '이상한게임' },
+    d: { title: '아줄' },
+  } });
+  const bgg = fakeBgg(
+    { 230802: { bggName: 'Azul', description: 'Introduced by the Moors...' } },
+    { '이상한게임': [], '아줄': [{ id: '230802', name: 'Azul' }] },
+  );
+  const r = createGameInfoRoutes({ data, bgg, llm: async () => AI(), translator: fakeTranslator(), httpError });
+  const out = await r.fill('s', { gameIds: ['c', 'd'], skipMissed: true });
+  assert.deepEqual(out.results.map((x) => [x.name, x.summary]), [['notFound', 'noBgg'], ['filled', 'filled']]);
+  assert.equal(data.games.s.c.infoMiss.key, '이상한게임|');
+  assert.equal(data.games.s.d.infoMiss, undefined);
+  assert.deepEqual(bgg.calls.search, ['이상한게임', '아줄']);
+
+  // 두 번째: 못 찾은 c는 BGG 검색 안 함
+  const out2 = await r.fill('s', { gameIds: ['c'], skipMissed: true });
+  assert.deepEqual([out2.results[0].name, out2.results[0].summary], ['missed', 'missed']);
+  assert.equal(bgg.calls.search.length, 2);
+
+  // 다시 찾기(skipMissed 없음)는 다시 검색
+  await r.fill('s', { gameIds: ['c'] });
+  assert.equal(bgg.calls.search.length, 3);
+
+  // 사장님이 BGG 번호를 넣으면 열쇠가 달라져 skipMissed여도 다시 찾고, 찾으면 기록을 지움
+  data.games.s.c.geekId = '230802';
+  const out4 = await r.fill('s', { gameIds: ['c'], skipMissed: true });
+  assert.deepEqual([out4.results[0].name, out4.results[0].summary], ['filled', 'filled']);
+  assert.equal(data.games.s.c.infoMiss, undefined);
+});
+
+// 215차: 크레딧이 없거나 키가 막히면 그 요청의 나머지 게임은 AI를 부르지 않음 (이름 채우기는 계속)
+test('크레딧 문제면 나머지는 AI 안 부름', async () => {
+  const { aiBlocked } = require('../src/game-info');
+  assert.equal(aiBlocked({ status: 400, message: 'Your credit balance is too low' }), true);
+  assert.equal(aiBlocked({ status: 401 }), true);
+  assert.equal(aiBlocked({ status: 429 }), false);
+  assert.equal(aiBlocked({ status: 400, message: 'bad request' }), false);
+  const games = {}, details = {};
+  for (let i = 1; i <= 4; i++) {
+    games[`g${i}`] = { title: `게임${i}`, geekId: String(100 + i) };
+    details[100 + i] = { bggName: `Game ${i}`, description: 'desc' };
+  }
+  const data = createMemoryGameInfoData({ s: games });
+  let calls = 0;
+  const llm = async () => { calls++; throw Object.assign(new Error('Your credit balance is too low'), { status: 400 }); };
+  const r = createGameInfoRoutes({ data, bgg: fakeBgg(details), llm, translator: fakeTranslator(), httpError });
+  const out = await r.fill('s', { gameIds: ['g1', 'g2', 'g3', 'g4'] });
+  assert.ok(calls <= 3, `AI 호출 ${calls}번`);
+  assert.ok(out.results.every((x) => x.summary === 'failed' && x.aiBlocked === true && /크레딧/.test(x.reason)));
+  assert.ok(out.results.every((x) => x.name === 'filled')); // 영어 이름은 계속
+});

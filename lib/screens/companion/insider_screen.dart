@@ -22,6 +22,9 @@ class _InsiderScreenState extends State<InsiderScreen> {
   _Phase _phase = _Phase.setup;
   int _players = 5;
   int _seconds = InsiderRules.defaultSeconds;
+  bool _black = false; // 209차: 인사이더 블랙
+  bool _follower = false;
+  bool get _fol => _black && _follower && InsiderRules.followerAllowed(_players);
   int _left = 0;
   int _used = 0;
   Timer? _timer;
@@ -91,7 +94,7 @@ class _InsiderScreenState extends State<InsiderScreen> {
     setState(() {
       _phase = _Phase.result;
       _lost = false;
-      _resultText = InsiderRules.resultNotes[0];
+      _resultText = InsiderRules.majorityYesResult(black: _black, follower: _fol);
     });
   }
 
@@ -99,7 +102,7 @@ class _InsiderScreenState extends State<InsiderScreen> {
     setState(() {
       _phase = _Phase.result;
       _lost = false;
-      _resultText = InsiderRules.resultNotes[1];
+      _resultText = InsiderRules.secondVoteResult(follower: _fol);
     });
     unawaited(Voice.instance.play(InsiderVoice.vote2));
   }
@@ -118,7 +121,9 @@ class _InsiderScreenState extends State<InsiderScreen> {
 
   @override
   Widget build(BuildContext context) {
-    const title = Tr('인사이더', 'Insider', '内鬼', 'インサイダー');
+    final title = _black
+        ? const Tr('인사이더 블랙', 'Insider Black', '内鬼 黑色版', 'インサイダー・ブラック')
+        : const Tr('인사이더', 'Insider', '内鬼', 'インサイダー');
     switch (_phase) {
       case _Phase.setup:
         return CompanionScaffold(title: title, body: _setup());
@@ -128,7 +133,7 @@ class _InsiderScreenState extends State<InsiderScreen> {
           dark: true,
           onClose: _newGame,
           body: NightRunner(
-            lines: InsiderRules.nightScript(),
+            lines: InsiderRules.nightScript(follower: _fol),
             doneLabel: const Tr('질문 시작', 'Start questions', '开始提问', '質問開始'),
             onStop: _newGame,
             onDone: _startQuestions,
@@ -171,7 +176,48 @@ class _InsiderScreenState extends State<InsiderScreen> {
                 PickChip(text: '$n', selected: _players == n, onTap: () => setState(() => _players = n)),
             ]),
             const SizedBox(height: 12),
-            const TrText(InsiderRules.roleNote, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kMuted, height: 1.35)),
+            TrText(InsiderRules.roleNoteFor(black: _black, follower: _fol),
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kMuted, height: 1.35)),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        // 209차: 인사이더 블랙 — 기본 3분, 팔로워(6명+), NG 질문 카드, 정답자 승리 조건
+        SetupCard(
+          title: const Tr('어떤 판인가요?', 'Which edition?', '哪个版本？', 'どの版ですか？'),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Wrap(spacing: 10, runSpacing: 10, children: [
+              PickChip(
+                text: const Tr('인사이더', 'Insider', '内鬼', 'インサイダー').of(context),
+                selected: !_black,
+                onTap: () => setState(() {
+                  _black = false;
+                  if (_seconds == InsiderRules.blackSeconds) _seconds = InsiderRules.defaultSeconds;
+                }),
+              ),
+              PickChip(
+                text: const Tr('인사이더 블랙', 'Insider Black', '内鬼 黑色版', 'インサイダー・ブラック').of(context),
+                selected: _black,
+                onTap: () => setState(() {
+                  _black = true;
+                  if (_seconds == InsiderRules.defaultSeconds) _seconds = InsiderRules.blackSeconds;
+                }),
+              ),
+            ]),
+            if (_black) ...[
+              const SizedBox(height: 14),
+              Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                PickChip(
+                  text: const Tr('팔로워 넣기', 'Add Follower', '加入追随者', 'フォロワーを入れる').of(context),
+                  selected: _fol,
+                  onTap: InsiderRules.followerAllowed(_players) ? () => setState(() => _follower = !_follower) : null,
+                ),
+                if (!InsiderRules.followerAllowed(_players))
+                  const TrText(Tr('팔로워는 6명부터', 'Follower: 6+ players', '追随者需6人以上', 'フォロワーは6人から'),
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kMuted)),
+              ]),
+              const SizedBox(height: 10),
+              const TrText(InsiderRules.ngNote, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kMuted, height: 1.35)),
+            ],
           ]),
         ),
         const SizedBox(height: 14),

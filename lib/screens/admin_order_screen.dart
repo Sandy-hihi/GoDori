@@ -11,6 +11,8 @@ import 'package:boardpad/widgets/toss_send_badge.dart';
 import 'package:boardpad/screens/admin_room_board_screen.dart';
 import 'package:boardpad/widgets/admin_pad_gate.dart';
 import 'package:boardpad/utils/order_items.dart';
+import 'package:boardpad/widgets/app_update_button.dart';
+import 'package:boardpad/widgets/pad_notice_sender.dart';
 
 class AdminOrderScreen extends StatefulWidget {
   const AdminOrderScreen({super.key});
@@ -159,6 +161,15 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
         ),
         iconTheme: const IconThemeData(color: Colors.white),
         actions: [
+          // 212차: 새 버전이 있을 때만 [업데이트] (안드로이드 패드 앱) — 로그아웃 안 하고 바로 설치
+          const AppUpdateButton.bar(),
+          // 206차: 모든 손님 패드에 팝업 공지 (마감 N분 전·커피 기계 청소 등)
+          TextButton.icon(
+            onPressed: () => showPadNoticeSender(context),
+            icon: const Icon(Icons.campaign_rounded, color: Colors.white),
+            label: const Text('패드 공지', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          ),
+          const SizedBox(width: 8),
           // 112차: 방 현황판 (방마다 이용 중·주문·결제 대기 — 읽기 전용, 뒤로 가기로 돌아옴)
           TextButton.icon(
             onPressed: () => Navigator.push(
@@ -410,7 +421,8 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
-                                        Text("${data['price']} 원", style: TextStyle(fontSize: 22, color: isCompleted ? Colors.grey : Colors.black87, fontWeight: FontWeight.bold)),
+                                        Text(wonText('${data['price'] ?? ''}'), // 211차: 31,700원처럼 쉼표
+                        style: TextStyle(fontSize: 22, color: isCompleted ? Colors.grey : Colors.black87, fontWeight: FontWeight.bold)),
                                         const SizedBox(height: 6),
                                         // 토스 POS로 보냈는지 (64차, 연동 안 쓰는 매장은 안 보임)
                                         TossSendBadge(
@@ -534,7 +546,8 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    Text("${data['price']} 원", style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: ink)),
+                    Text(wonText('${data['price'] ?? ''}'), // 211차: 31,700원처럼 쉼표
+                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: ink)),
                     const SizedBox(width: 8),
                     Flexible(
                       child: TossSendBadge(

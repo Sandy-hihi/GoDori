@@ -33,7 +33,7 @@ const MENUS = {
   cafe2: { c1: { name: '쿠키', category: '디저트', price: 2000 } },
 };
 
-function make({ rooms = null, flow = null } = {}) {
+function make({ rooms = null, flow = null, afterCreate = null } = {}) {
   const stores = createMemoryStores({
     platform6: { name: '플랫폼6', account: {} },
     cafe2: { name: '두번째', account: {} },
@@ -42,7 +42,7 @@ function make({ rooms = null, flow = null } = {}) {
   const data = createMemoryOrders({ menus: MENUS, rooms, flow });
   const t = Date.UTC(2026, 10, 24, 6, 7); // 한국 11-24 15:07
   const httpError = (status, code, message) => Object.assign(new Error(message), { status, code });
-  const orders = createOrderRoutes({ data, now: () => t, httpError });
+  const orders = createOrderRoutes({ data, now: () => t, httpError, afterCreate });
   const h = createHandler({ bgg: {}, stores, verifyIdToken: fakeVerify, createToken: async () => 'x', attempts: createMemoryAttempts(), orders, now: () => t });
   const call = (body, token = 'pad3') =>
     h({ method: 'POST', path: '/api/order/create', query: {}, body, headers: token ? { authorization: `Bearer ${token}` } : {} });
@@ -156,6 +156,34 @@ test('주문: 같은 방에서 1분에 20번 넘게 보내면 429', async () => 
   const { call } = make();
   for (let i = 0; i < 20; i++) assert.equal((await call({ lines: [{ menuId: 'm2', quantity: 1 }] })).status, 200);
   assert.equal((await call({ lines: [{ menuId: 'm2', quantity: 1 }] })).status, 429);
+});
+
+// 204차: 주문을 만든 바로 뒤 서버가 포스로 보냄 — 실패·토스 꺼짐이어도 주문은 성공
+test('주문: 만든 뒤 afterCreate(포스 보내기) — 결과는 tossPos로, 실패해도 주문은 200', async () => {
+  const seen = [];
+  const ok = make({ afterCreate: async (user, orderId) => { seen.push([user.store, user.room, orderId]); return { ok: true, tossPos: { state: 'queued' } }; } });
+  const r = await ok.call({ lines: [{ menuId: 'm2', quantity: 1 }] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(seen, [['platform6', 3, r.body.orderId]]);
+  assert.deepEqual(r.body.tossPos, { state: 'queued' });
+
+  const off = make({ afterCreate: async () => { throw Object.assign(new Error('off'), { status: 409, code: 'TOSS_OFF' }); } });
+  const r2 = await off.call({ lines: [{ menuId: 'm2', quantity: 1 }] });
+  assert.equal(r2.status, 200);
+  assert.equal(r2.body.tossPos, undefined);
+  assert.ok(off.data.orders.get(r2.body.orderId));
+
+  const boom = make({ afterCreate: async () => { throw new Error('network'); } });
+  const r3 = await boom.call({ lines: [{ menuId: 'm2', quantity: 1 }] });
+  assert.equal(r3.status, 200);
+  assert.ok(boom.data.orders.get(r3.body.orderId));
+
+  // 주문이 안 만들어지면(품절) 보내지 않음
+  const seen2 = [];
+  const so = make({ afterCreate: async (u, id) => { seen2.push(id); return {}; } });
+  const r4 = await so.call({ lines: [{ menuId: 'm3', quantity: 1 }] });
+  assert.equal(r4.status, 409);
+  assert.equal(seen2.length, 0);
 });
 
 test('seoulTime: 한국 시각 모양', () => {

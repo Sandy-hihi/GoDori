@@ -136,6 +136,17 @@ function getHandle() {
     httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
   });
 
+  // 토스 POS 연동 (64차) — 204차: orders(주문 만들기)에서도 sendOrder를 쓰려고 밖으로 꺼냄
+  const tossRoutes = createTossRoutes({
+    data: createFirestoreTossData(db),
+    stores: storesData,
+    live: TOSS_ENABLED
+      ? createTossClient({ accessKey: TOSS_ACCESS_KEY.value().trim(), secretKey: TOSS_SECRET_KEY.value().trim() })
+      : null,
+    webhookSecret: TOSS_ENABLED ? TOSS_WEBHOOK_SECRET.value().trim() : '',
+    httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
+  });
+
   handle = createHandler({
     bgg: bggClient,
     // 159차: 게임 영어 이름·자세한 설명(AI 요약)·설명 번역 — 관리자 웹 보드게임 관리
@@ -148,16 +159,8 @@ function getHandle() {
     }),
     // 매장 계정 (stores/{매장}/private/account — 서버만 읽음, 보안 규칙이 앱의 읽기를 막음)
     stores: storesData,
-    // 토스 POS 연동 (64차): 키가 없으면 가짜 포스만
-    toss: createTossRoutes({
-      data: createFirestoreTossData(db),
-      stores: storesData,
-      live: TOSS_ENABLED
-        ? createTossClient({ accessKey: TOSS_ACCESS_KEY.value().trim(), secretKey: TOSS_SECRET_KEY.value().trim() })
-        : null,
-      webhookSecret: TOSS_ENABLED ? TOSS_WEBHOOK_SECRET.value().trim() : '',
-      httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
-    }),
+    // 토스 POS 연동 (64차): 키가 없으면 가짜 포스만 (204차: 주문 만들기에서도 쓰려고 밖에서 만듦)
+    toss: tossRoutes,
     // 매장 통계 (65차): 패드 주문·게임 상세 조회를 stores/{매장}/statsDaily 에 셈 → 운영자 페이지 '매장 통계'
     insights: createInsightRoutes({
       data: createFirestoreInsights(db),
@@ -172,6 +175,8 @@ function getHandle() {
     // 손님 패드 주문 (147차): 가격·이름을 서버가 메뉴 문서로 계산해서 stores/{매장}/orders 에 씀
     orders: createOrderRoutes({
       data: createFirestoreOrders(db),
+      // 204차: 주문을 만든 바로 뒤 서버가 포스로 보냄(토스 연동 매장만 — 아니면 TOSS_OFF로 조용히 넘어감)
+      afterCreate: (user, orderId) => tossRoutes.sendOrder(user, orderId),
       httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
     }),
     // 월 정액권 앱 게임 맞추기 (149차): 관리자 웹 버튼 /api/p6/sync + 정액권 앱 신호 /api/p6/hook

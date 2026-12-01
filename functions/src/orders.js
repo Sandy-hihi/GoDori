@@ -10,6 +10,10 @@
 // 예전과 같은 모양의 주문 문서(room·time·price·items·notes·roomColor·status·flow·timestamp·lines)를 만듦.
 // 방 번호는 토큰에서, 수령 방식(flow)은 settings/orderFlow 에서. firestore.rules 는 orders create 를 막음.
 // 토스 POS 보내기(/api/toss/send-order)·매장 통계(/api/stats/order)는 예전처럼 패드가 주문 ID로 이어서 부름.
+// 204차: 토스 보내기는 서버도 주문을 만든 바로 뒤에 함(afterCreate = toss-routes sendOrder) — 패드의 둘째 요청이
+//   인터넷 끊김·앱 닫힘으로 안 가면 주문이 포스에 안 들어가고 '포스 대기' 표시도 없어 직원이 몰랐음.
+//   패드의 send-order는 그대로 둠(서버 쪽이 실패했을 때 한 번 더 — 이미 보냈으면 already). 토스를 안 쓰는 매장(TOSS_OFF)·
+//   연결 전(TOSS_NOT_LINKED)은 조용히 넘어감. 토스 쪽이 실패해도 주문 만들기는 성공(주문은 이미 저장됨).
 //
 // 품절: 손으로 켠 품절(isSoldOut)·포스 품절(posSoldOut)·선택지 품절(soldOut, posSoldOutOptions)은 서버도 막음.
 //       자동 품절 시간(settings/soldOutSchedule, 112차)은 지금처럼 패드가 확인(서버는 안 봄).
@@ -137,7 +141,7 @@ function buildOrder({ body, room, menus, flow, nowMs, err }) {
 
 // data: { getMenus(storeId, ids) → Map(id → 메뉴), getRoomCount(storeId) → 숫자|null, getFlow(storeId) → 글자|null,
 //         createOrder(storeId, doc) → 주문 ID (timestamp 는 data 가 서버 시각으로) }
-function createOrderRoutes({ data, now = () => Date.now(), httpError }) {
+function createOrderRoutes({ data, now = () => Date.now(), httpError, afterCreate = null }) {
   const err = httpError;
 
   async function create(req, ctx) {
@@ -159,7 +163,17 @@ function createOrderRoutes({ data, now = () => Date.now(), httpError }) {
     if (room < 1 || room > rooms) throw err(403, 'ROOM', MSG.room);
     const doc = buildOrder({ body, room, menus, flow, nowMs: now(), err });
     const orderId = await data.createOrder(user.store, doc);
-    return { ok: true, orderId, price: Number(doc.price) };
+    let tossPos;
+    if (afterCreate) {
+      try {
+        const r = await afterCreate(user, orderId);
+        if (r && r.tossPos) tossPos = r.tossPos;
+      } catch (e) {
+        const code = e && e.code;
+        if (code !== 'TOSS_OFF' && code !== 'TOSS_NOT_LINKED') console.error('[주문] 만든 뒤 포스 보내기 실패', user.store, orderId, e);
+      }
+    }
+    return { ok: true, orderId, price: Number(doc.price), ...(tossPos ? { tossPos } : {}) };
   }
 
   async function route(req, path, ctx) {

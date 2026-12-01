@@ -1,7 +1,7 @@
 {
   "name": "godori-toss-plugin",
   "private": true,
-  "version": "0.4.8",
+  "version": "0.4.9",
   "main": "src/index.ts",
   "scripts": {
     "dev": "webpack serve --config webpack.config.mjs",
@@ -11,6 +11,7 @@
     "zip": "npm run build && zip -r godori-toss-plugin.zip dist/ -x \"*.DS_Store\" && cd dist && zip ../godori-toss-plugin.zip main.js"
   },
   "dependencies": {
+    "@sentry/browser": "^10.69.0",
     "@tossplace/pos-plugin-sdk": "^0.0.31"
   },
   "devDependencies": {

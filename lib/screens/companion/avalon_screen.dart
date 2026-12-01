@@ -152,15 +152,22 @@ class _AvalonScreenState extends State<AvalonScreen> {
         SetupCard(
           title: const Tr('특수 역할', 'Special characters', '特殊角色', '特殊役職'),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Wrap(spacing: 10, runSpacing: 10, children: [
-              for (final r in AvalonRole.values)
-                _RoleChip(
-                  role: r,
-                  selected: _roles.contains(r),
-                  // 암살자는 멀린과 함께 자동
-                  onTap: r == AvalonRole.assassin ? null : () => _toggle(r),
-                ),
-            ]),
+            // 207차: 역할 칸 크기 통일 — 한 줄에 3칸(좁으면 2칸) 같은 너비·같은 높이
+            LayoutBuilder(builder: (context, box) {
+              const gap = 10.0;
+              final cols = box.maxWidth >= 720 ? 3 : 2;
+              final w = ((box.maxWidth - gap * (cols - 1)) / cols).floorToDouble();
+              return Wrap(spacing: gap, runSpacing: gap, children: [
+                for (final r in AvalonRole.values)
+                  _RoleChip(
+                    role: r,
+                    width: w,
+                    selected: _roles.contains(r),
+                    // 암살자는 멀린과 함께 자동
+                    onTap: r == AvalonRole.assassin ? null : () => _toggle(r),
+                  ),
+              ]);
+            }),
             const SizedBox(height: 14),
             TrText(
               const Tr('카드: 선 {g}장(특수 {gs} + 일반 {gn}) · 악 {e}장(특수 {es} + 일반 {en})',
@@ -205,7 +212,7 @@ class _AvalonScreenState extends State<AvalonScreen> {
             const TrText(Tr('눈 뜨고 확인하는 시간', 'Time to look', '睁眼确认时间', '確認する時間'),
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kBody)),
             for (final s in const [3, 5, 8])
-              PickChip(text: '$s″', selected: _look == s, onTap: () => setState(() => _look = s)),
+              PickChip(text: const Tr('{s}초', '{s} sec', '{s}秒', '{s}秒').fill({'s': '$s'}).of(context), selected: _look == s, onTap: () => setState(() => _look = s)),
             const SizedBox(width: 18),
             PickChip(
               text: '${const Tr('호수의 여인', 'Lady of the Lake', '湖中仙女', '湖の乙女').of(context)} ${_lady ? '✓' : ''}',
@@ -448,7 +455,8 @@ class _RoleChip extends StatelessWidget {
   final AvalonRole role;
   final bool selected;
   final VoidCallback? onTap;
-  const _RoleChip({required this.role, required this.selected, this.onTap});
+  final double width;
+  const _RoleChip({required this.role, required this.selected, required this.width, this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -458,7 +466,8 @@ class _RoleChip extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
-        width: 236,
+        width: width,
+        height: 96,
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
         decoration: BoxDecoration(
           color: selected ? c.withValues(alpha: 0.10) : Colors.white,
@@ -476,6 +485,7 @@ class _RoleChip extends StatelessWidget {
                 role == AvalonRole.assassin
                     ? const Tr('멀린을 넣으면 함께 들어가요', 'Comes with Merlin', '加入梅林时自动加入', 'マーリンと一緒に入ります')
                     : avalonRoleHints[role]!,
+                maxLines: 2,
                 style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: kMuted, height: 1.3),
               ),
             ]),

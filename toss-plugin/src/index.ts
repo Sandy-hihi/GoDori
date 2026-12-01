@@ -36,6 +36,10 @@
 //   115차 0.4.2: 단체손님을 풀어도 묶음이 남던 것 — group.tableIds에 자기 테이블이 있고 2개 이상일 때만 묶음으로 봄,
 //     테이블 이벤트를 놓쳐도 1분마다 묶음을 다시 읽어(포스 안이라 무료) 바뀌었을 때만 신호. 토스 묶음 색(group.color)도 보냄
 //   125차 0.4.8: 같은 포스 주문 알림이 한꺼번에 여러 번 와도 서버엔 한 번(도는 중이면 끝난 뒤 한 번 더만)
+//   204차 0.4.9: 라이브 검수 전 — Sentry 오류·로그 수집(토스 권장). DSN은 고도리 서버가 hello 답으로 줌(승인된 기기만)
+//     → DSN을 바꿔도 플러그인 재검수 없이 서버 배포만. 받은 DSN은 storage에 두고 다음에 켜질 때 바로 씀.
+//     주문 키·기기 열쇠·손님 정보는 안 보냄(beforeSend·beforeSendLog에서 godori-… 키 가림, console·http 자동 기록 끔).
+//     122차 합석 확인용 기록(merge-check)은 판정 한 줄만(다른 테이블 줄 ID 목록은 뺌)
 //   122차 0.4.7: 토스는 합석 때 'merge' 신호를 안 보냄(11-18 서버 기록 — 원래 주문에 CANCELLED만) →
 //     고도리 포스 주문이 CANCELLED면 4초 뒤 다른 테이블 열린 주문들에 그 주문의 줄 ID가 그대로 있는지 봄 →
 //     딱 한 주문에 있으면 그 주문으로 합석(merge 신호와 같게 처리). 줄 ID는 열린 동안 받은 것 + 취소된 주문에 남은 것.
@@ -48,15 +52,18 @@
 //   116차 0.4.3(119차에 뺌): 합석 신호(table 'merge')가 안 와도 — 고도리 포스 주문이 취소되면 다른 테이블 주문 중 그만큼 줄이 늘고
 //     같은 상품이 든 주문이 딱 하나면 그 주문으로 합쳐진 것으로 봄(테이블 화면의 주문 줄 수를 시각과 함께 기억)
 import { posPluginSdk } from "@tossplace/pos-plugin-sdk";
+import * as Sentry from "@sentry/browser";
 
 const SERVER = "https://godori-pad.web.app";
-const VERSION = "0.4.8";
+const VERSION = "0.4.9";
+const PLUGIN_ID = "godori-pad-pos";
 const HELLO_EVERY_MS = 10 * 60 * 1000;
 const WAIT_MS = 30 * 1000; // 승인 전·플러그인으로 안 보내는 매장
 const K_TOKEN = "godori.token";
 const K_DONE = "godori.done"; // { 고도리 주문 ID: { posOrderId, tableId, tableTitle, appended } } — 최근 200개
 const K_MINE = "godori.mine"; // 고도리 주문을 넣은 포스 주문 ID — 최근 300개
 const K_PARTS = "godori.parts"; // 103차 { 포스 주문 ID: { 구성품 상품 ID: 덧붙인 개수 } } — 최근 200개
+const K_SENTRY = "godori.sentryDsn"; // 204차: 서버가 준 Sentry DSN
 const K_OPEN = "godori.open"; // 113차 { 포스 주문 ID: 넣은 시각 ms } — 아직 안 끝난 고도리 포스 주문 (다시 확인용)
 const RECHECK_MS = 2 * 60 * 1000; // 113차: 열린 고도리 포스 주문 다시 확인 간격
 const OPEN_KEEP_MS = 2 * 86400 * 1000; // 이틀 넘은 건 그만 확인
@@ -73,6 +80,62 @@ const errText = (e: unknown): string => {
   return String(e);
 };
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// ── 204차: Sentry (오류·로그 수집 — 토스 라이브 배포 권장) ──
+//   토스 가이드: 개발자센터 ACL에 DSN의 수집 호스트(https://oNNN.ingest….sentry.io)를 넣어야 보내짐
+let sentryOn = false;
+const DSN_RE = /^https:\/\/[0-9a-f]+@[a-z0-9.-]+\/\d+$/i;
+const hide = (v: string) => v.replace(/godori-[A-Za-z0-9_-]+/g, "godori-***"); // 주문 키(orderKey)는 식별값이라 가림
+function hideDeep<T>(v: T, depth = 0): T {
+  if (typeof v === "string") return hide(v) as unknown as T;
+  if (!v || typeof v !== "object" || depth > 6) return v;
+  if (Array.isArray(v)) return v.map((x) => hideDeep(x, depth + 1)) as unknown as T;
+  const o: Obj = {};
+  for (const [k, x] of Object.entries(v as Obj)) o[k] = /token|secret|key|password/i.test(k) ? "***" : hideDeep(x, depth + 1);
+  return o as T;
+}
+function startSentry(dsn: string) {
+  if (sentryOn || !DSN_RE.test(dsn)) return;
+  try {
+    Sentry.init({
+      dsn,
+      release: `${PLUGIN_ID}@${VERSION}`,
+      enableLogs: true,
+      sendDefaultPii: false,
+      beforeBreadcrumb: (b) => (b.category === "console" || b.category === "fetch" || b.category === "xhr" ? null : b),
+      beforeSend: (e) => hideDeep(e),
+      beforeSendLog: (l) => hideDeep(l),
+    });
+    sentryOn = true;
+    tagSentry();
+    sLog("info", `플러그인 켜짐 v${VERSION}`);
+  } catch (e) {
+    console.log("[고도리] Sentry 시작 실패", errText(e));
+  }
+}
+function tagSentry() {
+  if (!sentryOn) return;
+  if (state.serial) Sentry.setTag("pos_serial", state.serial);
+  if (state.merchantId != null) Sentry.setTag("merchant_id", String(state.merchantId));
+}
+// 서버 기록과 별개로 Sentry 로그에도 (Sentry가 꺼져 있으면 console만)
+function sLog(level: "info" | "warn" | "error", text: string, attrs: Obj = {}) {
+  if (level !== "info") console.log(`[고도리] ${text}`);
+  if (!sentryOn) return;
+  try {
+    Sentry.logger[level](text.slice(0, 500), { version: VERSION, ...attrs });
+  } catch {
+    // 로그 실패는 무시
+  }
+}
+function sError(e: unknown, where: string, extra: Obj = {}) {
+  if (!sentryOn) return;
+  try {
+    Sentry.captureException(e instanceof Error ? e : new Error(`${where}: ${errText(e)}`), { tags: { where }, extra });
+  } catch {
+    // 무시
+  }
+}
 // 배열이면 그대로, 객체면 안의 배열을 찾아서 (0.1.2: getHalls가 {halls:[…]})
 const asList = (v: unknown): Obj[] => {
   if (Array.isArray(v)) return v as Obj[];
@@ -236,6 +299,7 @@ async function hello(reason: string) {
     });
     if (code !== 200) {
       console.log(`[고도리] 신호(${reason}) → ${code}`, json);
+      sLog("warn", `신호(${reason}) 서버 응답 ${code}`, { code: String(json.code || "") });
       return;
     }
     if (json.deviceToken) {
@@ -244,9 +308,17 @@ async function hello(reason: string) {
     }
     state.approved = json.approved === true;
     state.pollMs = Number(json.pollMs) || WAIT_MS;
-    if (json.deviceProblem) console.log("[고도리]", json.deviceProblem);
+    if (json.deviceProblem) sLog("warn", String(json.deviceProblem));
+    // 204차: Sentry DSN (서버가 승인된 기기에만 줌)
+    if (typeof json.sentryDsn === "string" && DSN_RE.test(json.sentryDsn)) {
+      const saved = await posPluginSdk.storage.get(K_SENTRY).catch(() => undefined);
+      if (saved !== json.sentryDsn) await posPluginSdk.storage.set(K_SENTRY, json.sentryDsn).catch(() => undefined);
+      startSentry(json.sentryDsn);
+    }
+    tagSentry();
   } catch (e) {
     console.log(`[고도리] 신호(${reason}) 실패`, errText(e));
+    sError(e, "hello", { reason });
   }
 }
 
@@ -267,9 +339,10 @@ function pickTable(tables: Obj[], room: number): Obj | null {
 async function ack(body: Obj) {
   try {
     const { code, json } = await post("ack", { ...who(), ...body });
-    if (code !== 200) console.log("[고도리] 결과 알리기", code, json);
+    if (code !== 200) sLog("warn", `결과 알리기 서버 응답 ${code}`, { ok: String(body.ok), code: String(json.code || "") });
   } catch (e) {
     console.log("[고도리] 결과 알리기 실패", errText(e));
+    sError(e, "ack");
   }
 }
 
@@ -284,11 +357,13 @@ async function place(o: Obj) {
   const room = Number(o.room);
   const { tables, error } = await readTables();
   if (error) {
+    sLog("error", `포스 테이블을 읽지 못함: ${error}`);
     await ack({ orderId, ok: false, code: "NO_TABLE_API", error: `포스 테이블을 읽지 못했어요: ${error}`.slice(0, 200) });
     return;
   }
   const table = Number.isFinite(room) ? pickTable(tables, room) : null;
   if (!table) {
+    sLog("warn", `방에 맞는 포스 테이블 없음 (${room}번 방)`, { room, tables: tables.length });
     await ack({ orderId, ok: false, code: "NO_TABLE", error: `${Number.isFinite(room) ? `${room}번 방` : "이 주문"}에 맞는 포스 테이블이 없어요.` });
     return;
   }
@@ -305,6 +380,7 @@ async function place(o: Obj) {
       } as any);
     }
   } catch (e) {
+    sLog("error", `포스가 주문을 받지 않음: ${errText(e)}`, { room, appended: !!open, lines: (o.lineItems || []).length });
     await ack({ orderId, ok: false, code: "POS_REJECTED", error: `포스가 주문을 받지 않았어요: ${errText(e)}`.slice(0, 200) });
     return;
   }
@@ -325,6 +401,7 @@ async function place(o: Obj) {
   await remember(orderId, info);
   kickSetParts(info.posOrderId);
   const amount = posOrder && posOrder.chargePrice ? posOrder.chargePrice.chargePriceValue : null;
+  sLog("info", `패드 주문을 포스에 넣음 — ${info.tableTitle}${info.appended ? " (덧붙임)" : ""}`, { room, posOrderId: info.posOrderId, lines: info.lineIds.length, amount });
   await ack({ orderId, ok: true, ...info, posAmount: amount, warnings: o.warnings || [] });
 }
 
@@ -339,6 +416,7 @@ async function poll() {
     return;
   }
   if (code !== 200) {
+    sLog("warn", `주문 확인(poll) 서버 응답 ${code}`);
     state.pollMs = WAIT_MS;
     return;
   }
@@ -348,6 +426,7 @@ async function poll() {
     try {
       await place(o);
     } catch (e) {
+      sError(e, "place");
       await ack({ orderId: String(o.orderId), ok: false, code: "PLUGIN_ERROR", error: errText(e).slice(0, 200) });
     }
   }
@@ -360,6 +439,7 @@ async function loop() {
       else await hello("wait"); // 운영자가 승인하면 다음 신호에서 approved
     } catch (e) {
       console.log("[고도리] 반복 중 오류", errText(e));
+      sError(e, "loop");
     }
     await sleep(Math.max(1000, state.pollMs));
   }
@@ -394,6 +474,7 @@ function kickSetParts(posOrderId: string) {
     } catch (e) {
       console.log("[고도리] 세트 구성품 덧붙이기 실패", posOrderId, errText(e));
       setLog("error", `실패 ${posOrderId}: ${errText(e)}`);
+      sError(e, "set-parts", { posOrderId });
     } finally {
       partsBusy.delete(posOrderId);
     }
@@ -413,6 +494,7 @@ function pushNote(key: string, text: string) {
 // 0.3.1: 서버 기록(firebase functions:log)에 남김 — 가맹점 ID를 빼고 보내서 서버가 저장은 안 하고 기록만
 //   (가맹점 ID를 넣어 hello로 보내면 저장된 테이블 목록이 빈 목록으로 덮임 — 0.3.0 실수)
 function setLog(stage: string, text: string) {
+  sLog(stage === "error" ? "error" : "info", `세트 구성품: ${text}`);
   post("hello", { stage, reason: "set-parts", errors: [`가맹점 ${state.merchantId} 포스 ${state.serial}: ${text}`.slice(0, 200)] }).catch(() => undefined);
 }
 
@@ -544,9 +626,13 @@ async function reportOnce(posOrderId: string, why: string) {
     if (code === 200) {
       lastSig.set(id, sig);
       if (terminal) await forgetOpen(id);
+      if (terminal || why === "paid" || why === "pay-cancel") sLog("info", `포스 주문 상태 알림 ${st} (${why})`, { posOrderId: id, paid, unpaid });
+    } else {
+      sLog("warn", `포스 주문 상태 알림 서버 응답 ${code} (${why})`, { posOrderId: id, orderState: st });
     }
   } catch (e) {
     console.log("[고도리] 주문 상태 알리기 실패", id, errText(e));
+    sError(e, "report", { posOrderId: id, why });
   }
 }
 
@@ -580,15 +666,16 @@ async function mergeByLines(id: string, order: Obj): Promise<boolean> {
       if (n > 0) hits.push({ orderId: String(o.id), tableId: Number(t.id), title: String(t.title ?? ""), n });
     }
     const verdict = hits.length === 1 ? `합석 → ${hits[0].title} ${hits[0].orderId} (같은 줄 ${hits[0].n}개)` : hits.length ? `후보 ${hits.length}개라 취소로` : "같은 줄 없음 → 취소로";
-    post("hello", {
-      stage: "info", reason: "merge-check",
-      errors: [`취소된 포스 주문 ${id} 줄 [${[...mine].join(",")}] · ${verdict}${error ? ` · 테이블 오류 ${error}` : ""}`, ...seen.slice(0, 8)].map((s) => s.slice(0, 200)),
-    }).catch(() => undefined);
+    // 204차: 판정 한 줄만 (0.4.7~0.4.8은 다른 테이블 줄 ID 목록까지 보냄)
+    const line = `취소된 포스 주문 ${id} 줄 ${mine.size}개 · 열린 주문 ${seen.length}개 확인 · ${verdict}${error ? ` · 테이블 오류 ${error}` : ""}`.slice(0, 200);
+    post("hello", { stage: "info", reason: "merge-check", errors: [line] }).catch(() => undefined);
+    sLog("info", line);
     if (hits.length !== 1 || !mine.size) return false;
     await onMerge({ from: { order: { id } }, to: { order: { id: hits[0].orderId }, table: { id: hits[0].tableId } } });
     return merged.has(id);
   } catch (e) {
     console.log("[고도리] 합석 찾기 실패", id, errText(e));
+    sError(e, "merge-check", { posOrderId: id });
     return false;
   }
 }
@@ -608,6 +695,7 @@ async function onMove(p: Obj) {
     await post("event", { ...who(), kind: "move", posOrderId: id, toTableId, toTableTitle: await tableTitleOf(toTableId) });
   } catch (e) {
     console.log("[고도리] 테이블 옮기기 알리기 실패", errText(e));
+    sError(e, "move");
   }
 }
 async function onMerge(p: Obj) {
@@ -627,6 +715,7 @@ async function onMerge(p: Obj) {
     report(to, "merge");
   } catch (e) {
     console.log("[고도리] 테이블 합치기 알리기 실패", errText(e));
+    sError(e, "merge");
   }
 }
 
@@ -672,6 +761,7 @@ async function sendBills(tables: Obj[]) {
     if (code === 200) lastBillSig = sig;
   } catch (e) {
     console.log("[고도리] 계산서 알리기 실패", errText(e));
+    sError(e, "bills");
   }
 }
 
@@ -685,10 +775,18 @@ async function scanOpenOrders() {
     for (const o of asList(list)) kickSetParts(String(o.id));
   } catch (e) {
     console.log("[고도리] 열린 주문 훑기 실패", errText(e));
+    sError(e, "scan");
   }
 }
 
 async function main() {
+  // 204차: 지난번에 받은 DSN이 있으면 바로 켬 (켜질 때 오류도 잡게)
+  try {
+    const dsn = await posPluginSdk.storage.get(K_SENTRY);
+    if (dsn) startSentry(String(dsn));
+  } catch {
+    // 없음
+  }
   try {
     await post("hello", { stage: "boot", reason: "boot" });
   } catch (e) {
@@ -697,6 +795,7 @@ async function main() {
   try {
     posPluginSdk.error.addErrorListener((e) => {
       post("hello", { stage: "error", reason: "sdk-error", errors: [errText(e)] }).catch(() => undefined);
+      sError(e, "sdk-error"); // 204차: 토스 가이드 — POS SDK 오류를 Sentry로
     });
   } catch (e) {
     console.log("[고도리] 오류 리스너 못 붙임", errText(e));

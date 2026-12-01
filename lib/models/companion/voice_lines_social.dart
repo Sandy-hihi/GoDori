@@ -251,6 +251,11 @@ class InsiderVoice {
   static VoiceLine _l(String id, Tr t, {Tr? say}) => VoiceLine('in.$id', t, say: say, voice: _v);
 
   static final close = _l('close', const Tr('모두 눈을 감으세요.', 'Everyone, close your eyes.', '所有人闭上眼睛。', '全員目を閉じてください。'));
+  // 209차: 인사이더 블랙 — 팔로워(6명+)는 제시어를 모르지만 인사이더를 알아요
+  static final followerOpen = _l('follower_open', const Tr('인사이더와 팔로워는 눈을 뜨고 서로를 확인하세요.', 'Insider and Follower, open your eyes and find each other.',
+      '内鬼和追随者睁开眼睛，互相确认。', 'インサイダーとフォロワーは目を開けて、お互いを確認してください。'));
+  static final followerClose = _l('follower_close', const Tr('인사이더와 팔로워는 눈을 감으세요.', 'Insider and Follower, close your eyes.', '内鬼和追随者闭上眼睛。',
+      'インサイダーとフォロワーは目を閉じてください。'));
   static final masterOpen = _l('master_open', const Tr('마스터는 눈을 뜨고 제시어를 확인하세요.', 'Master, open your eyes and check the secret word.',
       '主持人睁开眼睛，确认题目。', 'マスターは目を開けて、お題を確認してください。'));
   static final masterClose = _l('master_close', const Tr('마스터는 제시어가 보이게 카드를 내려놓고 눈을 감으세요.',
@@ -278,5 +283,5 @@ class InsiderVoice {
       say: const Tr('그럼 인사이더는 누구일까요? 셋, 둘, 하나, 지목!', 'Then who is the Insider? Three, two, one, point!', '那么谁是内鬼？三、二、一，指认！',
           'では、インサイダーは誰でしょう？さん、に、いち、指さして！'));
 
-  static List<VoiceLine> get all => [close, masterOpen, masterClose, insiderOpen, insiderClose, masterHide, start, oneMinute, timeout, correct, vote1, vote2];
+  static List<VoiceLine> get all => [close, followerOpen, followerClose, masterOpen, masterClose, insiderOpen, insiderClose, masterHide, start, oneMinute, timeout, correct, vote1, vote2];
 }

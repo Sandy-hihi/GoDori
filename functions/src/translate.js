@@ -219,6 +219,14 @@ function homeTextsOf(layout) {
   return out;
 }
 const homeOf = (d) => ({ list: homeTextsOf(d), translations: d && d.textTranslations });
+// 206차: 패드 팝업 공지(settings/padNotice { text, textTranslations }) — 관리자가 직접 쓴 공지만(미리 만든 문구는 앱 번역표)
+// 214차: builtIn(앱 번역표에 있는 기본 문구)은 번역 안 함
+const noticeOf = (d) => ({ list: d && !d.builtIn && typeof d.text === 'string' && d.text.trim() ? [d.text] : [], translations: d && d.textTranslations });
+// 214차: 사장님이 저장한 공지 문구 목록(settings/padNoticePresets { items: [{label, text}], textTranslations }) — 저장할 때 한 번 번역, 보낼 땐 앱이 그 번역을 씀
+const noticePresetsOf = (d) => ({
+  list: Array.isArray(d && d.items) ? d.items.map((p) => (p && typeof p.text === 'string' ? p.text : '')).filter((t) => t.trim()) : [],
+  translations: d && d.textTranslations,
+});
 
 const textsOf = (units) => units.filter((u) => !u.removeOnly).flatMap((u) => Object.values(u.fields));
 
@@ -350,9 +358,15 @@ function createTranslateRoutes({ data, translator = null, httpError, engine = ''
     // 168차: 홈 화면 사장님 글
     const homeDoc = data.getHomeLayout ? await data.getHomeLayout(storeId) : null;
     const homePlan = homeDoc ? planCategories(homeOf(homeDoc), fx) : null;
+    const noticeDoc = data.getPadNotice ? await data.getPadNotice(storeId) : null; // 206차
+    const noticePlan = noticeDoc ? planCategories(noticeOf(noticeDoc), fx) : null;
+    const presetsDoc = data.getPadNoticePresets ? await data.getPadNoticePresets(storeId) : null; // 214차
+    const presetsPlan = presetsDoc ? planCategories(noticePresetsOf(presetsDoc), fx) : null;
 
     const texts = [];
     if (homePlan) texts.push(...homePlan.need);
+    if (noticePlan) texts.push(...noticePlan.need);
+    if (presetsPlan) texts.push(...presetsPlan.need);
     if (catPlan) texts.push(...catPlan.need);
     if (genrePlan) texts.push(...genrePlan.need);
     for (const m of menus) texts.push(...textsOf(planMenu(m, fx).units));
@@ -386,6 +400,24 @@ function createTranslateRoutes({ data, translator = null, httpError, engine = ''
       if (wrote) homeTexts = 1;
     }
 
+    let padNotice = 0; // 206차
+    if (noticePlan && noticePlan.changed && data.updatePadNoticeTexts) {
+      const wrote = await data.updatePadNoticeTexts(storeId, (fresh) => {
+        const p = planCategories(noticeOf(fresh), fx);
+        return p.changed ? applyCategories(p, cache, fx) : null;
+      });
+      if (wrote) padNotice = 1;
+    }
+
+    let noticePresets = 0; // 214차
+    if (presetsPlan && presetsPlan.changed && data.updatePadNoticePresetsTexts) {
+      const wrote = await data.updatePadNoticePresetsTexts(storeId, (fresh) => {
+        const p = planCategories(noticePresetsOf(fresh), fx);
+        return p.changed ? applyCategories(p, cache, fx) : null;
+      });
+      if (wrote) noticePresets = 1;
+    }
+
     let menuCount = 0;
     for (const m of menus) {
       if (!planMenu(m, fx).units.length) continue;
@@ -410,7 +442,7 @@ function createTranslateRoutes({ data, translator = null, httpError, engine = ''
       });
       if (wrote) counts[id] = 1;
     }
-    return { ok: true, menus: menuCount, notices: counts.notices, events: counts.events, categories, genres, homeTexts, chars };
+    return { ok: true, menus: menuCount, notices: counts.notices, events: counts.events, categories, genres, homeTexts, padNotice, noticePresets, chars };
   }
 
   async function route(req, path, ctx) {
@@ -474,6 +506,37 @@ function createFirestoreTranslateData(db) {
     async getHomeLayout(s) {
       const d = await store(s).collection('settings').doc('homeLayout').get();
       return d.exists ? d.data() : null;
+    },
+    // 206차: 패드 팝업 공지 — textTranslations만 씀(공지를 그사이 바꾸면 mutator가 새 글로 다시 계산)
+    async getPadNotice(s) {
+      const d = await store(s).collection('settings').doc('padNotice').get();
+      return d.exists ? d.data() : null;
+    },
+    async getPadNoticePresets(s) {
+      const d = await store(s).collection('settings').doc('padNoticePresets').get();
+      return d.exists ? d.data() : null;
+    },
+    async updatePadNoticePresetsTexts(s, mutator) {
+      const ref = store(s).collection('settings').doc('padNoticePresets');
+      return db.runTransaction(async (tx) => {
+        const d = await tx.get(ref);
+        if (!d.exists) return false;
+        const textTranslations = mutator(d.data());
+        if (!textTranslations) return false;
+        tx.update(ref, { textTranslations });
+        return true;
+      });
+    },
+    async updatePadNoticeTexts(s, mutator) {
+      const ref = store(s).collection('settings').doc('padNotice');
+      return db.runTransaction(async (tx) => {
+        const d = await tx.get(ref);
+        if (!d.exists) return false;
+        const textTranslations = mutator(d.data());
+        if (!textTranslations) return false;
+        tx.update(ref, { textTranslations });
+        return true;
+      });
     },
     async updateHomeTexts(s, mutator) {
       const ref = store(s).collection('settings').doc('homeLayout');
@@ -567,6 +630,30 @@ function createMemoryTranslateData({ menus = {}, settings = {} } = {}) {
     async getHomeLayout(s) {
       const v = (st[s] || {}).homeLayout;
       return v === undefined ? null : JSON.parse(JSON.stringify(v));
+    },
+    async getPadNotice(s) {
+      const v = (st[s] || {}).padNotice;
+      return v === undefined ? null : JSON.parse(JSON.stringify(v));
+    },
+    async getPadNoticePresets(s) {
+      const v = (st[s] || {}).padNoticePresets;
+      return v === undefined ? null : JSON.parse(JSON.stringify(v));
+    },
+    async updatePadNoticePresetsTexts(s, mutator) {
+      const cur = (st[s] || {}).padNoticePresets;
+      if (cur === undefined) return false;
+      const tr = mutator(JSON.parse(JSON.stringify(cur)));
+      if (!tr) return false;
+      cur.textTranslations = tr;
+      return true;
+    },
+    async updatePadNoticeTexts(s, mutator) {
+      const cur = (st[s] || {}).padNotice;
+      if (cur === undefined) return false;
+      const tr = mutator(JSON.parse(JSON.stringify(cur)));
+      if (!tr) return false;
+      cur.textTranslations = tr;
+      return true;
     },
     async updateHomeTexts(s, mutator) {
       const cur = (st[s] || {}).homeLayout;

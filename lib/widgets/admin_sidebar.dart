@@ -13,6 +13,7 @@ import 'package:boardpad/screens/admin_order_log_screen.dart';
 import 'package:boardpad/services/admin_session.dart';
 import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/store_scope.dart';
+import 'package:boardpad/widgets/pad_notice_sender.dart';
 
 /// currentScreen: 'menu' | 'game' | 'event' | 'notice' | 'home' | 'store' | 'rooms' | 'translate'(120차 번역 관리)
 /// 112차: 'rooms'(방 현황판)는 사이드바가 직접 엶(AdminSidebar.go) — (룰 영상 통계는 운영자 페이지로 옮김)
@@ -52,8 +53,14 @@ class AdminSidebar extends StatelessWidget {
     );
   }
 
-  void _open(BuildContext context, String screen) =>
-      _selfOpened.contains(screen) ? go(context, screen) : onNavigate(screen);
+  void _open(BuildContext context, String screen) {
+    // 206차: '패드 공지 보내기'는 화면이 아니라 창
+    if (screen == 'padNotice') {
+      showPadNoticeSender(context);
+      return;
+    }
+    _selfOpened.contains(screen) ? go(context, screen) : onNavigate(screen);
+  }
 
   // 화면 폭이 이보다 좁으면(폰·아이패드 세로) 글자 없는 아이콘 줄(64px)로 접음 (81차)
   static const double compactBelow = 900;
@@ -103,6 +110,7 @@ class AdminSidebar extends StatelessWidget {
               _buildItem(Icons.storefront_outlined, '매장 설정', 'store'),
               _buildItem(Icons.translate_rounded, '번역 관리', 'translate'),
               const Divider(color: Colors.white24),
+              _buildItem(Icons.campaign_rounded, '패드 공지 보내기', 'padNotice'), // 206차
               _buildItem(Icons.meeting_room_outlined, '방 현황판', 'rooms'),
               _buildItem(Icons.receipt_long_outlined, '주문 기록', 'orderLog'), // 159차
               _StockGate(child: _buildItem(Icons.inventory_2_outlined, '재고관리', 'stock')),
@@ -178,6 +186,7 @@ class AdminSidebar extends StatelessWidget {
                   item(Icons.storefront_outlined, '매장 설정', 'store'),
                   item(Icons.translate_rounded, '번역 관리', 'translate'),
                   const Divider(color: Colors.white24, height: 1),
+                  item(Icons.campaign_rounded, '패드 공지 보내기', 'padNotice'), // 206차
                   item(Icons.meeting_room_outlined, '방 현황판', 'rooms'),
                   item(Icons.receipt_long_outlined, '주문 기록', 'orderLog'), // 159차
                   _StockGate(child: item(Icons.inventory_2_outlined, '재고관리', 'stock')),

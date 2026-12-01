@@ -29,6 +29,7 @@ class _SoldOutScheduleDialogState extends State<SoldOutScheduleDialog> {
   late final Stream<List<SoldOutRule>> _rulesStream = SoldOutSchedule.watchTicking();
   List<_MenuLite> _menus = const [];
   List<String> _categories = const [];
+  List<String> _optionNames = const []; // 206차: 메뉴들의 옵션 선택지 이름(겹치면 하나)
   bool _loaded = false;
   final Set<String> _switching = {}; // 켜고 끄는 중인 규칙 (버튼 흐리게)
 
@@ -52,6 +53,20 @@ class _SoldOutScheduleDialogState extends State<SoldOutScheduleDialog> {
         if (rawList is List)
           for (final c in rawList) c.toString(),
       ];
+      // 206차: 옵션 선택지 이름 (메뉴 옵션 그룹의 선택지, 가나다 순)
+      final opts = <String>{};
+      for (final d in menuSnap.docs) {
+        final groups = d.data()['optionGroups'];
+        if (groups is! List) continue;
+        for (final g in groups) {
+          final list = g is Map ? g['options'] : null;
+          if (list is! List) continue;
+          for (final o in list) {
+            final n = o is Map ? (o['name'] ?? '').toString().trim() : '';
+            if (n.isNotEmpty) opts.add(n);
+          }
+        }
+      }
       // 목록에 없는 카테고리의 메뉴도 고를 수 있게 뒤에 붙임
       for (final m in menus) {
         if (m.category.isNotEmpty && !cats.contains(m.category)) cats.add(m.category);
@@ -60,6 +75,7 @@ class _SoldOutScheduleDialogState extends State<SoldOutScheduleDialog> {
       setState(() {
         _menus = menus;
         _categories = cats;
+        _optionNames = opts.toList()..sort();
         _loaded = true;
       });
     } catch (_) {
@@ -89,6 +105,7 @@ class _SoldOutScheduleDialogState extends State<SoldOutScheduleDialog> {
         isNew: rule == null,
         menus: _menus,
         categories: _categories,
+        optionNames: _optionNames,
         onSave: (r) async {
           final latest = await SoldOutSchedule.load(); // 그사이 다른 화면에서 바꿨을 수도 있어서 다시 읽음
           final exists = latest.any((x) => x.id == r.id);
@@ -120,6 +137,7 @@ class _SoldOutScheduleDialogState extends State<SoldOutScheduleDialog> {
     final where = [
       if (r.categories.isNotEmpty) '카테고리 ${r.categories.join(', ')}',
       if (r.menuIds.isNotEmpty) '메뉴 ${r.menuIds.length}개',
+      if (r.options.isNotEmpty) '옵션 ${r.options.join(', ')}', // 206차
     ].join(' · ');
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -248,6 +266,7 @@ class _RuleEditor extends StatefulWidget {
   final bool isNew;
   final List<_MenuLite> menus;
   final List<String> categories;
+  final List<String> optionNames; // 206차
   final Future<void> Function(SoldOutRule rule) onSave;
 
   const _RuleEditor({
@@ -255,6 +274,7 @@ class _RuleEditor extends StatefulWidget {
     required this.isNew,
     required this.menus,
     required this.categories,
+    this.optionNames = const [],
     required this.onSave,
   });
 
@@ -269,6 +289,9 @@ class _RuleEditorState extends State<_RuleEditor> {
   late final Set<int> _days = {...widget.rule.days};
   late final Set<String> _cats = {...widget.rule.categories};
   late final Set<String> _menuIds = {...widget.rule.menuIds};
+  late final Set<String> _options = {...widget.rule.options}; // 206차
+  // 저장된 옵션 이름이 지금 메뉴에 없어도(이름을 바꿨거나 지운 옵션) 보이게 — 칩을 끄면 빠짐
+  late final List<String> _optionChoices = [...widget.optionNames, ...widget.rule.options.where((o) => !widget.optionNames.contains(o))];
   late bool _enabled = widget.rule.enabled;
   bool _saving = false;
   bool _closed = false;
@@ -290,6 +313,7 @@ class _RuleEditorState extends State<_RuleEditor> {
         days: (_days.length == 7 ? <int>[] : (_days.toList()..sort())),
         categories: [for (final c in widget.categories) if (_cats.contains(c)) c],
         menuIds: [for (final m in widget.menus) if (_menuIds.contains(m.id)) m.id],
+        options: [for (final o in _optionChoices) if (_options.contains(o)) o],
       );
 
   Future<void> _pickTime(bool start) async {
@@ -330,8 +354,8 @@ class _RuleEditorState extends State<_RuleEditor> {
   Future<void> _save() async {
     if (_saving || _closed) return;
     final r = _rule;
-    if (r.categories.isEmpty && r.menuIds.isEmpty) {
-      setState(() => _error = '품절할 카테고리나 메뉴를 하나 이상 골라 주세요.');
+    if (r.categories.isEmpty && r.menuIds.isEmpty && r.options.isEmpty) {
+      setState(() => _error = '품절할 카테고리·메뉴·옵션을 하나 이상 골라 주세요.');
       return;
     }
     setState(() {
@@ -505,13 +529,34 @@ class _RuleEditorState extends State<_RuleEditor> {
                     ],
                   ),
                 ),
+                // 206차: 옵션 선택지 품절 (예: 커피 기계 청소 시간에 '샷 추가')
+                _section(
+                  '품절할 옵션',
+                  _optionChoices.isEmpty
+                      ? const Text('메뉴에 옵션이 없어요.', style: TextStyle(color: Colors.black45))
+                      : Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final o in _optionChoices)
+                              FilterChip(
+                                label: Text(o),
+                                selected: _options.contains(o),
+                                selectedColor: kAdminAccentSoft,
+                                checkmarkColor: kAdminAccent,
+                                onSelected: _saving ? null : (on) => setState(() => on ? _options.add(o) : _options.remove(o)),
+                              ),
+                          ],
+                        ),
+                  hint: '모든 메뉴에서 이 이름의 선택지가 그 시간에 품절돼요(손님이 못 골라요). 메뉴는 그대로 팔려요.',
+                ),
                 const SizedBox(height: 16),
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(color: kAdminAccentSoft, borderRadius: BorderRadius.circular(8)),
                   child: Text(
-                    '${r.timeLabel} · ${r.daysLabel} · 메뉴 $count개가 품절돼요.'
+                    '${r.timeLabel} · ${r.daysLabel} · 메뉴 $count개${r.options.isEmpty ? '' : ' · 옵션 ${r.options.length}개'}가 품절돼요.'
                     '${r.activeAt(DateTime.now()) ? '\n지금 시간 안이라 저장하면 바로 품절로 보여요.' : ''}',
                     style: const TextStyle(color: kAdminAccent, fontWeight: FontWeight.w600),
                   ),

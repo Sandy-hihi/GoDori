@@ -72,4 +72,22 @@ void main() {
     expect(back.toJson()['from'], '09:05');
     expect(SoldOutRule.fromJson({'name': 'id 없음'}), isNull);
   });
+
+  // 206차: 옵션 선택지 자동 품절 — 이름이 같은 선택지는 어느 메뉴든 그 시간에 품절, 메뉴는 그대로
+  test('옵션 선택지 자동 품절', () {
+    final r = SoldOutRule.fromJson({'id': 'o', 'from': '14:00', 'to': '15:00', 'options': ['샷 추가']})!;
+    expect(r.options, ['샷 추가']);
+    expect(r.toJson()['options'], ['샷 추가']);
+    expect(SoldOutRule.fromJson({'id': 'x', 'categories': ['음식']})!.toJson().containsKey('options'), isFalse);
+    final menu = <String, dynamic>{'name': '아메리카노', 'category': '커피'};
+    final group = {'groupName': '추가', 'options': []};
+    final shot = {'name': '샷 추가', 'price': 500};
+    final syrup = {'name': '시럽 추가', 'price': 0};
+    expect(SoldOutSchedule.optionSoldOut(menu, group, shot, [r], at(16, 14, 30)), isTrue);
+    expect(SoldOutSchedule.optionSoldOut(menu, group, shot, [r], at(16, 15, 0)), isFalse);
+    expect(SoldOutSchedule.optionSoldOut(menu, group, syrup, [r], at(16, 14, 30)), isFalse);
+    expect(SoldOutSchedule.optionSoldOut(menu, group, shot), isFalse); // 규칙 없이 부르면 예전처럼
+    expect(SoldOutSchedule.menuSoldOut(menu, 'm1', [r], at(16, 14, 30)), isFalse); // 메뉴는 그대로 팖
+  });
 }
+

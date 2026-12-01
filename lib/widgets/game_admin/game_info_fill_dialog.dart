@@ -21,6 +21,15 @@ Future<void> showGameInfoFillDialog(BuildContext context, List<(String id, Map<S
   );
 }
 
+/// 205차: 예전 [채우기]에서 BGG에 없던 게임 (서버 game-info.js infoMiss — 이름이나 BGG 번호를 바꾸면 열쇠가 달라져 다시 찾음)
+bool _missed(Map<String, dynamic> g) {
+  final m = g['infoMiss'];
+  if (m is! Map) return false;
+  final title = '${g['title'] ?? ''}'.trim();
+  final geekId = '${g['geekId'] ?? ''}'.trim();
+  return m['key'] == '$title|$geekId';
+}
+
 bool _needsName(Map<String, dynamic> g) => '${g['bggName'] ?? ''}'.trim().isEmpty;
 bool _needsDesc(Map<String, dynamic> g) => '${g['description'] ?? ''}'.trim().isEmpty;
 // 162차: AI가 쓴 설명(예전 Haiku 등)도 다시 쓸 수 있음 — 사장님이 고친 것(manual)은 빼고
@@ -46,10 +55,18 @@ class _GameInfoFillDialog extends StatefulWidget {
 
 class _GameInfoFillDialogState extends State<_GameInfoFillDialog> {
   bool _force = false; // 162차: AI가 쓴 설명도 다시 쓰기
+  bool _retryMissed = false; // 205차: 예전에 BGG에서 못 찾은 게임도 다시 찾기
   List<(String, Map<String, dynamic>)> get _targets => [
         for (final g in widget.games)
-          if (_needsName(g.$2) || _needsDesc(g.$2) || _needsTr(g.$2) || (_force && _redoable(g.$2))) g,
+          if (((_needsName(g.$2) || _needsDesc(g.$2)) && (_retryMissed || !_missed(g.$2))) ||
+              _needsTr(g.$2) ||
+              (_force && _redoable(g.$2)))
+            g,
       ];
+  // 205차: 이름이나 설명이 비었는데 예전에 BGG에서 못 찾아서 이번엔 건너뛸 게임
+  late final int _missedCount =
+      widget.games.where((g) => (_needsName(g.$2) || _needsDesc(g.$2)) && _missed(g.$2)).length;
+  late final int _missedDesc = widget.games.where((g) => _needsDesc(g.$2) && _missed(g.$2)).length;
   late final int _redo = widget.games.where((g) => _redoable(g.$2)).length;
   List<(String, Map<String, dynamic>)> _runList = const [];
   late final int _noName = widget.games.where((g) => _needsName(g.$2)).length;
@@ -58,6 +75,7 @@ class _GameInfoFillDialogState extends State<_GameInfoFillDialog> {
 
   bool _running = false;
   bool _stop = false;
+  String? _aiBlocked; // 215차: 크레딧·키 문제 이유 — 한 번 나오면 남은 게임은 AI 없이(영어 이름·번역만)
   bool _done = false;
   int _processed = 0;
   String? _error;
@@ -84,9 +102,13 @@ class _GameInfoFillDialogState extends State<_GameInfoFillDialog> {
       while (next < chunks.length && !_stop && mounted && failures < 3) {
         final chunk = chunks[next++];
         try {
-          final r = await GameInfoService.fill(chunk, force: _force);
+          final r = await GameInfoService.fill(chunk,
+              summaries: _aiBlocked == null, force: _force, skipMissed: !_retryMissed);
           if (!mounted) return;
           setState(() {
+            for (final x in r) {
+              if (x.aiBlocked) _aiBlocked ??= x.reason;
+            }
             _results.addAll(r);
             _processed += chunk.length;
           });
@@ -126,7 +148,7 @@ class _GameInfoFillDialogState extends State<_GameInfoFillDialog> {
     final noDesc = _results.where((r) => r.summary == 'noBgg' || r.summary == 'failed').toList();
     final noAi = _results.any((r) => r.summary == 'noAi');
     final targets = _running || _processed > 0 ? _runList : _targets;
-    final aiGames = _noDesc + (_force ? _redo : 0);
+    final aiGames = _noDesc - (_retryMissed ? 0 : _missedDesc) + (_force ? _redo : 0);
     return AlertDialog(
       title: const Text('영어 이름·설명 채우기', style: TextStyle(fontWeight: FontWeight.bold)),
       content: SizedBox(
@@ -154,6 +176,17 @@ class _GameInfoFillDialogState extends State<_GameInfoFillDialog> {
                   onChanged: (_running || _processed > 0) ? null : (v) => setState(() => _force = v ?? false),
                   title: Text('AI가 예전에 쓴 설명 $_redo개도 새로 쓰기 (사장님이 고친 설명은 그대로)'),
                 ),
+              // 205차: 한 번 못 찾은 게임은 기본으로 건너뜀 — 고르면 다시 찾아 봄
+              if (_missedCount > 0)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: _retryMissed,
+                  onChanged: (_running || _processed > 0) ? null : (v) => setState(() => _retryMissed = v ?? false),
+                  title: Text('예전에 BGG에서 못 찾은 게임 $_missedCount개도 다시 찾기'),
+                  subtitle: const Text('안 고르면 건너뛰어요. 게임 수정 창에서 이름이나 BGG 번호를 바꾼 게임은 저절로 다시 찾아요.',
+                      style: TextStyle(fontSize: 12)),
+                ),
               const SizedBox(height: 4),
               Text(
                 '할 게임 ${targets.length}개 · AI로 쓸 게임 약 $aiGames개 · 예상 비용 약 \$${(aiGames * 0.035).toStringAsFixed(1)} '
@@ -166,6 +199,18 @@ class _GameInfoFillDialogState extends State<_GameInfoFillDialog> {
                 const SizedBox(height: 6),
                 Text('$_processed / ${targets.length}개 — 영어 이름 $names개 · 설명 $descs개 · 번역 $trs개 채움'),
               ],
+              // 215차: 크레딧이 없거나 키가 막혀 AI를 멈춤
+              if (_aiBlocked != null)
+                Container(
+                  margin: const EdgeInsets.only(top: 10),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: const Color(0xFFFFEBEE), borderRadius: BorderRadius.circular(8)),
+                  child: Text(
+                    'AI 설명 쓰기를 지금 쓸 수 없어서($_aiBlocked) 남은 게임은 AI를 부르지 않고 영어 이름·번역만 했어요. '
+                    '설명은 게임 수정 창에서 직접 쓰면 자동 번역돼요.',
+                    style: const TextStyle(color: Color(0xFFB71C1C), height: 1.5),
+                  ),
+                ),
               if (noAi)
                 const Padding(
                   padding: EdgeInsets.only(top: 8),

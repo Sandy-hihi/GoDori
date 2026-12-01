@@ -10,6 +10,7 @@ import 'screens/login_screen.dart';
 import 'services/admin_session.dart';
 import 'services/app_update_service.dart';
 import 'widgets/order_ready_overlay.dart';
+import 'widgets/pad_notice_overlay.dart';
 import 'widgets/pad_idle_home.dart';
 import 'widgets/pad_device_sync.dart';
 import 'widgets/pad_session_guard.dart';
@@ -84,10 +85,11 @@ class GodoriApp extends StatelessWidget {
           // 120차: 비밀번호가 바뀌면 패드 강제 로그아웃 (PadSessionGuard)
           // 140차: 토스 연동 안 한 매장은 30분 동안 안 만지면 홈으로 (PadIdleHome)
           // 142차: 관리자 웹 '태블릿 자동 실행' 값을 태블릿(안드로이드 앱)에 저장 (PadDeviceSync)
+          // 206차: 관리자가 보낸 팝업 공지 (PadNoticeOverlay — 주문 준비 완료 알림보다 아래 층)
           // 159차: 손님 패드 글자를 전체적으로 조금 크게 (1.1배 — 가독성). 관리자 대시보드(방 0)는 AdminOrderScreen이 원래 크기로 되돌림
           MediaQuery(
             data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(guestTextScale)),
-            child: GuestLocaleScope(child: PadSessionGuard(child: PadDeviceSync(child: PadIdleHome(child: OrderReadyOverlay(child: child ?? const SizedBox.shrink()))))),
+            child: GuestLocaleScope(child: PadSessionGuard(child: PadDeviceSync(child: PadIdleHome(child: PadNoticeOverlay(child: OrderReadyOverlay(child: child ?? const SizedBox.shrink())))))),
           ),
       home: const StartupScreen(),
     ));

@@ -1,9 +1,12 @@
 import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 import 'game_catalog.dart';
+import 'store_scope.dart';
+import 'usage_meter.dart';
 
 /// 196차: 태블릿 앱(안드로이드 등)의 인터넷 사진 저장소 + 게임 사진 미리 받기
 ///
@@ -50,6 +53,28 @@ class PadImageCache {
     _timer = Timer(const Duration(seconds: 8), _run);
   }
 
+  /// 213차: 메뉴 사진 주소 — 패드에 남아 있는 메뉴 목록(Firestore 기기 저장분, 읽기 비용 없음)을 먼저 보고,
+  /// 없을 때만(앱을 새로 깐 뒤 등) 서버에서 한 번 읽음
+  static Future<List<String>> _menuImageUrls() async {
+    if (!StoreScope.isSet) return const [];
+    final col = StoreScope.col('menus');
+    QuerySnapshot<Map<String, dynamic>>? snap;
+    try {
+      snap = await col.get(const GetOptions(source: Source.cache));
+    } catch (_) {}
+    if (snap == null || snap.docs.isEmpty) {
+      try {
+        snap = await col.get().metered();
+      } catch (_) {
+        return const [];
+      }
+    }
+    return [
+      for (final d in snap.docs)
+        if ((d.data()['imageUrl']?.toString().trim() ?? '').startsWith('http')) d.data()['imageUrl'].toString().trim(),
+    ];
+  }
+
   static Future<void> _run() async {
     if (_running) {
       _again = true;
@@ -57,8 +82,11 @@ class PadImageCache {
     }
     _running = true;
     try {
+      // 213차: 메뉴 사진 먼저(음식 주문에서 자주 봄) → 게임 사진
+      final menuUrls = await _menuImageUrls();
       final games = await GameCatalog.load();
       final urls = <String>{
+        ...menuUrls,
         for (final g in games)
           if ((g['imageUrl']?.toString().trim() ?? '').startsWith('http')) g['imageUrl'].toString().trim(),
       }.toList();

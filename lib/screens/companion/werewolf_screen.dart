@@ -120,9 +120,15 @@ class _WerewolfScreenState extends State<WerewolfScreen> {
             ),
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Wrap(spacing: 10, runSpacing: 10, children: [
-              for (final r in roles) _RoleChip(role: r, count: _counts[r] ?? 0, onTap: () => _tapRole(r)),
-            ]),
+            // 208차: 역할 칸 크기 통일 — 한 칸 최소 180, 같은 너비·높이
+            LayoutBuilder(builder: (context, box) {
+              const gap = 10.0;
+              final cols = ((box.maxWidth + gap) / (180 + gap)).floor().clamp(2, 8).toInt();
+              final w = ((box.maxWidth - gap * (cols - 1)) / cols).floorToDouble();
+              return Wrap(spacing: gap, runSpacing: gap, children: [
+                for (final r in roles) _RoleChip(role: r, width: w, count: _counts[r] ?? 0, onTap: () => _tapRole(r)),
+              ]);
+            }),
             const SizedBox(height: 12),
             TrText(
               const Tr('카드는 인원 + 가운데 3장이 있어야 해요 ({n}장).', 'You need players + 3 center cards ({n} cards).', '需要人数 + 中间3张牌（共{n}张）。',
@@ -155,7 +161,7 @@ class _WerewolfScreenState extends State<WerewolfScreen> {
           child: Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
             const TrText(Tr('역할마다 깨어 있는 시간', 'Time per role', '每个角色的行动时间', '役職ごとの時間'),
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kBody)),
-            for (final s in const [7, 10, 15]) PickChip(text: '$s″', selected: _look == s, onTap: () => setState(() => _look = s)),
+            for (final s in const [7, 10, 15]) PickChip(text: const Tr('{s}초', '{s} sec', '{s}秒', '{s}秒').fill({'s': '$s'}).of(context), selected: _look == s, onTap: () => setState(() => _look = s)),
           ]),
         ),
         const SizedBox(height: 22),
@@ -184,7 +190,8 @@ class _RoleChip extends StatelessWidget {
   final OnuwRole role;
   final int count;
   final VoidCallback onTap;
-  const _RoleChip({required this.role, required this.count, required this.onTap});
+  final double width;
+  const _RoleChip({required this.role, required this.count, required this.width, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -194,14 +201,22 @@ class _RoleChip extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        width: width,
+        height: 56,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
           color: on ? c.withValues(alpha: 0.12) : Colors.white,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: on ? c : kLine, width: 2),
         ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          TrText(onuwRoleNames[role]!, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: on ? c : kBody)),
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: TrText(onuwRoleNames[role]!, maxLines: 1, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: on ? c : kBody)),
+            ),
+          ),
           if (on) ...[
             const SizedBox(width: 8),
             Container(

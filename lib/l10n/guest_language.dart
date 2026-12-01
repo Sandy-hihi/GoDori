@@ -123,6 +123,17 @@ String? _translateDateTime(String text, int i) {
 }
 
 final _patterns = <(RegExp, List<String>)>[
+  // 206차: 패드 팝업 공지 — 관리자가 고르는 미리 만든 문구(pad_notice.dart PadNoticePresets)
+  (RegExp(r'^매장 마감까지 (\d+)분 남았어요\. 이용해 주셔서 감사합니다!$'), [
+    'We close in {1} minutes. Thank you for visiting!',
+    '距离闭店还有{1}分钟。感谢您的光临！',
+    '閉店まであと{1}分です。ご利用ありがとうございます！',
+  ]),
+  (RegExp(r'^곧 주문 마감이에요\. 추가 주문은 (\d+)분 안에 해 주세요\.$'), [
+    'Last orders soon. Please place any extra orders within {1} minutes.',
+    '即将停止点单。如需加点，请在{1}分钟内下单。',
+    'まもなくラストオーダーです。追加のご注文は{1}分以内にお願いします。',
+  ]),
   (RegExp(r'^(.*)번 룸$'), ['Room {1}', '{1}号房', '{1}号室']),
   (RegExp(r'^(.*)번 룸으로 가져다드려요$'), ['Delivered to Room {1}', '送至{1}号房', '{1}号室にお届けします']),
   (RegExp(r'^(.*) 담았어요$'), ['{1} added to cart', '{1} 已加入购物车', '{1} を追加しました']),

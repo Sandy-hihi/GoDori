@@ -48,7 +48,7 @@ class TrText extends StatelessWidget {
     return ListenableBuilder(
         listenable: GuestLanguage.instance,
         builder: (context, _) => Text(
-          tr.text,
+          koreanKeepAll(tr.text), // 210차: 한국어는 낱말 단위로 줄바꿈(198차 GuestText와 같게)
           style: style,
           textAlign: textAlign,
           maxLines: maxLines,
@@ -535,9 +535,13 @@ class _NightRunnerState extends State<NightRunner> {
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 const Icon(Icons.nightlight_round, color: kAmber, size: 54),
                 const SizedBox(height: 22),
-                TrText(line.text,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w800, height: 1.35)),
+                // 210차: 너무 길게 한 줄로 펴지지 않게 폭 제한
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1000),
+                  child: TrText(line.text,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w800, height: 1.35)),
+                ),
                 if (line.hint != null) ...[
                   const SizedBox(height: 16),
                   TrText(line.hint!,

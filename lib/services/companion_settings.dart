@@ -33,6 +33,16 @@ class CompanionSettings {
 
   static String modeOf(String id) => _modes[id] ?? 'auto';
 
+  /// 210차: 이 게임(BGG 번호)에 쓸 수 있는 게임 진행 도구 — 매장 게임 목록에서 '게임도구' 표시·상세 화면 버튼 (숨김이면 null)
+  static CompanionTool? toolForGeekId(Object? rawGeekId) {
+    final g = geekIdOf(rawGeekId);
+    if (g == null) return null;
+    for (final t in companionTools) {
+      if (t.geekIds.contains(g) && modeOf(t.id) != 'off') return t;
+    }
+    return null;
+  }
+
   /// 홈 화면을 거치지 않고 연 경우 한 번만 읽음
   static Future<void> ensure() async {
     if (_loaded || !StoreScope.isSet) return;

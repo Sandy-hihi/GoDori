@@ -301,7 +301,8 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
     // 106차: 선택지 품절(soldOut — 흐리게, 못 고름), 그룹마다 최대 고르기 개수(maxSelect, 기본 1 = 하나만)
     // 107차: 기본 선택(isDefault)인 선택지는 처음부터 골라 둠(품절이면 빼고, maxSelect개까지) — 없고 필수면 첫 선택지
     // 120차: 포스에서 품절인 선택지(menu.posSoldOutOptions)도
-    bool optSoldOut(dynamic g, dynamic o) => SoldOutSchedule.optionSoldOut(menu, g, o);
+    // 206차: 자동 품절 시간의 옵션도 (예: 커피 기계 청소 시간에 '샷 추가')
+    bool optSoldOut(dynamic g, dynamic o) => SoldOutSchedule.optionSoldOut(menu, g, o, _soldOutRules);
     int maxOf(dynamic g) => (int.tryParse('${(g as Map)['maxSelect'] ?? 1}') ?? 1).clamp(1, 99).toInt();
     Map<int, List<Map<String, dynamic>>> selectedOptionsMap = {};
     for (int i = 0; i < optionGroups.length; i++) {
@@ -352,7 +353,7 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
                           if (hasValidImage(imageUrl)) ...[
                             ClipRRect(
                               borderRadius: BorderRadius.circular(14),
-                              child: AppNetworkImage(imageUrl: imageUrl!, width: 64, height: 64, fit: BoxFit.cover),
+                              child: AppNetworkImage(imageUrl: imageUrl!, width: 64, height: 64, fit: BoxFit.cover, cacheWidth: 192),
                             ),
                             const SizedBox(width: 14),
                           ],
@@ -764,6 +765,7 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
               child: AppNetworkImage(
                 imageUrl: imageUrl!,
                 fit: BoxFit.contain,
+                cacheWidth: 400, // 213차: 메뉴 카드 크기로 줄여 풀기(원본 600px를 통째로 안 풀어서 빨리 뜸·메모리 적게)
                 errorWidget: (c, u, e) => const Icon(Icons.fastfood, color: kMuted, size: 40),
               ),
             )

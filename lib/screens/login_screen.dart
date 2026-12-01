@@ -7,6 +7,7 @@ import 'admin_order_screen.dart';
 import 'dashboard_screen.dart';
 import '../widgets/admin_pad_gate.dart';
 import '../widgets/pad_shell.dart';
+import '../widgets/app_update_button.dart';
 
 const _navy = Color(0xFF1E2B3C);
 
@@ -364,6 +365,8 @@ class _LoginScreenState extends State<LoginScreen> {
                           : const GuestText('로그인', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                     ),
                   ),
+                  // 212차: 새 버전이 있으면 맨 아래에 [업데이트 설치] (안드로이드 패드 앱, 없으면 안 보임)
+                  const AppUpdateButton.panel(),
                 ],
               ),
             ),

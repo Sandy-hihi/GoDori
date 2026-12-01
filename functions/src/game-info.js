@@ -11,6 +11,9 @@
 //   - summary(설명 묶음): 'filled' AI가 씀 | 'had' 이미 있음 | 'noBgg' BGG 설명 없음 | 'noAi' AI 연결 안 됨 | 'failed' | 'skipped'
 //       force: AI가 쓴 것(descriptionSource 'ai')도 다시 씀 — 사장님이 고친 것('manual')은 그대로
 //   - translated: 사장님이 고친 설명 묶음이 바뀌었으면 translator(Claude, 안 되면 구글)로 영어·중국어·일본어
+//   skipMissed(205차): true면 예전에 BGG에서 못 찾은 게임(infoMiss.key == 지금 '이름|BGG 번호')은 BGG에 다시 묻지 않고
+//       name 'missed' · summary 'missed'로 돌려줌 — 관리자 웹 [채우기]가 기본으로 켬([못 찾은 게임도 다시 찾기]를 고르면 끔).
+//       못 찾으면 infoMiss {key, at}를 저장, 나중에 다 채워지면 지움. 이름이나 BGG 번호를 바꾸면 key가 달라져 다시 찾음.
 //   names:false, summaries:false = 번역만 (관리자가 설명을 직접 고친 뒤 — game_edit_dialog.dart)
 //
 // 저장 (games/{id}): description(소개), howTo(간단 규칙 — 줄바꿈 3줄), goodFor(이런 분께), descriptionSource 'ai'|'manual',
@@ -120,6 +123,8 @@ function aiReason(e) {
   if (e && (e.name === 'AbortError' || /abort/i.test(String(e.message)))) return 'AI 답이 너무 늦어요 (시간 초과)';
   return `AI 오류: ${String((e && e.message) || e).slice(0, 80)}`;
 }
+// 215차: 크레딧이 없거나 키가 막힘 — 다시 불러도 계속 실패하므로 그 자리에서 AI를 멈춤 (result.aiBlocked)
+const aiBlocked = (e) => !!e && (e.status === 401 || e.status === 403 || (e.status === 400 && /credit|billing/i.test(String(e.message))));
 const retryable = (e) => e && (e.status === 429 || e.status === 529 || (e.status >= 500 && e.status < 600));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -150,6 +155,10 @@ const playersOf = (g) => {
  * llm: async ({ system, user }) → text (162차: Opus, 긴 답), 없으면(null) AI 안 씀
  * translator: async (texts[], target) → texts[] (Claude → 안 되면 구글), 없으면 번역 안 함
  */
+// 205차: 못 찾음 기록의 열쇠 — 게임 이름이나 BGG 번호가 바뀌면 다시 찾게
+const missKeyOf = (g) => `${String((g && g.title) ?? '').trim()}|${String((g && g.geekId) ?? '').trim()}`;
+const missedBefore = (g) => !!(g && g.infoMiss && typeof g.infoMiss === 'object' && g.infoMiss.key === missKeyOf(g));
+
 function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpError, retryDelays = [4000, 10000] }) {
   async function fill(storeId, body) {
     const ids = [...new Set((Array.isArray(body && body.gameIds) ? body.gameIds : []).map(str).filter(Boolean))];
@@ -158,6 +167,7 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
     const wantNames = body.names !== false;
     const wantSummaries = body.summaries !== false;
     const force = body.force === true;
+    const skipMissed = body.skipMissed === true; // 205차
 
     const games = [];
     for (const id of ids) {
@@ -174,6 +184,15 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
       if (wantNames && !x.needName) x.result.name = 'had';
       if (wantSummaries && !x.needSummary) x.result.summary = 'had';
       if (!x.needName && !x.needSummary) continue;
+      // 205차: 예전에 못 찾은 게임은 BGG에 다시 묻지 않음 (관리자가 '다시 찾기'를 고르면 skipMissed=false)
+      if (skipMissed && missedBefore(x.g)) {
+        if (x.needName) x.result.name = 'missed';
+        if (x.needSummary) x.result.summary = 'missed';
+        x.needName = false;
+        x.needSummary = false;
+        x.missedSkip = true;
+        continue;
+      }
       x.bggId = /^\d+$/.test(str(x.g.geekId)) ? str(x.g.geekId) : null;
       if (!x.bggId && x.result.title) {
         try {
@@ -200,6 +219,7 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
 
     // 3) 영어 이름 + AI (한 게임에 한 번 — 4개 언어 묶음 + 중국어·일본어 이름)
     let aiCalls = 0;
+    let blocked = null; // 215차: 크레딧·키 문제 이유 (한 번 나오면 이 요청의 나머지 AI는 안 부름)
     await pool(games.filter((x) => x.bggId), 3, async (x) => { // 163차: 동시 5 → 3 (Opus 요청 한도)
       const d = details.get(x.bggId);
       // 168차: 받은 김에 상세 화면용 고화질 사진 주소도 (없을 때만)
@@ -218,6 +238,8 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
       const desc = d && str(d.description);
       if (!desc) { x.result.summary = 'noBgg'; return; }
       if (!llm) { x.result.summary = 'noAi'; return; }
+      // 215차: 이 요청에서 이미 크레딧·키 문제로 막혔으면 나머지 게임은 AI를 부르지 않음
+      if (blocked) { x.result.summary = 'failed'; x.result.reason = blocked; x.result.aiBlocked = true; return; }
       try {
         aiCalls++;
         const altNames = (d && Array.isArray(d.altNames)) ? d.altNames : [];
@@ -262,6 +284,10 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
         console.warn('[게임 정보] AI 실패', x.id, e && e.message);
         x.result.summary = 'failed';
         x.result.reason = aiReason(e);
+        if (aiBlocked(e)) {
+          blocked = blocked || x.result.reason;
+          x.result.aiBlocked = true;
+        }
       }
     });
 
@@ -303,6 +329,14 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
           for (const k of Object.keys(t.x.patch)) if (k.startsWith('translations.')) delete t.x.patch[k];
         }
       }
+    }
+
+    // 205차: 못 찾음 기록 — BGG에서 이름·설명을 못 찾았으면 남기고, 다 채워졌으면 지움 (AI 실패는 잠깐 문제라 안 남김)
+    for (const x of games) {
+      if (x.missedSkip) continue;
+      const miss = x.result.name === 'notFound' || x.result.summary === 'noBgg';
+      if (miss) x.patch.infoMiss = { key: missKeyOf(x.g), at: Date.now() };
+      else if (x.g.infoMiss && (x.needName || x.needSummary)) x.patch.infoMiss = null;
     }
 
     // 5) 저장
@@ -408,4 +442,4 @@ function createMemoryGameInfoData(games = {}) {
   };
 }
 
-module.exports = { hdUrlOf, HD_MAX_IDS, aiReason, createGameInfoRoutes, createFirestoreGameInfoData, createMemoryGameInfoData, parseSummary, parseInfo, translateNeed, MAX_DESC: 600 };
+module.exports = { aiBlocked, missKeyOf, hdUrlOf, HD_MAX_IDS, aiReason, createGameInfoRoutes, createFirestoreGameInfoData, createMemoryGameInfoData, parseSummary, parseInfo, translateNeed, MAX_DESC: 600 };

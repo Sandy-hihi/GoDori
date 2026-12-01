@@ -64,8 +64,17 @@ class InsiderRules {
   static const maxPlayers = 8;
   static const defaultSeconds = 300;
 
-  static List<ScriptLine> nightScript({int look = 5}) => [
+  /// 209차: 인사이더 블랙 — 기본 시간 3분, 팔로워는 6명부터
+  static const blackSeconds = 180;
+  static bool followerAllowed(int players) => players >= 6;
+
+  static List<ScriptLine> nightScript({int look = 5, bool follower = false}) => [
         ScriptLine(InsiderVoice.close, pause: 2),
+        // 블랙: 마스터도 눈 감은 채 인사이더와 팔로워가 먼저 서로 확인 (팔로워는 제시어를 모름)
+        if (follower) ...[
+          ScriptLine(InsiderVoice.followerOpen, pause: look, countdown: true),
+          ScriptLine(InsiderVoice.followerClose, pause: 1),
+        ],
         ScriptLine(InsiderVoice.masterOpen, pause: look, countdown: true),
         ScriptLine(InsiderVoice.masterClose),
         ScriptLine(InsiderVoice.insiderOpen, pause: look, countdown: true),
@@ -80,6 +89,41 @@ class InsiderRules {
   static const roleNote = Tr('역할: 마스터 1 · 인사이더 1 · 나머지는 시민. 마스터는 역할을 공개하고, 인사이더는 숨겨요.',
       'Roles: 1 Master · 1 Insider · the rest are Commons. The Master is revealed; the Insider stays hidden.',
       '角色：主持人1 · 内鬼1 · 其余为平民。主持人公开身份，内鬼隐藏身份。', '役職：マスター1 · インサイダー1 · 残りは庶民。マスターは公開、インサイダーは隠します。');
+
+  static Tr roleNoteFor({bool black = false, bool follower = false}) => !follower
+      ? roleNote
+      : const Tr('역할: 마스터 1 · 인사이더 1 · 팔로워 1 · 나머지는 시민. 팔로워는 제시어를 모르지만 인사이더가 누군지 알고, 인사이더 편이에요.',
+          'Roles: 1 Master · 1 Insider · 1 Follower · the rest are Commons. The Follower doesn\'t know the word but knows the Insider, and is on the Insider\'s side.',
+          '角色：主持人1 · 内鬼1 · 追随者1 · 其余为平民。追随者不知道题目，但知道谁是内鬼，是内鬼一方。',
+          '役職：マスター1 · インサイダー1 · フォロワー1 · 残りは庶民。フォロワーはお題を知りませんが、インサイダーが誰か知っている味方です。');
+
+  /// 블랙에서만: NG 질문 카드
+  static const ngNote = Tr('NG 질문 카드를 한 장 뽑아 펼쳐 두면, 그 카드에 적힌 질문은 할 수 없어요.', 'Reveal one Off-limits Question card — that kind of question can\'t be asked.',
+      '翻开一张禁止提问卡，卡上写的那类问题不能问。', 'NG質問カードを1枚表にすると、そのカードに書かれた質問はできません。');
+
+  /// 첫 투표에서 과반이 '인사이더다'라고 했을 때
+  static Tr majorityYesResult({bool black = false, bool follower = false}) => !black
+      ? resultNotes[0]
+      : follower
+          ? const Tr('정답을 맞힌 사람이 카드를 공개해요 — 인사이더면 마스터와 시민 승리. 시민이었다면 정답자와 인사이더·팔로워가 함께 승리!',
+              'The guesser reveals — if Insider, the Master and Commons win. If a Common, the guesser wins together with the Insider and Follower!',
+              '答对的人公开身份——是内鬼则主持人和平民获胜。如果是平民，答对者与内鬼、追随者一起获胜！',
+              '正解者がカードを公開 — インサイダーならマスターと庶民の勝ち。庶民だったら正解者とインサイダー・フォロワーが一緒に勝ち！')
+          : const Tr('정답을 맞힌 사람이 카드를 공개해요 — 인사이더면 마스터와 시민 승리. 시민이었다면 정답자와 인사이더가 함께 승리!',
+              'The guesser reveals — if Insider, the Master and Commons win. If a Common, the guesser wins together with the Insider!',
+              '答对的人公开身份——是内鬼则主持人和平民获胜。如果是平民，答对者与内鬼一起获胜！',
+              '正解者がカードを公開 — インサイダーならマスターと庶民の勝ち。庶民だったら正解者とインサイダーが一緒に勝ち！');
+
+  /// 두 번째 투표 안내
+  static Tr secondVoteResult({bool follower = false}) => !follower
+      ? const Tr('모두 동시에 인사이더라고 생각하는 사람을 가리켜요(같은 표면 마스터가 정해요). 지목된 사람이 인사이더면 마스터와 시민 승리, 아니면 인사이더 승리.',
+          'Everyone points at who they think is the Insider (the Master breaks ties). If it\'s the Insider, the Master and Commons win; otherwise the Insider wins.',
+          '所有人同时指向自己认为的内鬼（平票由主持人决定）。被指的人是内鬼则主持人和平民获胜，否则内鬼获胜。',
+          '全員同時にインサイダーだと思う人を指さします（同数ならマスターが決定）。インサイダーならマスターと庶民の勝ち、違えばインサイダーの勝ち。')
+      : const Tr('모두 동시에 인사이더라고 생각하는 사람을 가리켜요(같은 표면 마스터가 정해요). 지목된 사람이 인사이더면 마스터와 시민 승리, 아니면 인사이더와 팔로워 승리.',
+          'Everyone points at who they think is the Insider (the Master breaks ties). If it\'s the Insider, the Master and Commons win; otherwise the Insider and Follower win.',
+          '所有人同时指向自己认为的内鬼（平票由主持人决定）。被指的人是内鬼则主持人和平民获胜，否则内鬼和追随者获胜。',
+          '全員同時にインサイダーだと思う人を指さします（同数ならマスターが決定）。インサイダーならマスターと庶民の勝ち、違えばインサイダーとフォロワーの勝ち。');
 
   static const resultNotes = [
     Tr('첫 투표에서 과반이 \'인사이더다\'를 고르면 그 사람이 카드를 공개해요 — 맞으면 마스터와 시민 승리, 틀리면 인사이더 승리.',

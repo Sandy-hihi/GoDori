@@ -366,7 +366,9 @@ class _Toggle extends StatelessWidget {
       child: Opacity(
         opacity: enabled ? 1 : 0.4,
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          width: 200, // 208차: 칸 크기 통일
+          height: 56,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
           decoration: BoxDecoration(
             color: on ? color.withValues(alpha: 0.12) : Colors.white,
             borderRadius: BorderRadius.circular(14),
@@ -375,7 +377,7 @@ class _Toggle extends StatelessWidget {
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(on ? Icons.check_box : Icons.check_box_outline_blank, color: on ? color : kMuted),
             const SizedBox(width: 8),
-            TrText(label, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: on ? color : kBody)),
+            Flexible(child: TrText(label, maxLines: 1, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: on ? color : kBody))),
           ]),
         ),
       ),

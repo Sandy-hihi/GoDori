@@ -309,3 +309,44 @@ test('homeTextsOf includes wifi hint with line breaks', () => {
   });
   assert.deepStrictEqual(list, ['주문하신 메뉴는\n자리로 가져다 드려요!', '카메라로 찍으면\n바로 연결돼요', '짧은 글']);
 });
+
+// 206차: 패드 팝업 공지 — 직접 쓴 공지 글만 번역해 textTranslations에, 글을 바꾸면 새 글만
+test('패드 팝업 공지 번역', async () => {
+  const data = createMemoryTranslateData({ settings: { s: { padNotice: { id: '1', text: '잠시 후 이벤트가 시작돼요!' } } } });
+  const tr = fakeTranslator();
+  const t = createTranslateRoutes({ data, translator: tr, httpError });
+  const r = await t.syncStore('s');
+  const n = data.settings.s.padNotice;
+  assert.equal(r.padNotice, 1);
+  assert.equal(n.textTranslations.en['잠시 후 이벤트가 시작돼요!'], '[en]잠시 후 이벤트가 시작돼요!');
+  assert.equal((await t.syncStore('s')).padNotice, 0);
+  n.text = '오늘은 일찍 마감해요';
+  await t.syncStore('s');
+  assert.equal(n.textTranslations.ja['오늘은 일찍 마감해요'], '[ja]오늘은 일찍 마감해요');
+  assert.equal(n.textTranslations.ja['잠시 후 이벤트가 시작돼요!'], undefined);
+  // 공지를 내리면(글 없음) 번역할 것 없음
+  n.text = '';
+  const before = tr.calls.length;
+  await t.syncStore('s');
+  assert.equal(tr.calls.length, before);
+});
+
+// 214차: 기본 문구(builtIn)는 번역 안 함 · 저장한 공지 문구 목록은 저장할 때 한 번 번역({N}은 그대로)
+test('공지 기본 문구는 번역 안 하고, 문구 목록은 한 번만 번역', async () => {
+  const data = createMemoryTranslateData({ settings: { s: {
+    padNotice: { id: '1', text: '잠시 주문이 어려워요. 조금만 기다려 주세요!', builtIn: true },
+    padNoticePresets: { items: [{ label: '마감', text: '마감 {N}분 전이에요' }, { label: '청소', text: '청소 중이에요' }] },
+  } } });
+  const tr = fakeTranslator();
+  const t = createTranslateRoutes({ data, translator: tr, httpError });
+  const r = await t.syncStore('s');
+  assert.equal(r.padNotice, 0);
+  assert.equal(r.noticePresets, 1);
+  const p = data.settings.s.padNoticePresets;
+  assert.equal(p.textTranslations.en['마감 {N}분 전이에요'], '[en]마감 {N}분 전이에요');
+  assert.equal(p.textTranslations.ja['청소 중이에요'], '[ja]청소 중이에요');
+  assert.equal(data.settings.s.padNotice.textTranslations, undefined);
+  const before = tr.calls.length;
+  assert.equal((await t.syncStore('s')).noticePresets, 0);
+  assert.equal(tr.calls.length, before);
+});

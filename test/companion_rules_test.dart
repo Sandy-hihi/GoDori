@@ -343,6 +343,21 @@ void main() {
       expect(InsiderRules.discussionSeconds(185), 185);
       expect(InsiderRules.discussionSeconds(10), 30);
     });
+
+    test('인사이더 블랙: 팔로워는 마스터가 제시어를 보기 전에 인사이더와 서로 확인 (209차)', () {
+      final ids = allVoiceLines().map((l) => l.id).toSet();
+      final plain = [for (final l in InsiderRules.nightScript()) l.line.id];
+      expect(plain, isNot(contains(InsiderVoice.followerOpen.id)));
+      final black = [for (final l in InsiderRules.nightScript(follower: true)) l.line.id];
+      for (final id in black) {
+        expect(ids, contains(id));
+      }
+      expect(black.indexOf(InsiderVoice.followerOpen.id), lessThan(black.indexOf(InsiderVoice.masterOpen.id)));
+      expect(InsiderRules.followerAllowed(5), isFalse);
+      expect(InsiderRules.followerAllowed(6), isTrue);
+      expect(InsiderRules.majorityYesResult(black: true, follower: true).ko, contains('팔로워'));
+      expect(InsiderRules.majorityYesResult().ko, InsiderRules.resultNotes[0].ko);
+    });
   });
 
   group('스컬킹 점수', () {

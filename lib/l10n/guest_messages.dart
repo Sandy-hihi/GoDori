@@ -89,6 +89,11 @@ const guestMessages = <String, List<String>> {
     "活动",
     "イベント"
   ],
+  "게임도구로 진행하기": [
+    "Play with Game tools",
+    "用游戏工具进行",
+    "ゲーム道具で進行"
+  ],
   "게임도구": [
     "Game tools",
     "游戏工具",
@@ -2157,5 +2162,26 @@ const guestMessages = <String, List<String>> {
     "Games our guests looked up most in the last 30 days",
     "最近30天顾客最常查看的游戏",
     "最近30日間でお客様によく見られたゲームです"
+  ],
+  // 206차: 패드 팝업 공지 (pad_notice.dart — 마감·주문 마감 N분은 guest_language.dart 패턴)
+  "매장 안내": [
+    "Notice",
+    "店铺通知",
+    "お知らせ"
+  ],
+  "커피 기계 청소 중이라 잠시 커피 주문이 어려워요. 조금만 기다려 주세요!": [
+    "We're cleaning the coffee machine, so coffee orders are paused for a moment. Thank you for waiting!",
+    "咖啡机正在清洁，暂时无法点咖啡。请稍候！",
+    "コーヒーマシンを清掃中のため、しばらくコーヒーのご注文を承れません。少々お待ちください！"
+  ],
+  "주방 정리 중이라 잠시 음식 주문이 어려워요. 조금만 기다려 주세요!": [
+    "We're tidying the kitchen, so food orders are paused for a moment. Thank you for waiting!",
+    "厨房正在整理，暂时无法点餐。请稍候！",
+    "キッチンを片付け中のため、しばらくお料理のご注文を承れません。少々お待ちください！"
+  ],
+  "잠시 주문이 어려워요. 조금만 기다려 주세요!": [
+    "Orders are paused for a moment. Thank you for waiting!",
+    "暂时无法点单。请稍候！",
+    "しばらくご注文を承れません。少々お待ちください！"
   ]
 };

@@ -12,6 +12,8 @@ import 'package:boardpad/widgets/rulebook_viewer.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/game_catalog.dart';
 import 'package:boardpad/services/insight_service.dart';
+import 'package:boardpad/services/companion_settings.dart';
+import 'package:boardpad/widgets/companion/companion_hub.dart';
 
 class GameListScreen extends StatefulWidget {
   final String initialSearchQuery;
@@ -91,6 +93,10 @@ class _GameListScreenState extends State<GameListScreen> {
     selectedDifficulty = widget.initialDifficulty;
     _searchController = TextEditingController(text: widget.initialSearchQuery);
     _gamesFuture = _fetchGames();
+    // 210차: 게임 진행 도구 보이기 설정(홈을 거치지 않고 열었을 때) — 읽고 나면 다시 그림
+    CompanionSettings.ensure().then((_) {
+      if (mounted) setState(() {});
+    });
     GameCatalog.revision.addListener(_onCatalogChanged);
     final openId = widget.initialGameId;
     if (openId != null) {
@@ -708,6 +714,8 @@ class _GameListScreenState extends State<GameListScreen> {
     final hasVideo = hasRuleVideo(game);
     final ownVideo = hasStoreRuleVideo(game);
     final rulebook = hasRulebook(game);
+    final tool = CompanionSettings.toolForGeekId(game['geekId']); // 210차
+    final toolScreen = tool == null ? null : companionScreenFor(tool.id);
 
     showDialog(
       context: context,
@@ -923,6 +931,28 @@ class _GameListScreenState extends State<GameListScreen> {
                                 ),
                               ),
                             ),
+                            // 210차: 게임 진행 도구가 있는 게임 → 그 도구로 바로
+                            if (toolScreen != null) ...[
+                              const SizedBox(width: 10),
+                              SizedBox(
+                                height: 58,
+                                child: FilledButton.icon(
+                                  onPressed: () {
+                                    Navigator.of(ctx).pop();
+                                    homeGo(context, toolScreen);
+                                  },
+                                  icon: const Icon(Icons.timer_outlined),
+                                  label: const GuestText('게임도구로 진행하기',
+                                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: kBlue,
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                                  ),
+                                ),
+                              ),
+                            ],
                             // 룰북은 매장이 올린 게임만 (PDF 또는 사진)
                             if (rulebook) ...[
                               const SizedBox(width: 10),
@@ -1046,6 +1076,7 @@ class _GameRow extends StatelessWidget {
     final tags = guestField(context, game, 'tags').trim();
     final genres = gameGenres(game);
     final hasVideo = hasRuleVideo(game);
+    final hasTool = CompanionSettings.toolForGeekId(game['geekId']) != null; // 210차
     final difficulty = (game['difficulty'] ?? '').toString();
     final recommended = (game['recommendedPlayers'] ?? '').toString().trim();
 
@@ -1079,6 +1110,32 @@ class _GameRow extends StatelessWidget {
                           )
                         : const Icon(Icons.casino_outlined, size: 40, color: kMuted),
                   ),
+                  // 210차: 게임 진행 도구가 있는 게임 — '룰 영상' 위에 '게임도구' 표시 (누르면 상세 → [게임도구로 진행하기])
+                  if (hasTool)
+                    Positioned(
+                      right: 6,
+                      bottom: hasVideo ? 36 : 6,
+                      child: Material(
+                        color: kBlue.withValues(alpha: 0.88),
+                        shape: const StadiumBorder(),
+                        child: InkWell(
+                          customBorder: const StadiumBorder(),
+                          onTap: onTap,
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.timer_outlined, size: 14, color: Colors.white),
+                                SizedBox(width: 3),
+                                GuestText('게임도구',
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Colors.white)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   // 룰 영상 바로 보기 (영상 있는 게임만)
                   if (hasVideo)
                     Positioned(

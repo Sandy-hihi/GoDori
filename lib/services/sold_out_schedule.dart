@@ -7,9 +7,10 @@ import 'package:boardpad/services/store_scope.dart';
 ///
 /// 저장: stores/{매장}/settings/soldOutSchedule = {
 ///   rules: [{ id, name, enabled, from: 'HH:mm', to: 'HH:mm', days: [1~7](월=1 … 일=7, 비면 매일),
-///             categories: [카테고리 이름], menuIds: [메뉴 ID] }],
+///             categories: [카테고리 이름], menuIds: [메뉴 ID], options: [옵션 선택지 이름] }],
 ///   updatedAt }
 /// - 붙는 메뉴 = categories에 든 카테고리의 메뉴 + menuIds의 메뉴
+/// - 206차: options = 그 시간에 품절할 옵션 선택지 이름(예: '샷 추가') — 모든 메뉴의 같은 이름 선택지가 품절(못 고름)
 /// - 시간: from ≤ 지금 < to. from > to면 밤을 넘김(22:00~11:00 — 다음 날 11:00까지, 요일은 시작한 날 기준),
 ///   from == to면 그 요일 하루 종일
 /// - 서버·메뉴 문서는 안 건드림: 손님 패드가 지금 시각(패드 기기 시계)으로 계산해서 '품절'로 보여 줌
@@ -24,6 +25,7 @@ class SoldOutRule {
   final List<int> days; // 1~7, 비면 매일
   final List<String> categories;
   final List<String> menuIds;
+  final List<String> options; // 206차: 옵션 선택지 이름
 
   const SoldOutRule({
     required this.id,
@@ -34,6 +36,7 @@ class SoldOutRule {
     this.days = const [],
     this.categories = const [],
     this.menuIds = const [],
+    this.options = const [],
   });
 
   static int? parseTime(dynamic v) {
@@ -72,6 +75,7 @@ class SoldOutRule {
       days: days.length == 7 ? const [] : days,
       categories: strs(raw['categories']),
       menuIds: strs(raw['menuIds']),
+      options: strs(raw['options']),
     );
   }
 
@@ -84,6 +88,7 @@ class SoldOutRule {
         'days': days,
         'categories': categories,
         'menuIds': menuIds,
+        if (options.isNotEmpty) 'options': options,
       };
 
   SoldOutRule copyWith({
@@ -94,6 +99,7 @@ class SoldOutRule {
     List<int>? days,
     List<String>? categories,
     List<String>? menuIds,
+    List<String>? options,
   }) =>
       SoldOutRule(
         id: id,
@@ -104,10 +110,14 @@ class SoldOutRule {
         days: days ?? this.days,
         categories: categories ?? this.categories,
         menuIds: menuIds ?? this.menuIds,
+        options: options ?? this.options,
       );
 
   bool appliesTo(String menuId, String category) =>
       (menuId.isNotEmpty && menuIds.contains(menuId)) || (category.isNotEmpty && categories.contains(category));
+
+  /// 206차: 이 옵션 선택지(이름)에 붙는 규칙인지
+  bool appliesToOption(String optionName) => optionName.isNotEmpty && options.contains(optionName.trim());
 
   bool _dayOk(int weekday) => days.isEmpty || days.contains(weekday);
 
@@ -210,9 +220,16 @@ class SoldOutSchedule {
 
   /// 옵션 선택지가 지금 품절인지 — 손으로 켠 선택지 품절(soldOut — 106차) 또는
   /// 포스 선택지 품절(120차 — 서버가 토스 포스 옵션 선택지 품절을 menus/{id}.posSoldOutOptions = ['그룹 이름|선택지 이름']로 따라 씀)
-  static bool optionSoldOut(Map<String, dynamic> menu, dynamic group, dynamic option) {
+  /// 206차: 자동 품절 시간의 옵션(rules[].options — 선택지 이름)도
+  static bool optionSoldOut(Map<String, dynamic> menu, dynamic group, dynamic option,
+      [List<SoldOutRule> rules = const [], DateTime? now]) {
     if (option is! Map) return false;
     if (option['soldOut'] == true) return true;
+    if (rules.isNotEmpty) {
+      final name = (option['name'] ?? '').toString().trim();
+      final t = now ?? DateTime.now();
+      if (rules.any((r) => r.appliesToOption(name) && r.activeAt(t))) return true;
+    }
     final pos = menu['posSoldOutOptions'];
     if (pos is! List || pos.isEmpty || group is! Map) return false;
     return pos.contains('${group['groupName'] ?? ''}|${option['name'] ?? ''}');

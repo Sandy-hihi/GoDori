@@ -14,7 +14,8 @@ class GameInfoResult {
   final String summary; // filled | had | noBgg | noAi | failed | skipped
   final bool translated;
   final String reason; // 163차: AI 실패 이유 (없으면 '')
-  const GameInfoResult(this.id, this.title, this.name, this.summary, this.translated, [this.reason = '']);
+  final bool aiBlocked; // 215차: 크레딧이 없거나 키가 막혀 AI를 못 씀 (다시 불러도 실패)
+  const GameInfoResult(this.id, this.title, this.name, this.summary, this.translated, [this.reason = '', this.aiBlocked = false]);
 
   factory GameInfoResult.fromJson(Map<String, dynamic> j) => GameInfoResult(
         '${j['id'] ?? ''}',
@@ -23,6 +24,7 @@ class GameInfoResult {
         '${j['summary'] ?? 'skipped'}',
         j['translated'] == true,
         '${j['reason'] ?? ''}',
+        j['aiBlocked'] == true,
       );
 }
 
@@ -38,14 +40,15 @@ class GameInfoService {
 
   /// 게임 몇 개(최대 10개) 채우기. names/summaries를 false로 주면 번역만
   static Future<List<GameInfoResult>> fill(List<String> ids,
-      {bool names = true, bool summaries = true, bool force = false}) async {
+      {bool names = true, bool summaries = true, bool force = false, bool skipMissed = false}) async {
     final token = await AdminSession.idToken();
     if (token == null) throw GameInfoException('관리자 로그인이 필요해요. 다시 로그인해 주세요.');
     final res = await http
         .post(
           Uri.parse('${AdminSession.apiOrigin()}/api/games/info'),
           headers: {'content-type': 'application/json', 'authorization': 'Bearer $token'},
-          body: jsonEncode({'gameIds': ids, 'names': names, 'summaries': summaries, 'force': force}),
+          // 205차: skipMissed — 예전에 BGG에서 못 찾은 게임은 서버가 다시 묻지 않음(game-info.js infoMiss)
+          body: jsonEncode({'gameIds': ids, 'names': names, 'summaries': summaries, 'force': force, 'skipMissed': skipMissed}),
         )
         .timeout(const Duration(seconds: 90));
     final body = utf8.decode(res.bodyBytes);

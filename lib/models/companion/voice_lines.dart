@@ -16,15 +16,21 @@ class VoiceLine {
   final String tag;
   const VoiceLine(this.id, this.text, {this.say, this.voice = 'avalon', this.tag = ''});
 
-  Tr get spoken => say ?? text;
+  /// 210차: 화면 글에 \n을 넣으면 그 자리에서 줄이 바뀜 — 읽을 글·대본표에서는 띄어쓰기로
+  Tr get spoken => _oneLine(say ?? text);
 
   Map<String, Object> toJson() => {
         'id': id,
         'voice': voice,
         'tag': tag,
-        'text': text.toJson(),
+        'text': _oneLine(text).toJson(),
         'say': spoken.toJson(),
       };
+}
+
+Tr _oneLine(Tr t) {
+  String f(String s) => s.replaceAll(RegExp(r' *\n *'), ' ');
+  return Tr(f(t.ko), f(t.en), f(t.zh), f(t.ja));
 }
 
 /// 194차: 한국어 읽을 글의 숫자는 한글로 (Vrew·기기 음성이 '7번 말'을 '일곱 번 말'로 읽는 문제)

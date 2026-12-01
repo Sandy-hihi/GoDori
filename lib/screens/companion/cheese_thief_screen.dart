@@ -184,7 +184,7 @@ class _CheeseThiefScreenState extends State<CheeseThiefScreen> {
             const TrText(Tr('깨어 있는 시간', 'Awake time', '醒着的时间', '起きている時間'),
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: kBody)),
             for (final s in const [7, 10, 15])
-              PickChip(text: '$s″', selected: _wake == s, onTap: () => setState(() => _wake = s)),
+              PickChip(text: const Tr('{s}초', '{s} sec', '{s}秒', '{s}秒').fill({'s': '$s'}).of(context), selected: _wake == s, onTap: () => setState(() => _wake = s)),
             if (CheeseThiefRules.fallMouseAllowed(_players)) ...[
               const SizedBox(width: 18),
               PickChip(

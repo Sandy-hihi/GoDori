@@ -14,6 +14,9 @@ import 'package:flutter/material.dart';
 /// 173차: 게임도구 '게임 진행' 탭 — 진행자가 필요한 보드게임을 패드가 대신 진행 (사장님 피드백)
 /// 189차: 매장 설정(관리자 웹 '매장 설정' → 게임 진행 도구)에 따라 보이는 도구만 — 기본은 매장 게임 목록에 있는 게임만
 /// 새 게임을 넣으려면 models/companion/companion_registry.dart 한 줄 + 아래 [_visuals] + lib/screens/companion/ 화면 하나
+/// 210차: 게임 진행 도구 화면 (게임 목록 상세에서 바로 열기) — 화면이 없는 도구면 null
+Widget? companionScreenFor(String id) => _CompanionHubState._visuals[id]?.open();
+
 class CompanionHub extends StatefulWidget {
   const CompanionHub({super.key});
 
@@ -71,8 +74,9 @@ class _CompanionHubState extends State<CompanionHub> {
       open: () => const DeceptionScreen(),
     ),
     'insider': _HubGame(
-      desc: const Tr('제시어 확인 진행, 질문 타이머, 쓴 시간만큼 토론, 두 번의 투표까지', 'Secret-word wake-up, question timer, discussion as long as the questions took, and both votes',
-          '确认词语，提问计时，按提问用时讨论，再进行两轮投票', 'お題確認、質問タイマー、かかった時間だけ議論、2回の投票まで'),
+      desc: const Tr('제시어 확인 진행, 질문 타이머, 쓴 시간만큼 토론, 두 번의 투표까지 (인사이더 블랙·팔로워도)',
+          'Secret-word wake-up, question timer, discussion as long as the questions took, and both votes (Insider Black & Follower too)',
+          '确认词语，提问计时，按提问用时讨论，再进行两轮投票（也支持黑色版·追随者）', 'お題確認、質問タイマー、かかった時間だけ議論、2回の投票まで（ブラック・フォロワー対応）'),
       icon: Icons.psychology_alt_outlined,
       color: const Color(0xFF6B3FC4),
       open: () => const InsiderScreen(),

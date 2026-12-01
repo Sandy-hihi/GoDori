@@ -55,6 +55,10 @@ const crypto = require('crypto');
 
 const PLUGIN_POLL_MS = 3000; // 100차: 포스 플러그인이 주문을 물어보는 간격 (폴링 — 웹소켓은 커지면 바꿀 것 23번)
 const PLUGIN_IDLE_MS = 30000; // 플러그인으로 보내지 않는 매장·승인 전 기기
+// 204차: 포스 플러그인 Sentry(오류·로그 수집) DSN — 승인된 기기에만 hello 답으로 줌. 비우면 플러그인은 Sentry를 안 켬.
+//   DSN은 공개돼도 되는 값(보내기 전용)이지만 공개 저장소 플러그인 코드에 박지 않고 여기서 줌 → 바꿔도 플러그인 재검수 없이 서버 배포(4번)만.
+//   ★토스 개발자센터 '고도리 보드게임 패드(포스)' ACL에 DSN의 수집 호스트(https://oNNN.ingest.<지역>.sentry.io)를 넣어야 보내짐.
+const PLUGIN_SENTRY_DSN = '';
 const HELLO_UNLINKED_MAX = 60; // 120차: 연결 안 된 가맹점 hello — 전체 10분 60번
 const MAX_PENDING_DEVICES = 5; // 120차: 가맹점당 승인 전 기기 최대 수
 const MAX_DEVICES = 20; // 120차: 가맹점당 기기 최대 수(승인된 것 포함)
@@ -792,6 +796,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       ok: true, linkedStore, at: new Date(now()).toISOString(), approved, ...(deviceToken ? { deviceToken } : {}),
       ...(deviceProblem ? { deviceProblem } : {}), via: link && link.cfg.via === 'plugin' ? 'plugin' : 'api',
       pollMs: approved && link && link.cfg.via === 'plugin' ? PLUGIN_POLL_MS : PLUGIN_IDLE_MS,
+      ...(approved && PLUGIN_SENTRY_DSN ? { sentryDsn: PLUGIN_SENTRY_DSN } : {}), // 204차
     };
   }
 
