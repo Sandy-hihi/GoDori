@@ -7,11 +7,20 @@ import 'package:flutter/material.dart';
 class CompanionToolsCard extends StatefulWidget {
   const CompanionToolsCard({super.key});
 
+  /// 218차: 매장 설정 오른쪽 '지금 설정' 요약용 ('7개 중 2개 보임') — 이 카드가 읽은 값을 같이 씀(따로 안 읽음)
+  static final ValueNotifier<String?> summary = ValueNotifier(null);
+
   @override
   State<CompanionToolsCard> createState() => _CompanionToolsCardState();
 }
 
 class _CompanionToolsCardState extends State<CompanionToolsCard> {
+  void _publish() {
+    final present = _present ?? const <int>{};
+    final shown = companionTools.where((t) => companionVisible(t, _modes[t.id] ?? 'auto', present)).length;
+    CompanionToolsCard.summary.value = '${companionTools.length}개 중 $shown개 보임';
+  }
+
   Set<int>? _present;
   final Map<String, String> _modes = {};
   bool _loading = true;
@@ -38,12 +47,14 @@ class _CompanionToolsCardState extends State<CompanionToolsCard> {
         _present = present;
         _loading = false;
       });
+      _publish();
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
         _error = '$e';
       });
+      _publish();
     }
   }
 
@@ -54,6 +65,7 @@ class _CompanionToolsCardState extends State<CompanionToolsCard> {
       _modes[id] = mode;
       _saving = true;
     });
+    _publish();
     try {
       await CompanionSettings.save(Map.of(_modes));
       if (!mounted) return;
@@ -63,6 +75,7 @@ class _CompanionToolsCardState extends State<CompanionToolsCard> {
       setState(() => _modes
         ..clear()
         ..addAll(before));
+      _publish();
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('저장하지 못했어요: $e')));
     } finally {
       if (mounted) setState(() => _saving = false);

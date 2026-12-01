@@ -413,6 +413,31 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
             builder: (context, snap) =>
                 _summaryRow(_sec('device'), '태블릿 자동 실행', _onOff(snap.data, '켜짐', '꺼짐')),
           ),
+          // 218차: 태블릿 앱 버전 · 게임 진행 도구 (카드가 읽은 값 — 요약 칸이 따로 읽지 않음)
+          ValueListenableBuilder<({int total, int old})?>(
+            valueListenable: _tabletSummary,
+            builder: (context, v, _) => _summaryRow(
+              _sec('device'),
+              '태블릿 앱 버전',
+              v == null
+                  ? const Text('…', style: TextStyle(color: Colors.black45))
+                  : v.total == 0
+                      ? const Text('알려 온 태블릿 없음', style: TextStyle(color: Colors.black45))
+                      : v.old == 0
+                          ? Text('${v.total}대 모두 최신', style: _valueStyle)
+                          : Text('${v.old}대 예전 버전',
+                              style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red.shade700)),
+              icon: Icons.system_update_outlined,
+            ),
+          ),
+          ValueListenableBuilder<String?>(
+            valueListenable: CompanionToolsCard.summary,
+            builder: (context, v, _) => _summaryRow(
+              _sec('companion'),
+              '게임 진행 도구',
+              Text(v ?? '…', style: v == null ? const TextStyle(color: Colors.black45) : _valueStyle),
+            ),
+          ),
           _summaryRow(_sec('login'), '매장 아이디', Text(StoreScope.isSet ? StoreScope.id : '-', style: _valueStyle)),
         ],
       ),
@@ -817,6 +842,9 @@ class _PadTabletVersions extends StatefulWidget {
   State<_PadTabletVersions> createState() => _PadTabletVersionsState();
 }
 
+/// 218차: '지금 설정' 요약용 태블릿 버전 (전체·예전 버전 수) — _PadTabletVersions가 읽은 값을 같이 씀
+final ValueNotifier<({int total, int old})?> _tabletSummary = ValueNotifier(null);
+
 class _PadTabletVersionsState extends State<_PadTabletVersions> {
   // 화면을 열 때 한 번만 읽음 (방 11개 = 읽기 11회). [새로 보기]로 다시
   late Future<QuerySnapshot<Map<String, dynamic>>> _future = _load();
@@ -843,6 +871,12 @@ class _PadTabletVersionsState extends State<_PadTabletVersions> {
         }
         rows.sort((a, b) => a.room.compareTo(b.room));
         final old = outdatedRooms({for (final r in rows) r.room: r.code}).toSet();
+        if (snap.connectionState == ConnectionState.done && !snap.hasError) {
+          final s = (total: rows.length, old: old.length);
+          if (_tabletSummary.value != s) {
+            WidgetsBinding.instance.addPostFrameCallback((_) => _tabletSummary.value = s); // 그리는 중에 바꾸지 않게
+          }
+        }
         String when(DateTime? t) => t == null ? '' : ' · ${t.month}/${t.day} ${t.hour}:${t.minute.toString().padLeft(2, '0')}에 켜짐';
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
