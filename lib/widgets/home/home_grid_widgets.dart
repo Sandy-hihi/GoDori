@@ -458,6 +458,7 @@ class _PhotoCard extends StatelessWidget {
                               GuestText(subtitle,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
+                                  koreanLinesOnly: true, // 199차: 관리자가 Enter로 나눈 줄(최대 2줄)은 한국어에서만
                                   style: TextStyle(fontSize: 14, color: subColor)),
                             ],
                           ),

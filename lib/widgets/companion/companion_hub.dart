@@ -1,6 +1,10 @@
 import 'package:boardpad/screens/companion/avalon_screen.dart';
 import 'package:boardpad/screens/companion/cheese_thief_screen.dart';
 import 'package:boardpad/screens/companion/ready_set_bet_screen.dart';
+import 'package:boardpad/screens/companion/deception_screen.dart';
+import 'package:boardpad/screens/companion/insider_screen.dart';
+import 'package:boardpad/screens/companion/skull_king_screen.dart';
+import 'package:boardpad/screens/companion/werewolf_screen.dart';
 import 'package:boardpad/models/companion/companion_registry.dart';
 import 'package:boardpad/services/companion_settings.dart';
 import 'package:boardpad/widgets/companion/companion_kit.dart';
@@ -51,6 +55,35 @@ class _CompanionHubState extends State<CompanionHub> {
       color: const Color(0xFF2E7D4F),
       open: () => const ReadySetBetScreen(),
     ),
+    // 201차
+    'werewolf': _HubGame(
+      desc: const Tr('고른 역할만 공식 순서대로 깨우고(확장 포함), 낮 토론 타이머와 3·2·1 투표까지', 'Wakes only the chosen roles in official order (Daybreak too), then day timer and 3-2-1 vote',
+          '只按官方顺序唤醒所选角色（含《破晓》），再进行白天计时和3·2·1投票', '選んだ役職だけを公式の順番で起こし（拡張対応）、昼のタイマーと3·2·1投票まで'),
+      icon: Icons.dark_mode_outlined,
+      color: const Color(0xFFB3412F),
+      open: () => const WerewolfScreen(),
+    ),
+    'deception': _HubGame(
+      desc: const Tr('살인자·공범·목격자 밤 진행, 라운드마다 30초 발표 타이머와 사건 해결 판정', 'Runs the murderer/accomplice/witness night, 30-second talks each round and the verdict',
+          '进行凶手·帮凶·目击者的夜晚，每轮30秒发言计时和破案判定', '殺人犯・共犯者・目撃者の夜を進行し、ラウンドごとの30秒発表タイマーと事件解決の判定'),
+      icon: Icons.search,
+      color: const Color(0xFF1F7A74),
+      open: () => const DeceptionScreen(),
+    ),
+    'insider': _HubGame(
+      desc: const Tr('제시어 확인 진행, 질문 타이머, 쓴 시간만큼 토론, 두 번의 투표까지', 'Secret-word wake-up, question timer, discussion as long as the questions took, and both votes',
+          '确认词语，提问计时，按提问用时讨论，再进行两轮投票', 'お題確認、質問タイマー、かかった時間だけ議論、2回の投票まで'),
+      icon: Icons.psychology_alt_outlined,
+      color: const Color(0xFF6B3FC4),
+      open: () => const InsiderScreen(),
+    ),
+    'skullKing': _HubGame(
+      desc: const Tr('비드·딴 트릭·보너스만 누르면 라운드 점수와 합계를 자동으로 계산해요', 'Tap bids, tricks and bonuses — round scores and totals are calculated for you',
+          '只需输入叫牌、赢墩和奖励，自动计算每轮得分和总分', 'ビッド・トリック・ボーナスを入れるだけでラウンド点と合計を自動計算'),
+      icon: Icons.sailing_outlined,
+      color: const Color(0xFF1F4E79),
+      open: () => const SkullKingScreen(),
+    ),
   };
 
   @override
@@ -62,7 +95,7 @@ class _CompanionHubState extends State<CompanionHub> {
         if (!snap.hasData) return const Center(child: CircularProgressIndicator());
         return ValueListenableBuilder<int>(
           valueListenable: CompanionSettings.revision,
-          builder: (context, _, __) {
+          builder: (context, _, _) {
             final tools = [
               for (final t in companionTools)
                 if (_visuals.containsKey(t.id) && companionVisible(t, CompanionSettings.modeOf(t.id), snap.data!)) t,

@@ -197,4 +197,32 @@ void main() {
     await l.select('ja');
     expect(l.translate('요청을 처리하지 못했어요. (418)'), 'リクエストを処理できませんでした。（418）');
   });
+
+  // 198차: 한국어 낱말 단위 줄바꿈 — 한글이 낀 이웃 글자 사이에만 U+2060
+  test('koreanKeepAll joins Korean words only', () {
+    const wj = '\u2060';
+    expect(koreanKeepAll('드려요!'), '드$wj려$wj요$wj!');
+    expect(koreanKeepAll('가져다 드려요'), '가$wj져$wj다 드$wj려$wj요');
+    expect(koreanKeepAll('10번 룸'), '10$wj번 룸'); // 숫자끼리는 그대로, 숫자-한글 사이만
+    expect(koreanKeepAll('Wi-Fi 연결'), 'Wi-Fi 연$wj결');
+    // 한글이 없으면 그대로 (중국어·일본어는 글자마다 끊겨야 함)
+    expect(koreanKeepAll('点餐后送到座位'), '点餐后送到座位');
+    expect(koreanKeepAll('Order now!'), 'Order now!');
+    // 이모지 옆에는 안 넣음
+    expect(koreanKeepAll('🚂 승강장'), '🚂 승$wj강$wj장');
+    // 줄바꿈 앞뒤에도 안 넣음
+    expect(koreanKeepAll('가\n나'), '가\n나');
+  });
+
+  // 199차: 관리자가 Enter로 나눈 줄은 한국어 화면에서만, 외국어는 띄어쓰기로
+  testWidgets('koreanLinesOnly keeps line breaks only in Korean', (tester) async {
+    Widget app() => const MaterialApp(home: Scaffold(body: GuestText('카메라로 찍으면\n바로 연결돼요', koreanLinesOnly: true)));
+    await tester.pumpWidget(app());
+    expect(find.text('카메라로 찍으면\n바로 연결돼요'), findsOneWidget);
+    await GuestLanguage.instance.select('en');
+    await tester.pumpWidget(app());
+    await tester.pump();
+    expect(find.text('카메라로 찍으면 바로 연결돼요'), findsOneWidget);
+  });
 }
+

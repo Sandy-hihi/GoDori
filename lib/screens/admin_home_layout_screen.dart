@@ -20,6 +20,7 @@ import 'package:boardpad/widgets/home/grid_edit_overlay.dart';
 import 'package:boardpad/widgets/home/home_view.dart';
 import 'package:boardpad/widgets/home/popular_rank_editor.dart';
 import 'package:boardpad/widgets/home/home_theme.dart' show homeTargetIcon;
+import 'package:boardpad/widgets/home/wifi_widget.dart' show kWifiDefaultHint;
 import 'admin_event_manage_screen.dart';
 import 'admin_game_manage_screen.dart';
 import 'admin_menu_manage_screen.dart';
@@ -1407,6 +1408,7 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
       case 'wifi':
         c1.text = (o['ssid'] ?? '').toString();
         c2.text = (o['password'] ?? '').toString();
+        c3.text = (o['hint'] ?? '').toString(); // 199차: QR 아래 안내
         break;
       case 'qr':
         c1.text = (o['url'] ?? '').toString();
@@ -1494,6 +1496,23 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
                     onSelectionChanged: (s) => setDlg(() => o['view'] = s.first),
                   ),
                   const SizedBox(height: 8),
+                  const SizedBox(height: 14),
+                  // 199차: QR 아래 안내 — Enter로 원하는 곳에서 줄바꿈(최대 2줄)
+                  TextField(
+                    controller: c3,
+                    minLines: 1,
+                    maxLines: 2,
+                    maxLength: 32,
+                    keyboardType: TextInputType.multiline,
+                    inputFormatters: const [_TwoLineFormatter()],
+                    decoration: const InputDecoration(
+                      labelText: 'QR 아래 안내 (Enter로 줄바꿈 · 최대 2줄)',
+                      hintText: kWifiDefaultHint,
+                    ),
+                  ),
+                  const Text('비워 두면 기본 문구가 나와요. 줄바꿈은 한국어 화면에만 — 영어·중국어·일본어는 자동 번역 뒤 알아서 줄이 바뀌어요.',
+                      style: TextStyle(fontSize: 12, color: Colors.black54, height: 1.4)),
+                  const SizedBox(height: 8),
                   Text(
                     '2×1 크기는 QR과 이름·비밀번호를 같이, 얇은 크기(2×0.5·3×0.5)는 이름·비밀번호를 한 줄로, 1×0.5는 \'와이파이\' 버튼만 보여줘요(누르면 QR·이름·비밀번호 큰 창). QR은 손님이 휴대폰 카메라로 찍으면 바로 연결돼요.'
                     '${!qrView && !open && c2.text.trim().length > 14 ? '\n비밀번호가 길어서 1×1 글자 칸에선 작게 보여요 — 접속 QR이나 2×1을 추천해요.' : ''}',
@@ -1565,14 +1584,19 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
                     ),
                   ),
                 const SizedBox(height: 12),
+                // 199차: Enter로 원하는 곳에서 줄바꿈 — 최대 2줄 (손님 화면도 두 줄까지)
                 TextField(
                   controller: c1,
-                  maxLength: 30,
-                  decoration: InputDecoration(labelText: '제목 아래 한 줄 멘트', hintText: def),
+                  minLines: 1,
+                  maxLines: 2,
+                  maxLength: 32,
+                  keyboardType: TextInputType.multiline,
+                  inputFormatters: const [_TwoLineFormatter()],
+                  decoration: InputDecoration(labelText: '제목 아래 멘트 (Enter로 줄바꿈 · 최대 2줄)', hintText: def),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '비워 두면 기본 문구("$def")가 나와요. 영어·중국어·일본어 화면에는 저장하면 자동으로 번역돼요.',
+                  '비워 두면 기본 문구("$def")가 나와요. 영어·중국어·일본어 화면에는 저장하면 자동으로 번역돼요(줄바꿈은 한국어 화면에만 — 외국어는 알아서 줄이 바뀌어요).',
                   style: const TextStyle(fontSize: 12, color: Colors.black54, height: 1.4),
                 ),
               ]);
@@ -1870,6 +1894,14 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
                     case 'wifi':
                       o['ssid'] = c1.text.trim();
                       o['password'] = o['security'] == 'nopass' ? '' : c2.text.trim();
+                      if (!sidebar) {
+                        final hint = _twoLines(c3.text); // 199차
+                        if (hint.isEmpty) {
+                          o.remove('hint');
+                        } else {
+                          o['hint'] = hint;
+                        }
+                      }
                       break;
                     case 'qr':
                       o['url'] = c1.text.trim();
@@ -1881,7 +1913,7 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
                       break;
                     case 'gameList':
                     case 'foodOrder':
-                      final sub = c1.text.trim(); // 168차: 비우면 기본 문구
+                      final sub = _twoLines(c1.text); // 168차: 비우면 기본 문구 · 199차: 최대 2줄
                       if (sub.isEmpty) {
                         o.remove('subtitle');
                       } else {
@@ -1939,6 +1971,24 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
     );
   }
 }
+
+/// 199차: 손님 화면 문구를 Enter로 원하는 곳에서 나누기 — 최대 2줄(세 번째 줄은 입력이 안 됨)
+class _TwoLineFormatter extends TextInputFormatter {
+  const _TwoLineFormatter();
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) =>
+      '\n'.allMatches(newValue.text).length > 1 ? oldValue : newValue;
+}
+
+/// 저장할 때: 줄마다 앞뒤 공백을 지우고 빈 줄은 빼서 최대 2줄
+String _twoLines(String s) => s
+    .replaceAll('\r\n', '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .where((l) => l.isNotEmpty)
+    .take(2)
+    .join('\n');
 
 /// 위젯 추가 창 (분류별 목록)
 class _WidgetPickerDialog extends StatelessWidget {

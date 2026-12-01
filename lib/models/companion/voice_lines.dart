@@ -1,8 +1,9 @@
 import 'package:boardpad/models/companion/tr.dart';
+import 'package:boardpad/models/companion/voice_lines_social.dart';
 
 /// 189차: 게임 진행 도우미가 소리 내어 읽는 대사 전부 (대사 하나 = 이름표 id 하나 = 음성 파일 하나)
 ///
-/// - 음성 파일: assets/voice/<언어>/<id>.mp3 (wav·m4a도 됨) + assets/voice/manifest.json (있는 파일 목록)
+/// - 음성 파일: `assets/voice/<언어>/<id>.mp3` (wav·m4a도 됨) + assets/voice/manifest.json (있는 파일 목록)
 ///   파일이 없는 대사는 태블릿 기기 음성(TTS)으로 읽음 → 일레븐랩스·Vrew 더빙을 조금씩 채워 넣어도 됨
 /// - 대본표·일레븐랩스 더빙·가져오기: boardpad-app\게임 진행 음성.bat (tools/game_voice.mjs ← tool/export_voice_lines.dart가 이 목록을 JSON으로)
 /// - 대사를 고치면 id는 그대로 두고 글만 바꿈 → 도구가 '글이 바뀐 대사'로 알려 줌(다시 더빙)
@@ -426,4 +427,12 @@ class RaceVoice {
 }
 
 /// 모든 대사 (대본표·더빙 도구가 씀)
-List<VoiceLine> allVoiceLines() => [...AvalonVoice.all, ...CheeseVoice.all, ...RaceVoice.all];
+List<VoiceLine> allVoiceLines() => [
+      ...AvalonVoice.all,
+      ...CheeseVoice.all,
+      ...RaceVoice.all,
+      // 201차: 한밤의 늑대인간 · 디셉션 · 인사이더 (voice_lines_social.dart)
+      ...WerewolfVoice.all,
+      ...DeceptionVoice.all,
+      ...InsiderVoice.all,
+    ];

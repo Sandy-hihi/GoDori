@@ -373,7 +373,7 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                       child: ListView.separated(
                         shrinkWrap: true,
                         itemCount: genreList.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        separatorBuilder: (_, _) => const Divider(height: 1),
                         itemBuilder: (_, i) {
                           final g = genreList[i];
                           return ListTile(
@@ -1569,7 +1569,7 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                 ? Center(child: Text(all.isEmpty ? '등록된 보드게임이 없어요. 위 [게임 추가]로 추가해 주세요.' : '해당하는 게임이 없어요.', style: const TextStyle(color: Colors.grey)))
                 : ListView.separated(
                     itemCount: pageGames.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (_, i) => _buildGameRow(pageGames[i]),
                   ),
           ),
@@ -1610,7 +1610,7 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
               if (target != null) {
                 Navigator.pushReplacement(
                   context,
-                  PageRouteBuilder(pageBuilder: (_, __, ___) => target, transitionDuration: Duration.zero, reverseTransitionDuration: Duration.zero),
+                  PageRouteBuilder(pageBuilder: (_, _, _) => target, transitionDuration: Duration.zero, reverseTransitionDuration: Duration.zero),
                 );
               }
             },

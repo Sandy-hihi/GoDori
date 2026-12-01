@@ -509,8 +509,9 @@ class HomeLayout {
         final recommendation = widgets[i];
         if (recommendation.type != 'recommended' ||
             recommendation.h != 1 ||
-            recommendation.w != 1)
+            recommendation.w != 1) {
           continue;
+        }
         final finderIndex = widgets.indexWhere(
           (w) =>
               w.type == 'finder' &&

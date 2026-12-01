@@ -28,6 +28,9 @@ class WifiWidget extends StatelessWidget {
   bool get _open => options['security'] == 'nopass' || _password.isEmpty;
   bool get _qrView => options['view'] == 'qr';
 
+  /// 199차: QR 아래 안내 — 관리자가 바꿀 수 있음(options.hint, Enter로 최대 2줄), 비우면 기본 문구
+  String get _hint => wifiHintOf(options);
+
   @override
   Widget build(BuildContext context) {
     if (_ssid.isEmpty) {
@@ -70,7 +73,7 @@ class WifiWidget extends StatelessWidget {
         label: '와이파이',
         onTap: preview
             ? () {}
-            : () => showWifiDetails(context, ssid: _ssid, password: _password, open: _open, qrData: data),
+            : () => showWifiDetails(context, ssid: _ssid, password: _password, open: _open, qrData: data, hint: _hint),
       );
     }
     final Widget card = slim ? _slimLine() : (wide ? _wide(data) : (_qrView ? _qrOnly(data) : _textOnly()));
@@ -78,7 +81,7 @@ class WifiWidget extends StatelessWidget {
     // 136차: 누르면 QR·이름·비밀번호를 크게 보여 주는 창
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => showWifiDetails(context, ssid: _ssid, password: _password, open: _open, qrData: data),
+      onTap: () => showWifiDetails(context, ssid: _ssid, password: _password, open: _open, qrData: data, hint: _hint),
       child: card,
     );
   }
@@ -217,10 +220,11 @@ class WifiWidget extends StatelessWidget {
                   const SizedBox(height: 2),
                   _password13(16),
                 ]),
-                const GuestText('카메라로 찍으면 바로 연결돼요',
+                GuestText(_hint,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 11, color: _sub, height: 1.3)),
+                    koreanLinesOnly: true,
+                    style: const TextStyle(fontSize: 11, color: _sub, height: 1.3)),
               ],
             ),
           ),
@@ -241,6 +245,15 @@ String wifiQrData({required String ssid, String password = '', String security =
   return b.toString();
 }
 
+/// 199차: 와이파이 QR 아래 기본 안내 (번역은 guest_messages.dart)
+const String kWifiDefaultHint = '카메라로 찍으면 바로 연결돼요';
+
+/// 관리자가 쓴 안내(options.hint)가 있으면 그것, 없으면 기본 문구
+String wifiHintOf(Map<String, dynamic> options) {
+  final s = (options['hint'] ?? '').toString().trim();
+  return s.isEmpty ? kWifiDefaultHint : s;
+}
+
 /// 136차: 와이파이 위젯을 누르면 뜨는 창 — QR·와이파이 이름·비밀번호를 크게
 Future<void> showWifiDetails(
   BuildContext context, {
@@ -248,6 +261,7 @@ Future<void> showWifiDetails(
   required String password,
   required bool open,
   required String qrData,
+  String hint = kWifiDefaultHint,
 }) {
   const accent = Color(0xFFB5751E);
   const sub = Color(0xFF8A7F70);
@@ -330,9 +344,10 @@ Future<void> showWifiDetails(
                         Row(children: [
                           const Icon(Icons.qr_code_2, color: accent, size: 20),
                           const SizedBox(width: 6),
-                          const Flexible(
-                            child: GuestText('카메라로 찍으면 바로 연결돼요',
-                                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: accent)),
+                          Flexible(
+                            child: GuestText(hint,
+                                koreanLinesOnly: true,
+                                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: accent)),
                           ),
                         ]),
                       ],

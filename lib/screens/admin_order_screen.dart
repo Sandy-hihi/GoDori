@@ -66,6 +66,12 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
     });
   }
 
+  /// 200차: 새 주문 소리 — 플랫폼6만 사용자가 보낸 소리(ElevenLabs로 만든 'TOOOOT', 약 4초), 다른 매장은 띵동.
+  /// 직원 호출·POS 전송 실패 소리는 모든 매장 띵동 그대로
+  static const _storeOrderSounds = {'platform6': 'sounds/order_platform6.mp3'};
+  String get _orderSound =>
+      (StoreScope.isSet ? _storeOrderSounds[StoreScope.id] : null) ?? 'sounds/ddingdong.mp3';
+
   void _listenForOrders() {
     _orderSubscription = StoreScope.col('orders')
         .where('status', isEqualTo: 'pending')
@@ -73,7 +79,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
         .metered()
         .listen((snapshot) {
       if (_hasNew(snapshot, _seenOrders, _ordersReady)) {
-        _audioPlayer.play(AssetSource('sounds/ddingdong.mp3'));
+        _audioPlayer.play(AssetSource(_orderSound));
       }
       if (!snapshot.metadata.isFromCache) _ordersReady = true;
     });

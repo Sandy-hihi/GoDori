@@ -14,10 +14,11 @@ import 'package:flutter_tts/flutter_tts.dart';
 
 export 'package:boardpad/models/companion/tr.dart';
 export 'package:boardpad/models/companion/voice_lines.dart';
+export 'package:boardpad/models/companion/voice_lines_social.dart';
 
 /// 173차: 게임 진행 도우미(아발론 · 누가 치즈를 훔쳤을까 · 레디 셋 벳) 공용 도구
 /// - [Tr]: 한·영·중·일 글 (189차: lib/models/companion/tr.dart로 옮김 — [bindTrLanguage]가 손님 언어를 이어 줌)
-/// - [Voice]: 189차 — 대사(VoiceLine)를 더빙 파일(assets/voice/<언어>/<id>.mp3)로 재생, 파일이 없으면 [Narrator](기기 음성)
+/// - [Voice]: 189차 — 대사(VoiceLine)를 더빙 파일(`assets/voice/<언어>/<id>.mp3`)로 재생, 파일이 없으면 [Narrator](기기 음성)
 /// - [CompanionScaffold]: 진행 화면 틀(닫기 · 제목 · 음성 켜기/끄기), 열려 있는 동안 30분 자동 홈으로 가지 않음
 
 /// Tr.text가 손님 언어를 따르게 (화면을 그리기 전에 부름 — 여러 번 불러도 됨)
@@ -433,7 +434,7 @@ class SetupCard extends StatelessWidget {
           Row(children: [
             Expanded(
                 child: TrText(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: kInk))),
-            if (trailing != null) trailing!,
+            ?trailing,
           ]),
           const SizedBox(height: 14),
           child,
@@ -583,6 +584,179 @@ class _NightRunnerState extends State<NightRunner> {
             ),
           ]),
         ],
+      ),
+    );
+  }
+}
+
+/// 201차: 낮 토론 타이머 → 셋·둘·하나·투표! → 결과 안내 (한밤의 늑대인간 등 — 치즈 도둑 낮 화면과 같은 흐름)
+class DayTalkVote extends StatefulWidget {
+  final Tr title;
+  final Tr? subtitle;
+  final List<int> minuteChoices; // 0 = 제한 없음
+  final int defaultMinutes;
+  final VoiceLine? startLine; // 토론 시작 때
+  final VoiceLine? oneMinuteLine; // 1분 남았을 때
+  final List<VoiceLine> countdown; // 셋 · 둘 · 하나 · 투표!
+  final List<Tr> resultNotes;
+  final VoidCallback onNewGame;
+  final String emoji;
+  const DayTalkVote({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.minuteChoices = const [3, 5, 7, 0],
+    this.defaultMinutes = 5,
+    this.startLine,
+    this.oneMinuteLine,
+    required this.countdown,
+    required this.resultNotes,
+    required this.onNewGame,
+    this.emoji = '☀️',
+  });
+
+  @override
+  State<DayTalkVote> createState() => _DayTalkVoteState();
+}
+
+class _DayTalkVoteState extends State<DayTalkVote> {
+  late int _minutes = widget.defaultMinutes;
+  int _left = 0; // 0 = 시작 전, -1 = 제한 없음
+  Timer? _timer;
+  String? _show; // 셋 · 둘 · 하나 · 투표!
+  bool _voted = false;
+  int _run = 0;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _run++;
+    super.dispose();
+  }
+
+  void _start() {
+    _timer?.cancel();
+    if (widget.startLine != null) unawaited(Voice.instance.play(widget.startLine!));
+    if (_minutes == 0) {
+      setState(() => _left = -1);
+      return;
+    }
+    setState(() => _left = _minutes * 60);
+    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      setState(() => _left--);
+      if (_left == 60 && widget.oneMinuteLine != null) unawaited(Voice.instance.play(widget.oneMinuteLine!));
+      if (_left <= 0) {
+        t.cancel();
+        _vote();
+      }
+    });
+  }
+
+  Future<void> _vote() async {
+    _timer?.cancel();
+    final id = ++_run;
+    setState(() {
+      _left = 0;
+      _voted = false;
+      _show = '';
+    });
+    for (final l in widget.countdown) {
+      if (!mounted || id != _run) return;
+      setState(() => _show = l.text.text);
+      unawaited(Voice.instance.play(l));
+      await Future.delayed(Duration(milliseconds: l == widget.countdown.last ? 1600 : 1000));
+    }
+    if (!mounted || id != _run) return;
+    setState(() {
+      _show = null;
+      _voted = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_show != null) {
+      return Center(
+        child: Text(_show!.isEmpty ? widget.emoji : _show!,
+            style: const TextStyle(fontSize: 120, fontWeight: FontWeight.w900, color: kOrange)),
+      );
+    }
+    if (_voted) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(60, 20, 60, 28),
+        children: [
+          const Center(
+            child: TrText(Tr('결과 확인', 'Results', '结果', '結果'), style: TextStyle(fontSize: 34, fontWeight: FontWeight.w900, color: kInk)),
+          ),
+          const SizedBox(height: 20),
+          for (final t in widget.resultNotes)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Padding(padding: EdgeInsets.only(top: 8), child: Icon(Icons.circle, size: 10, color: kOrange)),
+                const SizedBox(width: 12),
+                Expanded(child: TrText(t, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700, color: kInk, height: 1.4))),
+              ]),
+            ),
+          const SizedBox(height: 18),
+          Center(
+            child: Wrap(spacing: 16, runSpacing: 12, alignment: WrapAlignment.center, children: [
+              BigButton(label: const Tr('다시 투표', 'Vote again', '重新投票', 'もう一度投票'), icon: Icons.replay, outlined: true, onTap: _vote),
+              BigButton(label: const Tr('새 게임', 'New game', '新游戏', '新しいゲーム'), icon: Icons.casino_outlined, onTap: widget.onNewGame),
+            ]),
+          ),
+        ],
+      );
+    }
+    final talking = _left != 0;
+    return Center(
+      child: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(widget.emoji, style: const TextStyle(fontSize: 60)),
+          const SizedBox(height: 8),
+          TrText(widget.title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900, color: kInk)),
+          if (widget.subtitle != null) ...[
+            const SizedBox(height: 6),
+            TrText(widget.subtitle!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: kMuted)),
+          ],
+          const SizedBox(height: 24),
+          if (talking)
+            Text(
+              _left < 0 ? '∞' : '${_left ~/ 60}:${(_left % 60).toString().padLeft(2, '0')}',
+              style: TextStyle(
+                  fontSize: 96, fontWeight: FontWeight.w900, color: _left > 0 && _left <= 30 ? const Color(0xFFD64545) : kInk, height: 1),
+            )
+          else
+            Wrap(spacing: 10, runSpacing: 10, alignment: WrapAlignment.center, children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 10, right: 6),
+                child: TrText(Tr('토론 시간', 'Discussion', '讨论时间', '話し合い'), style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700, color: kBody)),
+              ),
+              for (final m in widget.minuteChoices)
+                PickChip(
+                  text: m == 0
+                      ? const Tr('제한 없음', 'No limit', '不限时', '制限なし').of(context)
+                      : const Tr('{m}분', '{m} min', '{m}分钟', '{m}分').fill({'m': '$m'}).of(context),
+                  selected: _minutes == m,
+                  onTap: () => setState(() => _minutes = m),
+                ),
+            ]),
+          const SizedBox(height: 26),
+          Wrap(spacing: 16, runSpacing: 12, alignment: WrapAlignment.center, children: [
+            if (!talking)
+              BigButton(label: const Tr('토론 시작', 'Start discussion', '开始讨论', '話し合い開始'), icon: Icons.forum_outlined, onTap: _start),
+            BigButton(
+              label: const Tr('지금 투표하기 (3·2·1)', 'Vote now (3·2·1)', '现在投票（3·2·1）', '今すぐ投票（3·2·1）'),
+              icon: Icons.back_hand_outlined,
+              color: kOrange,
+              onTap: _vote,
+            ),
+          ]),
+        ]),
       ),
     );
   }

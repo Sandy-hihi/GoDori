@@ -318,6 +318,34 @@ class GuestLocaleScope extends InheritedNotifier<GuestLanguage> {
 }
 
 /// Translation at presentation time keeps domain values and user input intact.
+/// 198차: 한국어 줄바꿈을 낱말 단위로 (CSS word-break: keep-all처럼)
+/// Flutter는 한글을 글자마다 끊을 수 있어서 '…가져다 드려' / '요!'처럼 낱말 끝 글자만 다음 줄로 넘어갔음.
+/// 한글이 낀 이웃 글자 사이에 보이지 않는 '끊지 마' 표시(U+2060 WORD JOINER)를 넣어 띄어쓰기에서만 줄이 바뀌게 함.
+/// - 한글이 없는 글(영어·중국어·일본어)은 그대로 — 중국어·일본어는 띄어쓰기가 없어 글자마다 끊겨야 함
+/// - 이모지·특수 기호 옆에는 안 넣음(이모지 이어 붙이기가 깨지지 않게) — 한글 + 한글, 한글 + 영문·숫자·문장부호만
+/// - 한 낱말이 칸보다 길면 Flutter가 알아서 그 낱말 안에서 끊음
+String koreanKeepAll(String text) {
+  if (!_hangul.hasMatch(text)) return text;
+  final runes = text.runes.toList();
+  final out = StringBuffer();
+  for (var i = 0; i < runes.length; i++) {
+    final r = runes[i];
+    out.writeCharCode(r);
+    if (i + 1 < runes.length) {
+      final n = runes[i + 1];
+      final joinable = (_isHangulRune(r) && (_isHangulRune(n) || _isPlainRune(n))) ||
+          (_isPlainRune(r) && _isHangulRune(n));
+      if (joinable) out.writeCharCode(0x2060);
+    }
+  }
+  return out.toString();
+}
+
+final _hangul = RegExp('[\uAC00-\uD7A3\u1100-\u11FF\u3130-\u318F]');
+bool _isHangulRune(int r) => (r >= 0xAC00 && r <= 0xD7A3) || (r >= 0x1100 && r <= 0x11FF) || (r >= 0x3130 && r <= 0x318F);
+// 띄어쓰기·줄바꿈이 아닌 기본 라틴 글자(영문·숫자·!?.,)·( 등) — '10번', '(화)', '요!'
+bool _isPlainRune(int r) => r > 0x20 && r < 0x7F;
+
 class GuestText extends StatelessWidget {
   const GuestText(
     this.data, {
@@ -327,24 +355,43 @@ class GuestText extends StatelessWidget {
     this.maxLines,
     this.overflow,
     this.softWrap,
+    this.koreanLinesOnly = false,
   });
   final String data;
+
+  /// 199차: 사장님이 관리자 웹에서 Enter로 나눈 줄은 한국어 화면에서만 — 외국어 번역은 길이가 달라서
+  /// 줄바꿈을 띄어쓰기로 바꾸고 자동으로 줄을 바꿈(사진 카드 멘트·와이파이 안내)
+  final bool koreanLinesOnly;
   final TextStyle? style;
   final TextAlign? textAlign;
   final int? maxLines;
   final TextOverflow? overflow;
   final bool? softWrap;
+
+  /// 198차: 한국어 낱말 단위 줄바꿈(koreanKeepAll) 켜기. 시험(test/flutter_test_config.dart)에서만 꺼서
+  /// find.text('직원 호출')처럼 글자 그대로 찾는 예전 시험이 보이지 않는 표시 때문에 못 찾는 일이 없게 함
+  static bool keepKoreanWords = true;
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: GuestLanguage.instance,
-    builder: (context, _) => Text(
-      GuestLanguage.instance.translate(data),
-      style: style,
-      textAlign: textAlign,
-      maxLines: maxLines,
-      overflow: overflow,
-      softWrap: softWrap,
-    ),
+    builder: (context, _) {
+      var text = GuestLanguage.instance.translate(data);
+      if (koreanLinesOnly && GuestLanguage.instance.code != 'ko') {
+        text = text.replaceAll(RegExp(r'\s*\n\s*'), ' ');
+      }
+      // 198차: 한국어는 낱말 단위 줄바꿈 — 화면에 그리는 글에만 보이지 않는 표시를 넣고, 화면 읽기(접근성)는 원래 글
+      final shown = keepKoreanWords ? koreanKeepAll(text) : text;
+      return Text(
+        shown,
+        style: style,
+        textAlign: textAlign,
+        maxLines: maxLines,
+        overflow: overflow,
+        softWrap: softWrap,
+        semanticsLabel: identical(shown, text) ? null : text,
+      );
+    },
   );
 }
 

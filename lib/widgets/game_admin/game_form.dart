@@ -459,10 +459,12 @@ class _GameFormFieldsState extends State<GameFormFields> {
           removed: f.removeImage,
           onPick: () async {
             final b = await pickImageBytes();
-            if (b != null) setState(() {
-              f.imageBytes = b;
-              f.imageExt = 'jpg';
-            });
+            if (b != null) {
+              setState(() {
+                f.imageBytes = b;
+                f.imageExt = 'jpg';
+              });
+            }
           },
           onClear: () => setState(() {
             if (f.imageBytes != null) {
@@ -508,6 +510,8 @@ class _GameFormFieldsState extends State<GameFormFields> {
                       child: Align(alignment: Alignment.centerLeft, child: DifficultyBadge(label: auto, small: true)),
                     )
                   : DropdownButtonFormField<String>(
+                      // initialValue로 바꾸면 BGG 채우기 등으로 값이 바뀌어도 칸이 안 바뀌어서 그대로 둠
+                      // ignore: deprecated_member_use
                       value: f.manualDifficulty,
                       isExpanded: true,
                       decoration: adminInput('난이도 (직접 선택)'),
@@ -741,7 +745,7 @@ class _BggSearchDialogState extends State<BggSearchDialog> {
     } else {
       body = ListView.separated(
         itemCount: _results!.length,
-        separatorBuilder: (_, __) => const Divider(height: 1),
+        separatorBuilder: (_, _) => const Divider(height: 1),
         itemBuilder: (_, i) {
           final r = _results![i];
           return ListTile(
@@ -750,7 +754,7 @@ class _BggSearchDialogState extends State<BggSearchDialog> {
               height: 48,
               child: r.thumbnail == null
                   ? const Icon(Icons.casino, color: Colors.grey)
-                  : Image.network(r.thumbnail!, fit: BoxFit.cover, errorBuilder: (_, __, ___) => const Icon(Icons.casino, color: Colors.grey)),
+                  : Image.network(r.thumbnail!, fit: BoxFit.cover, errorBuilder: (_, _, _) => const Icon(Icons.casino, color: Colors.grey)),
             ),
             title: Text(r.name),
             subtitle: r.yearPublished != null ? Text('${r.yearPublished}년') : null,

@@ -133,8 +133,8 @@ class _DiceRollerState extends State<DiceRoller> with SingleTickerProviderStateM
   int _count = 1;
   List<int> _final = [1, 1, 1];
   // 주사위마다 굴림 각도 (X, Y, Z): 시작 → 끝
-  List<List<double>> _from = List.generate(_maxDice, (_) => [0.0, 0.0, 0.0]);
-  List<List<double>> _to = List.generate(_maxDice, (_) => [0.0, 0.0, 0.0]);
+  final List<List<double>> _from = List.generate(_maxDice, (_) => [0.0, 0.0, 0.0]);
+  final List<List<double>> _to = List.generate(_maxDice, (_) => [0.0, 0.0, 0.0]);
   List<double> _delay = List.filled(_maxDice, 0);
 
   bool get _rolling => _c.isAnimating;

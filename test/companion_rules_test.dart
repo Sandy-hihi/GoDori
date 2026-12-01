@@ -6,6 +6,9 @@ import 'package:boardpad/models/companion/companion_registry.dart';
 import 'package:boardpad/models/companion/ready_set_bet_commentary.dart';
 import 'package:boardpad/models/companion/ready_set_bet_race.dart';
 import 'package:boardpad/models/companion/voice_lines.dart';
+import 'package:boardpad/models/companion/voice_lines_social.dart';
+import 'package:boardpad/models/companion/werewolf_rules.dart';
+import 'package:boardpad/models/companion/party_rules.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // 173차: 게임 진행 도우미 규칙 (아발론 · 누가 치즈를 훔쳤을까 · 레디 셋 벳)
@@ -265,6 +268,98 @@ void main() {
     });
   });
 
+  // 201차: 한밤의 늑대인간 · 디셉션 · 인사이더 · 스컬킹
+  group('한밤의 늑대인간', () {
+    test('추천 카드 = 인원 + 3장', () {
+      for (var p = OnuwRules.minPlayers; p <= OnuwRules.maxPlayers; p++) {
+        final c = OnuwRules.recommended(p);
+        expect(OnuwRules.cardCount(c), OnuwRules.cardsNeeded(p), reason: '$p명');
+        for (final e in c.entries) {
+          expect(e.value, lessThanOrEqualTo(OnuwRules.maxCount(e.key)), reason: '${e.key}');
+        }
+      }
+    });
+
+    test('밤은 공식 순서 (늑대 → 하수인 → 예언자 → 강도 → 말썽쟁이 → 주정뱅이 → 불면증)', () {
+      final c = {
+        OnuwRole.werewolf: 2, OnuwRole.minion: 1, OnuwRole.seer: 1, OnuwRole.robber: 1,
+        OnuwRole.troublemaker: 1, OnuwRole.drunk: 1, OnuwRole.insomniac: 1,
+      };
+      final ids = [for (final l in OnuwRules.nightScript(c)) l.line.id];
+      int at(OnuwRole r) => ids.indexOf(WerewolfVoice.open[r]!.id);
+      final order = [OnuwRole.werewolf, OnuwRole.minion, OnuwRole.seer, OnuwRole.robber, OnuwRole.troublemaker, OnuwRole.drunk, OnuwRole.insomniac];
+      for (var i = 0; i + 1 < order.length; i++) {
+        expect(at(order[i]), greaterThanOrEqualTo(0), reason: '${order[i]}');
+        expect(at(order[i]), lessThan(at(order[i + 1])), reason: '${order[i]} → ${order[i + 1]}');
+      }
+      expect(ids.first, WerewolfVoice.closeAll.id);
+      expect(ids.last, WerewolfVoice.morning.id);
+      // 마을 주민만 있으면 깨우지 않음
+      expect(ids.where((id) => id.contains('villager')), isEmpty);
+    });
+
+    test('모든 역할 조합의 밤 대본 줄이 대사 목록에 있음', () {
+      final ids = allVoiceLines().map((l) => l.id).toSet();
+      final roles = OnuwRole.values;
+      // 하나씩 + 늑대와 함께 + 도플갱어와 함께
+      for (final r in roles) {
+        for (final extra in [<OnuwRole, int>{}, {OnuwRole.werewolf: 2}, {OnuwRole.doppelganger: 1, OnuwRole.werewolf: 1}]) {
+          final c = {...extra, r: OnuwRules.maxCount(r)};
+          for (final l in OnuwRules.nightScript(c)) {
+            expect(ids, contains(l.line.id), reason: '$r $extra');
+          }
+          expect(OnuwRules.dayNotes(c), isNotEmpty);
+        }
+      }
+      for (final l in [WerewolfVoice.dayStart, WerewolfVoice.oneMinute, WerewolfVoice.three, WerewolfVoice.two, WerewolfVoice.one, WerewolfVoice.vote]) {
+        expect(ids, contains(l.id));
+      }
+    });
+  });
+
+  group('디셉션 · 인사이더', () {
+    test('디셉션 밤 대본과 역할 카드', () {
+      final ids = allVoiceLines().map((l) => l.id).toSet();
+      for (final acc in [false, true]) {
+        for (final wit in [false, true]) {
+          final s = DeceptionRules.nightScript(accomplice: acc, witness: wit);
+          for (final l in s) {
+            expect(ids, contains(l.line.id));
+          }
+          expect(s.any((l) => l.line.id == DeceptionVoice.witnessOpen.id), wit);
+        }
+      }
+      expect(DeceptionRules.extrasAllowed(5), isFalse);
+      expect(DeceptionRules.extrasAllowed(6), isTrue);
+      expect(DeceptionRules.presenters(6), 5);
+      expect(DeceptionRules.roleCards(8, accomplice: true, witness: true).ko, contains('수사관 4'));
+    });
+
+    test('인사이더 밤 대본과 토론 시간', () {
+      final ids = allVoiceLines().map((l) => l.id).toSet();
+      for (final l in InsiderRules.nightScript()) {
+        expect(ids, contains(l.line.id));
+      }
+      expect(InsiderRules.discussionSeconds(185), 185);
+      expect(InsiderRules.discussionSeconds(10), 30);
+    });
+  });
+
+  group('스컬킹 점수', () {
+    test('비드 0 · 성공 · 실패 · 보너스', () {
+      expect(SkullKingScore.round(7, 0, 0), 70);
+      expect(SkullKingScore.round(9, 0, 2), -90);
+      expect(SkullKingScore.round(5, 3, 3), 60);
+      expect(SkullKingScore.round(5, 2, 4), -20);
+      expect(SkullKingScore.round(5, 4, 2), -20);
+      const b = SkullKingBonus(fourteens: 1, black14: true, piratesBySkullKing: 2);
+      expect(b.points, 10 + 20 + 60);
+      expect(SkullKingScore.round(6, 2, 2, b), 40 + 90);
+      expect(SkullKingScore.round(6, 2, 3, b), -10); // 실패면 보너스 없음
+      expect(SkullKingScore.round(3, 0, 0, const SkullKingBonus(skullKingByMermaid: true)), 30 + 40);
+    });
+  });
+
   group('매장별 게임 진행 도구', () {
     test('자동은 매장 게임 목록에 있을 때만', () {
       final avalon = companionTools.firstWhere((t) => t.id == 'avalon');
@@ -276,6 +371,15 @@ void main() {
       expect(geekIdOf('294175'), 294175);
       expect(geekIdOf(351040.0), 351040);
       expect(geekIdOf(null), isNull);
+    });
+
+    test('201차 새 도구 번호', () {
+      bool on(String id, int g) => companionVisible(companionTools.firstWhere((t) => t.id == id), 'auto', {g});
+      expect(on('werewolf', 147949), isTrue);
+      expect(on('deception', 156129), isTrue);
+      expect(on('insider', 206051), isTrue);
+      expect(on('skullKing', 150145), isTrue);
+      expect(companionTools.map((t) => t.id).toSet().length, companionTools.length);
     });
   });
 }

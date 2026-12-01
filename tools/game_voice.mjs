@@ -6,6 +6,7 @@
 //        파일 이름 = 대사 이름표(예: rsb.lead.5.mp3) 또는 대본표 번호로 시작(예: 012.mp3, 012_선두.wav)
 //        192차: 폴더에 .srt가 있으면 'Vrew 통째 파일' 방식 — 같은 이름(또는 하나뿐인) 음성 파일을 SRT 시간대로 잘라
 //        자막 글로 대사를 찾아 넣음 (ffmpeg 필요 — 없으면 wav만 직접 자름)
+//        201차: SRT도 없이 '<아발론|치즈도둑|레디셋벳>_<언어>.mp3'만 있으면 조용한 구간으로 잘라 대본 순서대로(덩어리 수가 대사 수와 같을 때만)
 // 192차: --script가 게임별 SRT도 만듦 → boardpad-app\게임 진행 대본 SRT\<게임>_<언어>.srt (Vrew에서 자막 불러오기 → AI 목소리 → 
 //        음성(mp3/wav) + 자막(srt) 내보내기 → 3번 가져오기에 그 폴더)
 // 대사 원본: lib/models/companion/voice_lines.dart (dart run tool/export_voice_lines.dart로 읽음)
@@ -32,7 +33,7 @@ const CONFIG = path.join(ROOT, '게임 진행 음성 설정.txt');
 const LANGS = ['ko', 'en', 'zh', 'ja'];
 const LANG_NAMES = { ko: '한국어', en: '영어', zh: '중국어', ja: '일본어' };
 const AUDIO_EXT = ['.mp3', '.wav', '.m4a', '.ogg', '.aac'];
-const GROUP_NAMES = { avalon: '아발론', cheese: '누가 치즈를 훔쳤을까', race: '레디 셋 벳 중계' };
+const GROUP_NAMES = { avalon: '아발론', cheese: '누가 치즈를 훔쳤을까', race: '레디 셋 벳 중계', werewolf: '한밤의 늑대인간', deception: '디셉션', insider: '인사이더' };
 
 // ── 입력 ──
 let rl = null;
@@ -101,10 +102,16 @@ LANGS=ko
 VOICE_AVALON=JBFqnCBsd6RMkjVDRZzb
 VOICE_CHEESE=JBFqnCBsd6RMkjVDRZzb
 VOICE_RACE=JBFqnCBsd6RMkjVDRZzb
+VOICE_WEREWOLF=JBFqnCBsd6RMkjVDRZzb
+VOICE_DECEPTION=JBFqnCBsd6RMkjVDRZzb
+VOICE_INSIDER=JBFqnCBsd6RMkjVDRZzb
 # 감정 태그 (eleven_v3 전용, 대사 앞에 붙음 — 예: [excited] [whispers] [playful]). 대사마다 정해 둔 태그가 있으면 그게 먼저
 TAG_AVALON=
 TAG_CHEESE=[playful]
 TAG_RACE=[excited]
+TAG_WEREWOLF=[whispers]
+TAG_DECEPTION=
+TAG_INSIDER=
 # 태그를 아예 안 쓰려면 off (v3가 아닌 모델은 자동으로 off)
 TAGS=on
 # 파일 형식 (mp3_44100_64 = 작은 파일, mp3_44100_128 = 더 좋은 음질)
@@ -129,7 +136,7 @@ function langsFrom(cfg) {
 
 // ── 상태 ──
 function status(lines, m) {
-  console.log(`\n  대사 ${lines.length}개 (아발론 ${lines.filter((l) => l.voice === 'avalon').length} · 치즈 도둑 ${lines.filter((l) => l.voice === 'cheese').length} · 레디 셋 벳 ${lines.filter((l) => l.voice === 'race').length})`);
+  console.log(`\n  대사 ${lines.length}개 (${Object.keys(GROUP_NAMES).map((g) => `${GROUP_NAMES[g]} ${lines.filter((l) => l.voice === g).length}`).join(' · ')})`);
   for (const lang of LANGS) {
     const c = { ok: 0, missing: 0, changed: 0 };
     for (const l of lines) c[stateOf(m, lang, l)]++;
@@ -170,7 +177,7 @@ function writeScript(lines, m, langs) {
 
 // ── 192차: SRT 대본 (Vrew 자막 불러오기용) ──
 const SRT_DIR = path.join(ROOT, '게임 진행 대본 SRT');
-const SRT_NAMES = { avalon: '아발론', cheese: '치즈도둑', race: '레디셋벳' };
+const SRT_NAMES = { avalon: '아발론', cheese: '치즈도둑', race: '레디셋벳', werewolf: '늑대인간', deception: '디셉션', insider: '인사이더' };
 function srtTime(ms) {
   const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60, x = ms % 1000;
   const p = (n, w = 2) => String(n).padStart(w, '0');
@@ -314,6 +321,9 @@ async function importFolder(lines, m, langArg) {
   const files = fs.readdirSync(dir).filter((f) => AUDIO_EXT.includes(path.extname(f).toLowerCase()));
   const srts = fs.readdirSync(dir).filter((f) => path.extname(f).toLowerCase() === '.srt');
   if (srts.length) return importSrt(dir, srts, files, lines, m, lang);
+  // 201차: SRT 없이 게임 통째 음성(<아발론|치즈도둑|레디셋벳>_<언어>.mp3)만 있으면 조용한 구간으로 잘라 순서대로
+  const whole = files.filter((f) => wholeGameOf(f));
+  if (whole.length) return importBySilence(dir, whole, lines, m, lang);
   const plan = [];
   const unknown = [];
   for (const f of files) {
@@ -398,6 +408,71 @@ async function importSrt(dir, srts, audios, lines, m, lang) {
   if (failed.length) console.log('  ' + failed.slice(0, 6).join('\n  '));
   console.log('  9번(검사·커밋) 뒤 배포하면 패드에 들어가요.');
 }
+// ── 201차: Vrew에서 음성만 내보냈을 때 — 대사 사이 조용한 구간(0.7~1.1초 이상)으로 잘라 대본 순서대로 ──
+function wholeGameOf(file) {
+  const stem = path.basename(file, path.extname(file)).normalize('NFC');
+  const g = Object.keys(SRT_NAMES).find((k) => stem.startsWith(SRT_NAMES[k]));
+  return g || null;
+}
+function speechSegments(ff, file, minGap) {
+  const r = spawnSync(ff, ['-hide_banner', '-i', `"${file}"`, '-af', `silencedetect=noise=-40dB:d=${minGap}`, '-f', 'null', '-'],
+    { shell: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const log = (r.stderr || '') + (r.stdout || '');
+  const starts = [...log.matchAll(/silence_start: ([\d.]+)/g)].map((x) => Number(x[1]));
+  const ends = [...log.matchAll(/silence_end: ([\d.]+)/g)].map((x) => Number(x[1]));
+  const dur = Number((/Duration: (\d+):(\d+):([\d.]+)/.exec(log) || []).slice(1).reduce((t, v, i) => t + Number(v) * [3600, 60, 1][i], 0));
+  // 소리 구간 = 조용한 구간 사이
+  const segs = [];
+  let cur = 0;
+  for (let i = 0; i < starts.length; i++) {
+    if (starts[i] - cur > 0.25) segs.push([cur, starts[i]]);
+    cur = ends[i] ?? dur;
+  }
+  if (dur - cur > 0.25) segs.push([cur, dur]);
+  return segs;
+}
+async function importBySilence(dir, files, lines, m, lang) {
+  const ff = findFfmpeg();
+  if (!ff) { console.log('  ffmpeg가 없어서 통째 음성을 자를 수 없어요. Vrew에서 자막(srt)도 같이 내보내 주세요.'); return; }
+  const plan = [];
+  for (const f of files) {
+    const g = wholeGameOf(f);
+    const ls = lines.filter((l) => l.voice === g);
+    const src = path.join(dir, f);
+    let segs = null;
+    for (const gap of [0.9, 0.8, 1.0, 0.7, 1.1, 0.6]) {
+      const s = speechSegments(ff, src, gap);
+      if (s.length === ls.length) { segs = s; break; }
+      if (!segs || Math.abs(s.length - ls.length) < Math.abs(segs.length - ls.length)) segs = s;
+    }
+    if (segs.length !== ls.length) {
+      console.log(`  ${f}: 소리 덩어리 ${segs.length}개 — 대사 ${ls.length}개와 안 맞아서 건너뛰어요. Vrew에서 자막(srt)도 같이 내보내 주세요.`);
+      continue;
+    }
+    console.log(`  ${f}: ${GROUP_NAMES[g]} 대사 ${ls.length}개와 소리 덩어리 수가 같아요 → 순서대로 짝지음`);
+    segs.forEach(([a, b], i) => plan.push({ src, start: a, end: b, line: ls[i] }));
+  }
+  if (!plan.length) return;
+  console.log('  ★ 순서로만 짝지어요 — 몇 개 들어 보고 밀린 곳이 없는지 확인해 주세요 (5번 폴더 열기).');
+  if ((await ask('  넣을까요? (y/n): ')).trim().toLowerCase() !== 'y') return;
+  const outDir = path.join(VOICE_DIR, lang);
+  fs.mkdirSync(outDir, { recursive: true });
+  m.files[lang] ||= {};
+  m.texts[lang] ||= {};
+  let done = 0;
+  for (const p of plan) {
+    removeOld(outDir, p.line.id);
+    const file = p.line.id + '.mp3';
+    const r = spawnSync(ff, ['-y', '-loglevel', 'error', '-ss', Math.max(0, p.start - 0.08).toFixed(3), '-to', (p.end + 0.12).toFixed(3),
+      '-i', `"${p.src}"`, '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '64k', `"${path.join(outDir, file)}"`], { shell: true, encoding: 'utf8' });
+    if (r.status !== 0) { console.log(`  ${p.line.id}: ${(r.stderr || '').slice(0, 120)}`); continue; }
+    m.files[lang][p.line.id] = file;
+    m.texts[lang][p.line.id] = p.line.say[lang];
+    done++;
+  }
+  saveManifest(m);
+  console.log(`  넣었어요 → boardpad\\assets\\voice\\${lang}\\ (${done}개). 9번(검사·커밋) 뒤 배포하면 패드에 들어가요.`);
+}
 function removeOld(dir, id) {
   for (const ext of AUDIO_EXT) {
     const p = path.join(dir, id + ext);
@@ -434,7 +509,7 @@ async function eleven(lines, m, cfg) {
   const model = cfg.MODEL || 'eleven_v3';
   const tagsOn = (cfg.TAGS || 'on').toLowerCase() !== 'off' && /v3/.test(model);
   const fmt = cfg.FORMAT || 'mp3_44100_64';
-  const voiceOf = (g) => cfg[`VOICE_${g.toUpperCase()}`];
+  const voiceOf = (g) => cfg[`VOICE_${g.toUpperCase()}`] || cfg.VOICE_AVALON; // 201차: 예전 설정 파일엔 새 게임 목소리가 없음 → 아발론 목소리
   const jobs = [];
   for (const lang of langs) {
     for (const l of lines) {

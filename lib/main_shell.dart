@@ -16,7 +16,7 @@ import 'shell/shell_messages.dart';
 /// 인터넷이 없을 때 다시 열기, 다른 사이트로 못 나가게 막기,
 /// 152차: 켜질 때 새 버전 확인(/app/version.json) → 설치 창 → 받아서 안드로이드 설치 화면(AppUpdater.kt — 직원이 '설치' 한 번).
 ///
-/// 만들기: 배포.bat 'A' (flutter build apk --release -t lib/main_shell.dart --dart-define=GODORI_SHELL_VERSION=<pubspec 버전>)
+/// 만들기: 배포.bat 'A' (`flutter build apk --release -t lib/main_shell.dart --dart-define=GODORI_SHELL_VERSION=<pubspec 버전>`)
 /// 시험 주소로 띄우기: --dart-define=GODORI_PAD_URL=https://…
 const String kPadUrl = String.fromEnvironment('GODORI_PAD_URL', defaultValue: 'https://godori-table.web.app/');
 const String kShellVersion = String.fromEnvironment('GODORI_SHELL_VERSION', defaultValue: 'dev');

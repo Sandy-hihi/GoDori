@@ -22,6 +22,16 @@ const List<CompanionTool> companionTools = [
       Tr('4~8명', '4-8 players', '4~8人', '4~8人'), {294175}),
   CompanionTool('readySetBet', Tr('레디 셋 벳', 'Ready Set Bet', '赛马下注', 'レディ・セット・ベット'),
       Tr('2~9명', '2-9 players', '2~9人', '2~9人'), {351040}),
+  // 201차 — 147949 한밤의 늑대인간, 163166 황혼에서 새벽까지(Daybreak)
+  CompanionTool('werewolf', Tr('한밤의 늑대인간', 'One Night Ultimate Werewolf', '一夜终极狼人', 'ワンナイト人狼'),
+      Tr('3~10명', '3-10 players', '3~10人', '3~10人'), {147949, 163166}),
+  // 156129 디셉션: 홍콩 살인사건, 227748 확장(Undercover Allies)
+  CompanionTool('deception', Tr('디셉션: 홍콩 살인사건', 'Deception: Murder in Hong Kong', '诡探：香港谋杀案', 'ディセプション：香港殺人事件'),
+      Tr('4~12명', '4-12 players', '4~12人', '4~12人'), {156129, 227748}),
+  // 206051 인사이더, 307997 인사이더 2
+  CompanionTool('insider', Tr('인사이더', 'Insider', '内鬼', 'インサイダー'), Tr('4~8명', '4-8 players', '4~8人', '4~8人'), {206051, 307997}),
+  CompanionTool('skullKing', Tr('스컬킹 점수판', 'Skull King Scoreboard', '骷髅王计分板', 'スカルキング得点表'),
+      Tr('2~8명', '2-8 players', '2~8人', '2~8人'), {150145}),
 ];
 
 const companionModes = ['auto', 'on', 'off'];

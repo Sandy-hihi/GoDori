@@ -128,7 +128,7 @@ class AdminSidebar extends StatelessWidget {
     Navigator.pushAndRemoveUntil(
       context,
       PageRouteBuilder(
-        pageBuilder: (_, __, ___) => const AdminWebLoginScreen(),
+        pageBuilder: (_, _, _) => const AdminWebLoginScreen(),
         transitionDuration: Duration.zero,
       ),
       (route) => false,

@@ -201,6 +201,7 @@ function applyCategories(p, cache, fx = glossaryOf) {
 const HOME_TEXT_KEYS = {
   greeting: ['small', 'text'], memo: ['text'], note: ['text'],
   gameList: ['subtitle'], foodOrder: ['subtitle'], qr: ['label'], banner: ['caption'],
+  wifi: ['hint'], // 199차: 와이파이 QR 아래 안내(사장님이 바꾼 것만 — 기본 문구는 앱 번역표)
 };
 function homeTextsOf(layout) {
   const out = [];

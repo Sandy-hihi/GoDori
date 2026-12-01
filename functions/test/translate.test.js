@@ -295,3 +295,17 @@ test('엔진 표시(engine)가 바뀌면 메뉴·카테고리를 한 번 다시 
   assert.deepEqual([r.menus, r.categories], [0, 0]);
   assert.ok(n1 > 0);
 });
+
+// 199차: 홈 화면 사장님 글 — 와이파이 QR 아래 안내(hint)도 번역 대상, 줄바꿈은 그대로
+test('homeTextsOf includes wifi hint with line breaks', () => {
+  const { homeTextsOf } = require('../src/translate');
+  const list = homeTextsOf({
+    widgets: [
+      { type: 'foodOrder', options: { subtitle: '주문하신 메뉴는\n자리로 가져다 드려요!' } },
+      { type: 'wifi', options: { ssid: 'x', hint: '카메라로 찍으면\n바로 연결돼요' } },
+      { type: 'wifi', options: { ssid: 'y' } },
+    ],
+    sidebar: { items: [{ type: 'note', options: { text: '짧은 글' } }] },
+  });
+  assert.deepStrictEqual(list, ['주문하신 메뉴는\n자리로 가져다 드려요!', '카메라로 찍으면\n바로 연결돼요', '짧은 글']);
+});
