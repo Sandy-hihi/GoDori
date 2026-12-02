@@ -56,6 +56,15 @@ class _PadDeviceSyncState extends State<PadDeviceSync> {
       }
     }
     if (gen == _gen && store != null && room != null) unawaited(_reportVersion(store, room));
+    // 229차: 관리자 패드(주문용 패드 — 방 0, 토큰 admin)도 버전을 알림 → 매장 설정 '태블릿 앱 버전'에 '관리자 패드'로 보임
+    //   (관리자 웹은 브라우저라 AppUpdateService.supported가 false — 안 씀. 자동 실행 설정 구독은 예전처럼 손님 방 패드만)
+    if (gen == _gen && user != null && user.uid.startsWith('admin-pad.')) {
+      try {
+        final claims = await tokenClaimsOf(user);
+        final s = claims?['store'];
+        if (gen == _gen && claims?['admin'] == true && s is String) unawaited(_reportVersion(s, 0));
+      } catch (_) {}
+    }
     if (gen != _gen || store == _store) return;
     _store = store;
     await _sub?.cancel();

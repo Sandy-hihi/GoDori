@@ -71,7 +71,7 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
   int _preset = 0; // 문구 번호, -1 = 직접 쓰기
   bool _presetLoaded = false;
   int _minutes = 30; // {N}분
-  int _showFor = 10; // 보여 주는 시간(분)
+  int _showFor = 600; // 보여 주는 시간(초) — 229차: 분 → 초 (30초·1분·3분 추가)
   bool _allRooms = true;
   final Set<int> _rooms = {};
   bool _occupiedOnly = false;
@@ -84,7 +84,7 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
   PadNoticePresetList _list = PadNoticePresetList.defaults;
 
   static const _minuteChoices = [5, 10, 15, 20, 30, 60];
-  static const _showChoices = [5, 10, 30, 60];
+  static const _showChoices = [30, 60, 180, 300, 600, 1800, 3600]; // 초 (229차: 30초·1분·3분 추가)
 
   @override
   void initState() {
@@ -169,7 +169,7 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
     try {
       await PadNoticeService.send(
         text,
-        Duration(minutes: _showFor),
+        Duration(seconds: _showFor),
         translations: translations,
         builtIn: builtIn,
         rooms: _allRooms ? const [] : (_rooms.toList()..sort()),
@@ -231,13 +231,14 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
     return _occupiedOnly ? '$where 중 손님이 있는 방' : where;
   }
 
-  Widget _minuteChips(List<int> values, int selected, ValueChanged<int> onPick) => Wrap(
+  Widget _minuteChips(List<int> values, int selected, ValueChanged<int> onPick, {bool seconds = false}) => Wrap(
         spacing: 6,
         runSpacing: 6,
         children: [
           for (final v in values)
             ChoiceChip(
-              label: Text('$v분'),
+              // 229차: 보여 주는 시간은 초 단위 — 60초 미만은 'N초'
+              label: Text(seconds ? (v < 60 ? '$v초' : '${v ~/ 60}분') : '$v분'),
               selected: v == selected,
               selectedColor: kAdminAccentSoft,
               onSelected: _busy ? null : (_) => onPick(v),
@@ -429,7 +430,7 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
                   ? '손님이 없는 방(포스 계산서가 없고 30분 넘게 아무도 안 누른 태블릿)에 뜬 공지는 30초 뒤 저절로 닫혀요.'
                   : '손님이 없는 방(30분 넘게 아무도 안 누른 태블릿)에 뜬 공지는 30초 뒤 저절로 닫혀요.',
             ),
-            _section('보여 주는 시간', _minuteChips(_showChoices, _showFor, (m) => setState(() => _showFor = m)),
+            _section('보여 주는 시간', _minuteChips(_showChoices, _showFor, (s) => setState(() => _showFor = s), seconds: true),
                 hint: '손님이 [확인]을 누르거나 이 시간이 지나면 닫혀요.'),
           ],
         )),
@@ -463,8 +464,11 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
           padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 12),
           decoration: BoxDecoration(color: const Color(0xFF5A5A5A), borderRadius: BorderRadius.circular(16)),
           child: Center(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
+            // 229차: 미리보기를 왼쪽에 크게 — 칸이 넓으면 패드 창보다 1.4배까지 키워 보여 줌(줄바꿈은 패드와 같음)
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: (PadNoticeText.width + 72) * 1.4),
+              child: FittedBox(
+              fit: BoxFit.contain,
               child: MediaQuery(
                 data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(kGuestTextScale)),
                 child: Container(
@@ -542,7 +546,7 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
                   ),
                 ),
               ),
-            ),
+            )),
           ),
         ),
         const SizedBox(height: 8),
@@ -640,10 +644,11 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
                   padding: pad,
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
+                    // 229차: 미리보기 왼쪽(크게) · 설정 오른쪽 (사용자 2026-12-02)
                     children: [
-                      Expanded(child: _settings(roomCount)),
+                      Expanded(flex: 6, child: _card(_preview())),
                       const SizedBox(width: 24),
-                      SizedBox(width: (c.maxWidth * 0.48).clamp(380.0, 640.0), child: _card(_preview())),
+                      Expanded(flex: 5, child: _settings(roomCount)),
                     ],
                   ),
                 );

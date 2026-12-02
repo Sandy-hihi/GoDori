@@ -25,6 +25,7 @@ import 'package:boardpad/utils/menu_bulk_text.dart';
 import 'package:boardpad/services/option_library.dart';
 import 'admin_option_library_dialog.dart';
 import 'package:boardpad/utils/menu_order.dart';
+import 'package:boardpad/widgets/image_size_hint.dart';
 
 class AdminMenuManageScreen extends StatefulWidget {
   const AdminMenuManageScreen({super.key});
@@ -740,7 +741,10 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                                           )),
                             ),
                           ),
-                          const SizedBox(height: 24),
+                          // 228차: 권장 사진 크기
+                          const SizedBox(height: 6),
+                          const ImageSizeHint(ImageSizes.menu),
+                          const SizedBox(height: 18),
                           DropdownButtonFormField<String>(
                             initialValue: dialogSelectedCategory,
                             decoration: const InputDecoration(

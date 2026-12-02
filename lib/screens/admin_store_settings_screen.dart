@@ -926,7 +926,7 @@ class _PadTabletVersionsState extends State<_PadTabletVersions> {
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Text(
-                        '${r.room == 0 ? '관리자 패드' : '${r.room}번 방'}  ${r.name}+${r.code}${when(r.at)}',
+                        '${r.room == 0 ? '주문용 패드' : '${r.room}번 방'}  ${r.name}+${r.code}${when(r.at)}',
                         style: TextStyle(
                           color: old.contains(r.room) ? Colors.red.shade800 : Colors.black87,
                           fontWeight: old.contains(r.room) ? FontWeight.w600 : FontWeight.normal,

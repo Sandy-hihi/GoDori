@@ -17,6 +17,7 @@ import 'package:boardpad/widgets/admin_sidebar.dart';
 import 'package:boardpad/widgets/admin_post_board.dart';
 import 'package:boardpad/widgets/home/home_theme.dart' show kOrange;
 import 'package:boardpad/widgets/admin_busy_dialog.dart';
+import 'package:boardpad/widgets/image_size_hint.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/services/store_scope.dart';
 
@@ -135,13 +136,18 @@ class _AdminEventManageScreenState extends State<AdminEventManageScreen> {
                         fontSize: 15,
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    // 228차: 권장 사진 크기
+                    const ImageSizeHint(ImageSizes.post),
+                    const SizedBox(height: 6),
                     GestureDetector(
                       onTap: () async {
                         final picker = ImagePicker();
                         final picked = await picker.pickImage(
                           source: ImageSource.gallery,
                           imageQuality: 80,
+                          // 228차: 휴대폰 원본(4000px 이상)을 그대로 올려 패드에서 늦게 뜨던 것 — 2000px로 줄여 올림
+                          maxWidth: 2000,
+                          maxHeight: 2000,
                         );
                         if (picked != null) {
                           final bytes = await picked.readAsBytes();

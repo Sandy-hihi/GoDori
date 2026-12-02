@@ -34,6 +34,7 @@ class NoticeScreen extends StatelessWidget {
 ///   글이 하나면 화면 폭에 맞춰 크게, 좁은 화면은 예전처럼 카드 목록
 /// 155차: 크게 보기는 스크롤 없이 한 화면에 — 카드가 남은 높이를 꽉 채우고
 ///   사진은 그 안에 통째로(비율 유지), 글은 길면 글자 크기를 줄여서 다 보이게
+/// 228차: 사진을 누르면 전체 화면으로 크게(두 손가락으로 확대·이동) — 이벤트·이용안내 둘 다 (사진 오른쪽 아래 '크게 보기' 표시)
 class PadPostList extends StatefulWidget {
   final String docId;
   final IconData icon;
@@ -232,7 +233,7 @@ class _PostCard extends StatelessWidget {
 
     final textStyle = TextStyle(fontSize: large ? 19 : 17, height: 1.75, color: kBody);
 
-    Widget image({double? maxHeight}) => ClipRRect(
+    Widget rawImage({double? maxHeight}) => ClipRRect(
           borderRadius: BorderRadius.circular(16),
           child: AppNetworkImage(
             imageUrl: content,
@@ -247,6 +248,18 @@ class _PostCard extends StatelessWidget {
               height: 160,
               child: Center(child: Icon(Icons.broken_image_outlined, size: 48, color: kMuted)),
             ),
+          ),
+        );
+
+    // 228차: 누르면 전체 화면
+    Widget image({double? maxHeight}) => GestureDetector(
+          onTap: content.isEmpty ? null : () => showPadImageViewer(context, content),
+          child: Stack(
+            alignment: Alignment.bottomRight,
+            children: [
+              rawImage(maxHeight: maxHeight),
+              const Padding(padding: EdgeInsets.all(10), child: _ZoomBadge()),
+            ],
           ),
         );
 
@@ -300,4 +313,92 @@ class _PostCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 228차: 사진 오른쪽 아래 '크게 보기' 표시
+class _ZoomBadge extends StatelessWidget {
+  const _ZoomBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(20)),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.zoom_out_map_rounded, color: Colors.white, size: 18),
+          SizedBox(width: 6),
+          GuestText('크게 보기', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700)),
+        ],
+      ),
+    );
+  }
+}
+
+/// 228차: 이벤트·이용안내 사진 전체 화면 — 검은 바탕에 통째로, 두 손가락으로 벌려 확대(최대 5배)·끌어서 이동, [닫기]
+/// (PadIdleHome이 30분 뒤 위에 뜬 창을 모두 닫을 때 같이 닫힘)
+Future<void> showPadImageViewer(BuildContext context, String url) {
+  return showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'image',
+    barrierColor: Colors.black.withValues(alpha: 0.92),
+    transitionDuration: const Duration(milliseconds: 180),
+    pageBuilder: (ctx, a1, a2) => SafeArea(
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: InteractiveViewer(
+              minScale: 1,
+              maxScale: 5,
+              child: Center(
+                child: AppNetworkImage(
+                  imageUrl: url,
+                  fit: BoxFit.contain,
+                  filterQuality: FilterQuality.high,
+                  placeholder: (c, u) => const CircularProgressIndicator(color: kOrange),
+                  errorWidget: (c, u, e) => const Icon(Icons.broken_image_outlined, size: 64, color: Colors.white54),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 16,
+            right: 16,
+            child: Material(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(30),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(30),
+                onTap: () => Navigator.of(ctx).pop(),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.close_rounded, color: kInk, size: 24),
+                      SizedBox(width: 6),
+                      GuestText('닫기', style: TextStyle(color: kInk, fontSize: 18, fontWeight: FontWeight.w800)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const Positioned(
+            left: 0,
+            right: 0,
+            bottom: 18,
+            child: IgnorePointer(
+              child: Center(
+                child: GuestText('두 손가락으로 벌리면 더 크게 볼 수 있어요',
+                    style: TextStyle(color: Colors.white70, fontSize: 15, fontWeight: FontWeight.w600)),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }

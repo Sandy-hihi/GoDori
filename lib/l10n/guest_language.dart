@@ -443,8 +443,8 @@ const _muted = Color(0xFF7A7266);
 const _line = Color(0xFFE6E1D7);
 const _langSub = ['Korean', 'English', 'Chinese', 'Japanese'];
 
-String get _currentName =>
-    GuestLanguage.names[GuestLanguage.codes.indexOf(GuestLanguage.instance.code)];
+/// 언어 버튼 문구 — 한국어를 모르는 외국인도 번역 버튼인 줄 알도록 지금 언어와 상관없이 늘 'Language'
+const _buttonLabel = 'Language';
 
 /// 언어 선택 창 — 손님이 어느 언어를 쓰고 있든 알아보게 제목은 여러 언어로 고정
 Future<void> showGuestLanguagePicker(BuildContext context) => showDialog<void>(
@@ -620,7 +620,7 @@ class GuestLanguageButton extends StatelessWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    _currentName,
+                    _buttonLabel,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: fg),
@@ -652,7 +652,7 @@ class GuestLanguageButton extends StatelessWidget {
               children: [
                 const Icon(Icons.translate_rounded, size: 18, color: _ink),
                 const SizedBox(width: 8),
-                Text(_currentName, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _ink)),
+                Text(_buttonLabel, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: _ink)),
                 const SizedBox(width: 2),
                 const Icon(Icons.expand_more_rounded, size: 18, color: _muted),
               ],

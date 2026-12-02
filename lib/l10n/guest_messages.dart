@@ -2183,5 +2183,15 @@ const guestMessages = <String, List<String>> {
     "Orders are paused for a moment. Thank you for waiting!",
     "暂时无法点单。请稍候！",
     "しばらくご注文を承れません。少々お待ちください！"
+  ],
+  "크게 보기": [
+    "View larger",
+    "放大查看",
+    "大きく見る"
+  ],
+  "두 손가락으로 벌리면 더 크게 볼 수 있어요": [
+    "Spread two fingers to zoom in",
+    "用两根手指张开即可放大",
+    "2本の指で広げるともっと大きく見られます"
   ]
 };

@@ -12,6 +12,7 @@ import 'package:boardpad/services/pdf_picker.dart';
 import 'package:boardpad/utils/game_meta.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
+import 'package:boardpad/widgets/image_size_hint.dart';
 
 const Color kAdminNavy = Color(0xFF1E2B3C);
 
@@ -401,6 +402,7 @@ class _GameFormFieldsState extends State<GameFormFields> {
     required bool removed,
     required VoidCallback onPick,
     required VoidCallback onClear,
+    String? hint, // 228차: 권장 사진 크기
   }) {
     final hasUrl = !removed && url != null && url.isNotEmpty;
     Widget preview;
@@ -434,6 +436,7 @@ class _GameFormFieldsState extends State<GameFormFields> {
                   if (bytes != null || hasUrl) TextButton(onPressed: onClear, child: const Text('삭제', style: TextStyle(color: Colors.redAccent))),
                 ],
               ),
+              if (hint != null) ImageSizeHint(hint),
             ],
           ),
         ),
@@ -454,6 +457,7 @@ class _GameFormFieldsState extends State<GameFormFields> {
           ),
         _imageBox(
           label: '게임 사진',
+          hint: ImageSizes.game,
           bytes: f.imageBytes,
           url: f.existingImageUrl,
           removed: f.removeImage,
@@ -585,6 +589,7 @@ class _GameFormFieldsState extends State<GameFormFields> {
         const SizedBox(height: 4),
         _imageBox(
           label: '룰북 이미지 (선택)',
+          hint: ImageSizes.rulebook,
           bytes: f.rulebookBytes,
           url: f.existingRulebookUrl,
           removed: f.removeRulebook,

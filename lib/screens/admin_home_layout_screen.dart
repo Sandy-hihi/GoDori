@@ -27,6 +27,7 @@ import 'admin_menu_manage_screen.dart';
 import 'admin_notice_manage_screen.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/usage_meter.dart';
+import 'package:boardpad/widgets/image_size_hint.dart';
 
 /// 관리자 웹: 손님 패드 홈 화면 꾸미기 (1단계 — 목록으로 편집, 왼쪽은 실제 화면 미리보기)
 class AdminHomeLayoutScreen extends StatefulWidget {
@@ -1547,6 +1548,7 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
               body = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                 // 171차: 카드 사진 바꾸기 (비우면 기본 사진)
                 const Text('카드 사진', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                const ImageSizeHint(ImageSizes.homeCard), // 228차
                 const SizedBox(height: 6),
                 AspectRatio(
                   aspectRatio: 4 / 3,
@@ -1839,6 +1841,7 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
             case 'logo':
               body = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 const Text('로고 사진', style: TextStyle(fontWeight: FontWeight.bold)),
+                const ImageSizeHint(ImageSizes.logo), // 228차
                 const SizedBox(height: 8),
                 Center(
                   child: SizedBox(
@@ -2256,6 +2259,7 @@ class _BannerOptions extends StatelessWidget {
           aspectRatio: 2,
           child: _ImageUploadBox(imageUrl: imageUrl, folder: 'home_banners', onImage: onImage),
         ),
+        const ImageSizeHint(ImageSizes.banner), // 228차
         const SizedBox(height: 12),
         TextField(
           controller: captionController,

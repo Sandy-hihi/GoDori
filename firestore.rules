@@ -192,8 +192,9 @@ service cloud.firestore {
       // ── 158차: 매장 태블릿 앱 버전 (패드가 켜질 때 자기 방 문서만 씀, 관리자 웹 '매장 설정'에서 봄) ──
       match /padTablets/{room} {
         allow read: if isAdmin();
-        allow create, update: if isPad()
-                              && room == string(padRoom())
+        // 229차: 관리자 패드(주문용 패드 — 방 0, 토큰 admin·uid admin-pad.<매장>)도 '0' 문서에 버전을 알림
+        allow create, update: if ((isPad() && room == string(padRoom()))
+                                  || (isAdmin() && room == '0' && request.auth.uid.matches('^admin-pad[.].*')))
                               && request.resource.data.keys().hasOnly(['versionCode', 'versionName', 'updatedAt'])
                               && request.resource.data.versionCode is int
                               && request.resource.data.versionCode > 0
