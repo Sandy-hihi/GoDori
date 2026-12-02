@@ -82,8 +82,8 @@ class _CompanionHubState extends State<CompanionHub> {
       open: () => const InsiderScreen(),
     ),
     'skullKing': _HubGame(
-      desc: const Tr('비드·딴 트릭·보너스만 누르면 라운드 점수와 합계를 자동으로 계산해요', 'Tap bids, tricks and bonuses — round scores and totals are calculated for you',
-          '只需输入叫牌、赢墩和奖励，自动计算每轮得分和总分', 'ビッド・トリック・ボーナスを入れるだけでラウンド点と合計を自動計算'),
+      desc: const Tr('비드·딴 수·보너스를 한 번씩만 누르면 점수 계산 끝, 라운드마다 점수판으로 순위까지', 'One tap each for bids, tricks and bonuses — scores are done, with a scoreboard after every round',
+          '叫牌、赢墩、奖励各点一下就算好分数，每轮结束显示计分板和排名', 'ビッド・獲得数・ボーナスを1回タップするだけで計算、ラウンドごとに得点表と順位'),
       icon: Icons.sailing_outlined,
       color: const Color(0xFF1F4E79),
       open: () => const SkullKingScreen(),
