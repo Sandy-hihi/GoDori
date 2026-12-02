@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:boardpad/widgets/parking_pad.dart';
+import 'package:boardpad/widgets/stock_pad.dart';
 import 'package:boardpad/widgets/tasks_pad.dart';
 
 /// 232차: 매장용 패드(방 0)의 [업무]·[재고]·[주차] 탭 (claude/매장패드-업그레이드-계획.md)
@@ -17,6 +18,7 @@ class AdminPadFeatureTab extends StatelessWidget {
   Widget build(BuildContext context) {
     if (feature == 'parking') return const ParkingPadPanel(); // 233차
     if (feature == 'tasks') return const TasksPadPanel(); // 237차
+    if (feature == 'stock') return const StockPadPanel(); // 239차
     final (icon, title, desc) = switch (feature) {
       'tasks' => (Icons.checklist_rounded, '업무', '지금 타임의 할 일을 보고 [완료]를 누르는 화면이 여기에 생겨요.'),
       'stock' => (Icons.inventory_2_outlined, '재고', '재고 숫자를 넣고, 떨어진 품목을 [재고 부족]으로 알리는 화면이 여기에 생겨요.'),

@@ -13,7 +13,7 @@ import 'package:boardpad/widgets/pad_idle_home.dart';
 /// 관리자가 넣은 유튜브 링크(videoUrl)도 여기서 엶.
 /// - 유튜브 주소만 열림(youtubeInAppAllows) — 로그인(accounts.google.com)·다른 사이트·intent://(유튜브 앱으로 넘기기)는 막음
 /// - 영상 전체 화면 버튼: 안드로이드 WebView의 전체 화면 화면을 새 화면으로 띄움
-/// - 보는 동안 30분 자동 홈 이동 멈춤(PadIdleHome.hold)
+/// - 보는 동안 30분 자동 홈 이동 대신 1시간 안 만지면 홈으로(PadIdleHome.holdLong, 242차)
 
 /// 앱 안에서 열어도 되는 주소인지 (유튜브만)
 bool youtubeInAppAllows(String url) {
@@ -58,7 +58,7 @@ class _YoutubeInAppPageState extends State<YoutubeInAppPage> {
   @override
   void initState() {
     super.initState();
-    PadIdleHome.hold(this);
+    PadIdleHome.holdLong(this); // 242차: 1시간 안 만지면 홈으로
     _web = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.white)

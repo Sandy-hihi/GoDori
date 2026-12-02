@@ -17,6 +17,7 @@ import 'package:boardpad/widgets/pad_notice_sender.dart';
 import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/screens/admin_pad_tabs.dart';
 import 'package:boardpad/widgets/parking_pad.dart';
+import 'package:boardpad/widgets/pad_idle_home.dart';
 
 class AdminOrderScreen extends StatefulWidget {
   const AdminOrderScreen({super.key});
@@ -67,6 +68,19 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
   }
 
   bool get _noticeOpened => _opened.contains('notice'); // 223차: 패드 공지 탭을 한 번이라도 열었는지
+
+  // 238차: 화면에 쓰는 구독은 한 번만 만듦 — 예전엔 build 안에서 .snapshots()를 불러서, 탭을 옮기거나
+  //   새 주문 표시·카테고리 순서로 화면을 다시 그릴 때마다 구독이 새로 생겨 주문 목록이 잠깐 '불러오는 중'
+  //   (깜빡임)이 되고 주문 문서를 처음부터 다시 읽었음(Firestore 읽기 비용도 그만큼)
+  late final Stream<QuerySnapshot> _callsView = StoreScope.col('staff_calls')
+      .where('isAcknowledged', isEqualTo: false)
+      .snapshots()
+      .metered();
+  late final Stream<QuerySnapshot> _ordersView = StoreScope.col('orders')
+      .orderBy('timestamp', descending: true)
+      .snapshots()
+      .metered();
+  late final Stream<OrderFlow> _flowView = OrderFlowService.watch();
   bool _newWhileAway = false; // 223차: 패드 공지 탭에 있는 동안 새 주문·호출이 옴
   final _audioPlayer = AudioPlayer();
   StreamSubscription? _callSubscription;
@@ -120,6 +134,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
         .listen((snapshot) {
       if (_hasNew(snapshot, _seenCalls, _callsReady)) {
         _audioPlayer.play(AssetSource('sounds/ddingdong.mp3'));
+        PadIdleHome.bump(); // 240차: 알림이 울린 뒤 5분은 자동 업데이트 창을 안 띄움
         _markAway();
       }
       if (!snapshot.metadata.isFromCache) _callsReady = true;
@@ -140,6 +155,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
         .listen((snapshot) {
       if (_hasNew(snapshot, _seenOrders, _ordersReady)) {
         _audioPlayer.play(AssetSource(_orderSound));
+        PadIdleHome.bump(); // 240차
         _markAway();
       }
       if (!snapshot.metadata.isFromCache) _ordersReady = true;
@@ -281,7 +297,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
           const SizedBox(width: 8),
           // 지금 매장의 음식 수령 방식 (관리자 웹 '매장 설정'에서 바꿈). 이미 들어온 주문은 주문할 때의 방식대로
           StreamBuilder<OrderFlow>(
-            stream: OrderFlowService.watch(),
+            stream: _flowView, // 238차
             builder: (context, snap) {
               final flow = snap.data;
               if (flow == null) return const SizedBox.shrink();
@@ -315,10 +331,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
         children: [
           // ── 직원 호출 섹션 ──
           StreamBuilder<QuerySnapshot>(
-            stream: StoreScope.col('staff_calls')
-                .where('isAcknowledged', isEqualTo: false)
-                .snapshots()
-                .metered(),
+            stream: _callsView, // 238차
             builder: (context, snapshot) {
               if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
                 return const SizedBox.shrink();
@@ -440,12 +453,9 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
           // ── 주문 목록 섹션 ──
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
-              stream: StoreScope.col('orders')
-                  .orderBy('timestamp', descending: true)
-                  .snapshots()
-                  .metered(),
+              stream: _ordersView, // 238차
               builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
+                if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
                 if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {

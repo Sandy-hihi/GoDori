@@ -43,12 +43,34 @@ object AppUpdater {
         )
     }
 
-    /** APK 받기 + SHA-256 확인 (백그라운드 스레드에서 부를 것) */
+    /** 파일의 SHA-256 (소문자 16진수) */
+    private fun sha256Of(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * APK 받기 + SHA-256 확인 (백그라운드 스레드에서 부를 것)
+     * 240차: 미리 받아 둔 파일(prefetchUpdate)이 같은 SHA-256이면 다시 안 받음. 미리 받기와 설치가 겹치지 않게 synchronized
+     */
+    @Synchronized
     fun download(context: Context, url: String, sha256: String): File {
         require(url.startsWith("https://")) { "https 주소만 받아요" }
         val dir = File(context.cacheDir, DIR).apply { mkdirs() }
         val out = File(dir, FILE)
-        if (out.exists()) out.delete()
+        if (out.exists()) {
+            val same = try { sha256Of(out).equals(sha256.trim(), ignoreCase = true) } catch (e: Exception) { false }
+            if (same) return out
+            out.delete()
+        }
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 60_000

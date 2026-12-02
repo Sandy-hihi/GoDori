@@ -6,8 +6,10 @@ import 'package:boardpad/services/store_scope.dart';
 /// 재고관리 (148차) — 관리자 웹 '재고관리' 탭과 휴대폰 재고 앱(lib/stock/, main_stock.dart)이 같이 씀
 ///
 /// Firestore (매장마다, 보안 규칙은 firestore.rules '재고관리' — 신청한 매장(features.stock)만)
-///   stores/{매장}/stock_items/{id}  = { name, category, unit, order, minQty?, active, memo, createdAt, updatedAt }
+///   stores/{매장}/stock_items/{id}  = { name, category, unit, order, minQty?, active, memo, createdAt, updatedAt,
+///                                       qty?, qtyAt?, qtyBy?, lowAlertDay?, alertOn? }
 ///        사장님이 관리자 웹에서 만들고 고침. 재고 앱은 읽기만
+///        239차: qty(지금 수량)는 서버만 씀(/api/stock/qty — lib/services/stock_live_service.dart), alertOn = 사장님이 켠 '부족 알림'
 ///   stores/{매장}/stock_counts/{id} = { title, status 'open'|'done', counts { 항목ID: 숫자 }, items { 항목ID: {name, category, unit, minQty} },
 ///                                       counter(센 사람 이름), startedBy 'owner'|'staff', startedAt, updatedAt, finishedAt, note, itemCount }
 ///        재고 앱에서 '재고 조사 시작' → 항목마다 숫자를 넣으면 바로 counts.{항목ID}에 저장(인터넷이 끊겨도 휴대폰에 모았다가 올림)
@@ -21,6 +23,10 @@ class StockItem {
   final num? minQty; // 적정 재고(이보다 적으면 '부족') — 없으면 표시 안 함
   final bool active; // false = 숨김(재고 앱에 안 나옴)
   final String memo;
+  final num? qty; // 239차: 지금 수량 (아직 모르면 null)
+  final DateTime? qtyAt;
+  final String qtyBy;
+  final bool alertOn; // 239차: 적정 재고보다 적어지면 사장님 폰 알림
 
   const StockItem({
     required this.id,
@@ -31,7 +37,14 @@ class StockItem {
     this.minQty,
     this.active = true,
     this.memo = '',
+    this.qty,
+    this.qtyAt,
+    this.qtyBy = '',
+    this.alertOn = false,
   });
+
+  /// 239차: 지금 수량이 적정 재고보다 적은지
+  bool get low => qty != null && minQty != null && qty! < minQty!;
 
   factory StockItem.fromMap(String id, Map<String, dynamic> d) => StockItem(
         id: id,
@@ -42,6 +55,10 @@ class StockItem {
         minQty: d['minQty'] is num ? d['minQty'] as num : null,
         active: d['active'] is bool ? d['active'] as bool : true,
         memo: (d['memo'] ?? '').toString(),
+        qty: d['qty'] is num ? d['qty'] as num : null,
+        qtyAt: d['qtyAt'] is Timestamp ? (d['qtyAt'] as Timestamp).toDate() : null,
+        qtyBy: (d['qtyBy'] ?? '').toString(),
+        alertOn: d['alertOn'] == true,
       );
 
   /// 조사 기록(stock_counts.items)에 남길 모양
@@ -273,6 +290,10 @@ class StockService {
         final list = sortStockItems(s.docs.map((d) => StockItem.fromMap(d.id, d.data())));
         return activeOnly ? list.where((e) => e.active).toList() : list;
       });
+
+  /// 239차: 품목 하나 (재고 상세 화면 — 문서 하나만 읽음)
+  static Stream<StockItem?> watchItem(String id) =>
+      _items.doc(id).snapshots().map((d) => d.exists ? StockItem.fromMap(d.id, d.data()!) : null);
 
   static Future<List<StockItem>> loadItems({bool activeOnly = false}) async {
     final s = await _items.get();

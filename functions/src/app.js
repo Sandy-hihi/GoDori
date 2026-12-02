@@ -149,6 +149,7 @@ function clientIp(headers) {
 // p6sync:           월 정액권 앱 → 고도리 게임 맞추기 (src/p6-sync.js createP6SyncRoutes, 149차). 없으면 /api/p6/* 는 503
 // gameInfo:         게임 영어 이름·자세한 설명(AI 요약)·설명 번역 (src/game-info.js, 159차). 없으면 /api/games/* 는 503
 // ownerPush:        사장님 휴대폰 알림 + 주차 답하기 (src/owner-push.js, 233차). 없으면 /api/owner/*·/api/parking/* 는 503
+// stockLive:        재고 지금 수량 바꾸기·재고 부족 신고 (src/stock-live.js, 239차). 없으면 /api/stock/* 는 503
 // popular:          인기 보드게임 순위 다시 계산 (src/popular.js createPopularRoutes, 197차). 없으면 /api/popular/* 는 503
 function createHandler({
   bgg, stores, getLegacySecrets = async () => ({}), verifyIdToken, createToken, attempts, video = null,
@@ -156,6 +157,7 @@ function createHandler({
   translate = null, deleteStoreFiles = async () => ({}), orders = null, p6sync = null, gameInfo = null, popular = null,
   suggestions = null, // 221차: 건의함
   ownerPush = null, // 233차: 사장님 휴대폰 알림 + 주차 답하기
+  stockLive = null, // 239차: 재고 지금 수량·부족 신고
 }) {
   const limit = createLimiter(now);
 
@@ -809,6 +811,12 @@ function createHandler({
       if (path.startsWith('/api/suggest/')) {
         if (!suggestions) throw httpError(503, 'NO_SUGGEST', '건의함이 서버에 연결되지 않았어요.');
         return reply(200, await suggestions.route(req, path, { requireAdmin, rate }));
+      }
+      // 239차: 재고 지금 수량 바꾸기·재고 부족 신고 (src/stock-live.js)
+      if (path === '/api/stock/qty' || path === '/api/stock/report') {
+        if (!stockLive) throw httpError(503, 'NO_STOCK_LIVE', '재고 수량 기능이 서버에 연결되지 않았어요.');
+        const features = async (s) => ((await stores.getAccount(s)) || {}).features || null;
+        return reply(200, await stockLive.route(req, path, { requireStoreUser, rate, features }));
       }
       // 233차: 사장님 휴대폰 알림 등록 + 주차 답하기 (src/owner-push.js)
       if (path.startsWith('/api/owner/') || path.startsWith('/api/parking/')) {

@@ -76,8 +76,9 @@ function statusError(status) {
 const FEATURE_DEFAULTS = {
   adminDashboard: true, tossPos: false, stock: false, p6Sync: false, // p6Sync = 월 정액권 앱 게임 연동(149차, 운영자만)
   tasks: false, parking: false, useTasks: false, useStock: true, useParking: false, // 232차
+  autoUpdate: false, // 240차: 태블릿 앱 새 버전을 빈 시간에 설치 창으로 (사장님이 켬, 기본 꺼짐)
 };
-const OWNER_FEATURES = ['adminDashboard', 'useTasks', 'useStock', 'useParking']; // 사장님(관리자)이 직접 바꿀 수 있는 것
+const OWNER_FEATURES = ['adminDashboard', 'useTasks', 'useStock', 'useParking', 'autoUpdate']; // 사장님(관리자)이 직접 바꿀 수 있는 것
 const OPS_ONLY_MESSAGES = {
   tossPos: '토스 POS 연동은 운영자에게 요청해 주세요.',
   stock: '재고관리는 운영자에게 신청해 주세요.',

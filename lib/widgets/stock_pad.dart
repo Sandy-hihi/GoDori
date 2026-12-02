@@ -1,0 +1,365 @@
+import 'package:flutter/material.dart';
+
+import 'package:boardpad/services/stock_live_service.dart';
+import 'package:boardpad/services/stock_service.dart';
+import 'package:boardpad/widgets/stock_board.dart';
+
+/// 239차 매장용 패드(방 0) [재고] 탭 — 위: [재고 | 유통기한 n] 고르기 + [재고 부족 신고]
+///   재고 = StockBoard(토스 재고관리처럼 목록 + 상세·입출고 기록·[수량 조정])
+///   유통기한 = ExpiryBoard(업무 '유통기한 입력'으로 소분한 것 + 직접 추가, D-day, [다 씀]·[버림])
+///   [재고 부족 신고] = 품목 고르기(또는 글) → 사장님 휴대폰 알림(품목과 상관없이 항상)
+/// 직원용 — 한국어만
+const _navy = Color(0xFF1E2B3C);
+const _red = Color(0xFFD64545);
+const _orange = Color(0xFFE67E22);
+
+class StockPadPanel extends StatefulWidget {
+  const StockPadPanel({super.key});
+
+  @override
+  State<StockPadPanel> createState() => _StockPadPanelState();
+}
+
+class _StockPadPanelState extends State<StockPadPanel> {
+  late final Stream<List<Expiry>> _expiries = StockLiveService.watchActiveExpiries();
+  String _view = 'stock';
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: const Color(0xFFF4F6F8),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: StreamBuilder<List<Expiry>>(
+          stream: _expiries,
+          builder: (context, snap) {
+            final exp = snap.data ?? const <Expiry>[];
+            final now = DateTime.now();
+            final soon = exp.where((e) => (e.daysLeft(now) ?? 99) <= 1).length;
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                SegmentedButton<String>(
+                  segments: [
+                    const ButtonSegment(value: 'stock', icon: Icon(Icons.inventory_2_outlined), label: Text('재고', style: TextStyle(fontSize: 16))),
+                    ButtonSegment(
+                      value: 'expiry',
+                      icon: Icon(Icons.event_outlined, color: soon > 0 ? _red : null),
+                      label: Text('유통기한 ${exp.length}', style: TextStyle(fontSize: 16, color: soon > 0 ? _red : null)),
+                    ),
+                  ],
+                  selected: {_view},
+                  showSelectedIcon: false,
+                  onSelectionChanged: (v) => setState(() => _view = v.first),
+                ),
+                const Spacer(),
+                FilledButton.icon(
+                  onPressed: () => showStockReportDialog(context),
+                  style: FilledButton.styleFrom(backgroundColor: _orange, minimumSize: const Size(180, 50)),
+                  icon: const Icon(Icons.report_outlined),
+                  label: const Text('재고 부족 신고', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                ),
+              ]),
+              const SizedBox(height: 14),
+              Expanded(child: _view == 'stock' ? const StockBoard() : ExpiryBoard(list: exp, loading: !snap.hasData)),
+            ]);
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// 유통기한 목록 (보관 중) — 날짜 빠른 순, 지남·오늘·내일 빨강, 2~3일 주황
+class ExpiryBoard extends StatelessWidget {
+  const ExpiryBoard({super.key, required this.list, this.loading = false, this.by = ''});
+  final List<Expiry> list;
+  final bool loading;
+  final String by;
+
+  Future<void> _finish(BuildContext context, Expiry e, String status) async {
+    try {
+      await StockLiveService.finishExpiry(e.id, status, by: by.isEmpty ? '매장 패드' : by);
+    } catch (err) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('바꾸지 못했어요: $err')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        const Expanded(
+          child: Text('업무에서 소분하며 적은 유통기한이 여기에 모여요. 다 쓰거나 버리면 눌러 주세요.',
+              style: TextStyle(color: Colors.black54)),
+        ),
+        OutlinedButton.icon(
+          onPressed: () => showDialog<void>(context: context, builder: (_) => _ExpiryAddDialog(by: by)),
+          icon: const Icon(Icons.add),
+          label: const Text('유통기한 추가'),
+        ),
+      ]),
+      const SizedBox(height: 10),
+      Expanded(
+        child: loading
+            ? const Center(child: CircularProgressIndicator())
+            : list.isEmpty
+                ? const Center(child: Text('보관 중인 소분 품목이 없어요.', style: TextStyle(color: Colors.black45, fontSize: 16)))
+                : ListView.separated(
+                    itemCount: list.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (context, i) {
+                      final e = list[i];
+                      final d = e.daysLeft(now);
+                      final color = d == null
+                          ? Colors.black45
+                          : d <= 1
+                              ? _red
+                              : d <= 3
+                                  ? _orange
+                                  : Colors.black54;
+                      return Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: d != null && d <= 1 ? const Color(0xFFF5C2C2) : Colors.transparent),
+                        ),
+                        child: Row(children: [
+                          Container(
+                            width: 84,
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(8)),
+                            child: Text(Expiry.dayLabel(d),
+                                textAlign: TextAlign.center, style: TextStyle(color: color, fontWeight: FontWeight.bold)),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text('${e.name}${e.qty.isEmpty ? '' : ' ${e.qty}'}',
+                                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                              Text(
+                                '유통기한 ${e.expiresShort}'
+                                '${e.by.isEmpty ? '' : ' · ${e.by}'}${e.source == 'task' ? ' · 업무' : ''}',
+                                style: const TextStyle(color: Colors.black54),
+                              ),
+                            ]),
+                          ),
+                          TextButton(onPressed: () => _finish(context, e, 'used'), child: const Text('다 씀')),
+                          TextButton(
+                            onPressed: () => _finish(context, e, 'discarded'),
+                            child: const Text('버림', style: TextStyle(color: _red)),
+                          ),
+                        ]),
+                      );
+                    },
+                  ),
+      ),
+    ]);
+  }
+}
+
+class _ExpiryAddDialog extends StatefulWidget {
+  const _ExpiryAddDialog({this.by = ''});
+  final String by;
+
+  @override
+  State<_ExpiryAddDialog> createState() => _ExpiryAddDialogState();
+}
+
+class _ExpiryAddDialogState extends State<_ExpiryAddDialog> {
+  final _name = TextEditingController();
+  final _qty = TextEditingController();
+  final _who = TextEditingController();
+  DateTime? _date;
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _save() async {
+    if (_name.text.trim().isEmpty || _date == null) return setState(() => _error = '품목 이름과 유통기한을 넣어 주세요.');
+    setState(() => _busy = true);
+    final d = _date!;
+    try {
+      await StockLiveService.addExpiry(
+        name: _name.text,
+        qty: _qty.text,
+        expires: '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}',
+        by: _who.text.trim().isNotEmpty ? _who.text : (widget.by.isEmpty ? '매장 패드' : widget.by),
+      );
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = '저장하지 못했어요: $e';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('유통기한 추가', style: TextStyle(fontWeight: FontWeight.bold)),
+      content: SizedBox(
+        width: 420,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          TextField(controller: _name, maxLength: 40, decoration: const InputDecoration(labelText: '품목', border: OutlineInputBorder())),
+          TextField(controller: _qty, maxLength: 20, decoration: const InputDecoration(labelText: '개수 (선택)', hintText: '예: 2병', border: OutlineInputBorder())),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+            onPressed: () async {
+              final now = DateTime.now();
+              final d = await showDatePicker(
+                context: context,
+                firstDate: now.subtract(const Duration(days: 30)),
+                lastDate: now.add(const Duration(days: 730)),
+                initialDate: _date ?? now.add(const Duration(days: 3)),
+                helpText: '유통기한',
+              );
+              if (d != null) setState(() => _date = d);
+            },
+            icon: const Icon(Icons.event),
+            label: Text(_date == null ? '유통기한 고르기' : '유통기한 ${_date!.month}/${_date!.day}'),
+          ),
+          const SizedBox(height: 12),
+          TextField(controller: _who, maxLength: 20, decoration: const InputDecoration(labelText: '한 사람 (선택)', border: OutlineInputBorder())),
+          if (_error != null) Text(_error!, style: const TextStyle(color: _red)),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: _busy ? null : () => Navigator.pop(context), child: const Text('닫기')),
+        FilledButton(
+          onPressed: _busy ? null : _save,
+          style: FilledButton.styleFrom(backgroundColor: _navy),
+          child: const Text('추가'),
+        ),
+      ],
+    );
+  }
+}
+
+/// [재고 부족 신고] — 품목 고르기(검색) 또는 글 + 이름(선택) → 사장님 폰 알림. 매장 패드·재고 앱이 같이 씀
+Future<void> showStockReportDialog(BuildContext context, {String by = ''}) async {
+  final msg = await showDialog<String>(context: context, builder: (_) => _StockReportDialog(by: by));
+  if (msg != null && context.mounted) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+}
+
+class _StockReportDialog extends StatefulWidget {
+  const _StockReportDialog({this.by = ''});
+  final String by;
+
+  @override
+  State<_StockReportDialog> createState() => _StockReportDialogState();
+}
+
+class _StockReportDialogState extends State<_StockReportDialog> {
+  late final Future<List<StockItem>> _items = StockService.loadItems(activeOnly: true);
+  final _search = TextEditingController();
+  final _text = TextEditingController();
+  final _who = TextEditingController();
+  StockItem? _picked;
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _send() async {
+    if (_picked == null && _text.text.trim().isEmpty) {
+      return setState(() => _error = '품목을 고르거나 무엇이 떨어졌는지 써 주세요.');
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final pushed = await StockLiveService.report(
+        itemId: _picked?.id,
+        text: _text.text,
+        by: _who.text.trim().isNotEmpty ? _who.text : widget.by,
+      );
+      if (!mounted) return;
+      Navigator.pop(context, pushed > 0 ? '사장님 휴대폰으로 알렸어요.' : '신고를 저장했어요. (사장님 휴대폰 앱이 아직 연결되지 않았어요)');
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = '$e';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('재고 부족 신고', style: TextStyle(fontWeight: FontWeight.bold)),
+      content: SizedBox(
+        width: 480,
+        height: 520,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          const Text('떨어진 품목을 고르거나 직접 써 주세요. 사장님 휴대폰으로 바로 알려요.', style: TextStyle(color: Colors.black54)),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _search,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: '품목 찾기', isDense: true, border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 6),
+          Expanded(
+            child: FutureBuilder<List<StockItem>>(
+              future: _items,
+              builder: (context, snap) {
+                if (snap.hasError) return const Center(child: Text('품목 목록을 못 읽었어요 — 아래에 직접 써 주세요.'));
+                if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+                final q = _search.text.trim().toLowerCase();
+                final list = snap.data!.where((e) => q.isEmpty || e.name.toLowerCase().contains(q)).toList();
+                return ListView.builder(
+                  itemCount: list.length,
+                  itemBuilder: (context, i) {
+                    final e = list[i];
+                    final sel = _picked?.id == e.id;
+                    return ListTile(
+                      dense: true,
+                      selected: sel,
+                      selectedTileColor: const Color(0xFFFFF1E0),
+                      leading: Icon(sel ? Icons.check_circle : Icons.circle_outlined, color: sel ? _orange : Colors.black26),
+                      title: Text(e.name),
+                      subtitle: Text('${e.categoryLabel} · 지금 ${stockNum(e.qty)}${e.qty == null ? '' : e.unit}'),
+                      onTap: _busy ? null : () => setState(() => _picked = sel ? null : e),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 6),
+          TextField(
+            controller: _text,
+            enabled: !_busy,
+            maxLength: 100,
+            decoration: const InputDecoration(labelText: '내용 (선택)', hintText: '예: 빨대 다 떨어짐, 내일까지 필요', border: OutlineInputBorder(), isDense: true),
+          ),
+          TextField(
+            controller: _who,
+            enabled: !_busy,
+            maxLength: 20,
+            decoration: const InputDecoration(labelText: '이름 (선택)', border: OutlineInputBorder(), isDense: true),
+          ),
+          if (_error != null) Text(_error!, style: const TextStyle(color: _red)),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: _busy ? null : () => Navigator.pop(context), child: const Text('닫기')),
+        FilledButton.icon(
+          onPressed: _busy ? null : _send,
+          style: FilledButton.styleFrom(backgroundColor: _orange, minimumSize: const Size(140, 48)),
+          icon: _busy
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+              : const Icon(Icons.send),
+          label: const Text('사장님께 알리기'),
+        ),
+      ],
+    );
+  }
+}

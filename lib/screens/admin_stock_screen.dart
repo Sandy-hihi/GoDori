@@ -8,12 +8,16 @@ import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/widgets/admin_busy_dialog.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_dialog_width.dart';
+import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
+import 'package:boardpad/widgets/stock_admin_extra.dart';
+import 'package:boardpad/widgets/stock_board.dart';
 
 /// 관리자 웹 '재고관리' (148차) — 재고관리를 신청한 매장(features.stock, 운영자가 켬)만 사이드바에 보임
 ///  - [조사 결과]: 직원이 휴대폰 재고 앱에서 센 숫자 (진행 중인 조사는 실시간), 직전 조사와 차이, 적정 재고보다 적으면 '부족'
 ///  - [재고 항목]: 재고 앱에 나올 항목 만들기·고치기·순서·숨기기, '한꺼번에 추가'
 /// 데이터·계산은 lib/services/stock_service.dart, 재고 앱은 lib/stock/stock_app.dart (main_stock.dart)
+/// 241차: 화면 모양 개선 — 공통 머리·알약 탭(admin_page.dart, '지금 재고'에 부족 품목 수 빨간 숫자), 카드 테두리·그림자, 빈 화면·꺼짐 안내 통일
 class AdminStockScreen extends StatefulWidget {
   const AdminStockScreen({super.key});
 
@@ -34,7 +38,7 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
   List<StockItem>? _items;
   List<StockCount>? _counts;
   String? _error;
-  int _tab = 0; // 0 조사 결과, 1 재고 항목
+  int _tab = 2; // 0 조사 결과, 1 재고 항목, 2 지금 재고(239차 — 처음 화면), 3 신고·유통기한(239차), 4 기록(239차)
   String? _selectedId; // 고른 조사 (없으면 가장 최근)
   String _filter = 'all'; // all | low | empty
 
@@ -81,13 +85,13 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
   Widget build(BuildContext context) {
     final narrow = MediaQuery.sizeOf(context).width < 700;
     return Scaffold(
-      backgroundColor: const Color(0xFFF4F6F8),
+      backgroundColor: kAdminPageBg,
       body: Row(
         children: [
           AdminSidebar(currentScreen: 'stock', onNavigate: (s) => AdminSidebar.go(context, s)),
           Expanded(
             child: Padding(
-              padding: EdgeInsets.all(narrow ? 16.0 : 32.0),
+              padding: adminPagePadding(context),
               child: _body(narrow),
             ),
           ),
@@ -102,23 +106,27 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Wrap(
-          spacing: 16,
-          runSpacing: 12,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text('재고관리', style: TextStyle(fontSize: narrow ? 24 : 32, fontWeight: FontWeight.bold)),
-            SegmentedButton<int>(
-              segments: const [
-                ButtonSegment(value: 0, icon: Icon(Icons.receipt_long_outlined), label: Text('조사 결과')),
-                ButtonSegment(value: 1, icon: Icon(Icons.inventory_2_outlined), label: Text('재고 항목')),
-              ],
-              selected: {_tab},
-              showSelectedIcon: false,
-              style: SegmentedButton.styleFrom(selectedBackgroundColor: kAdminAccent, selectedForegroundColor: Colors.white),
-              onSelectionChanged: (v) => setState(() => _tab = v.first),
-            ),
-          ],
+        const AdminPageHeader(
+          icon: Icons.inventory_2_rounded,
+          title: '재고관리',
+          subtitle: '지금 수량·입출고 기록을 보고, 직원 재고 조사 결과와 부족 신고·유통기한을 확인해요.',
+        ),
+        const SizedBox(height: 18),
+        // 239차: 토스 재고관리처럼 품목 목록 + 상세(입출고 기록) — 매장 패드 [재고] 탭과 같은 화면
+        // 241차: 알약 탭(업무 분배와 같은 모양) — 순서는 _tabOrder, '지금 재고'에 부족 품목 수
+        Align(
+          alignment: Alignment.centerLeft,
+          child: AdminTabs(
+            tabs: [
+              AdminTab(Icons.inventory_outlined, '지금 재고', count: _lowCount, alert: (_lowCount ?? 0) > 0),
+              AdminTab(Icons.receipt_long_outlined, '조사 결과', count: _counts?.length),
+              AdminTab(Icons.inventory_2_outlined, '재고 항목', count: _items?.length),
+              const AdminTab(Icons.report_outlined, '신고·유통기한'),
+              const AdminTab(Icons.download_rounded, '기록'),
+            ],
+            selected: _tabOrder.indexOf(_tab),
+            onChanged: (i) => setState(() => _tab = _tabOrder[i]),
+          ),
         ),
         const SizedBox(height: 16),
         Expanded(
@@ -126,35 +134,32 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
               ? Center(child: Text(_error!, style: const TextStyle(color: _red)))
               : (_items == null || _counts == null)
                   ? const Center(child: CircularProgressIndicator())
-                  : _tab == 0
-                      ? _resultsTab(narrow)
-                      : _itemsTab(narrow),
+                  : switch (_tab) {
+                      0 => _resultsTab(narrow),
+                      1 => _itemsTab(narrow),
+                      2 => const StockBoard(admin: true), // 239차
+                      3 => const StockReportsAndExpiries(), // 239차
+                      _ => const StockCsvPanel(), // 239차
+                    },
         ),
       ],
     );
   }
 
-  Widget _notApplied() => Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            child: const Padding(
-              padding: EdgeInsets.all(28),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.inventory_2_outlined, size: 48, color: kAdminAccent),
-                SizedBox(height: 12),
-                Text('재고관리가 꺼져 있어요', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                SizedBox(height: 8),
-                Text('직원이 휴대폰으로 창고를 돌며 재고 숫자를 입력하고, 여기서 바로 확인하는 기능이에요.\n'
-                    '신청한 매장은 매장 설정 > 기능 사용에서 켤 수 있어요. 아직 신청하지 않았다면 고도리 운영자에게 신청해 주세요.',
-                    textAlign: TextAlign.center, style: TextStyle(color: Colors.black54, height: 1.5)),
-              ]),
-            ),
-          ),
+  // 241차: 탭 순서(화면에 보이는 순서 → _tab 값)와 부족 품목 수
+  static const _tabOrder = [2, 0, 1, 3, 4];
+  int? get _lowCount => _items?.where((e) => e.active && e.low).length;
+
+  Widget _notApplied() => const Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        AdminPageHeader(icon: Icons.inventory_2_rounded, title: '재고관리'),
+        SizedBox(height: 22),
+        AdminFeatureOff(
+          icon: Icons.inventory_2_outlined,
+          title: '재고관리가 꺼져 있어요',
+          message: '직원이 휴대폰으로 창고를 돌며 재고 숫자를 입력하고, 여기서 바로 확인하는 기능이에요.\n'
+              '신청한 매장은 매장 설정 > 기능 사용에서 켤 수 있어요. 아직 신청하지 않았다면 고도리 운영자에게 신청해 주세요.',
         ),
-      );
+      ]);
 
   // ───────────────────────── 조사 결과 ─────────────────────────
 
@@ -193,8 +198,11 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
       SizedBox(
         width: 300,
         child: Card(
+          // 241차: 테두리 카드 (ListTile 선택 색이 보이게 Card(Material) 그대로)
           elevation: 0,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          color: Colors.white,
+          clipBehavior: Clip.antiAlias,
+          shape: AdminPanel.cardShape,
           child: ListView(
             padding: const EdgeInsets.symmetric(vertical: 8),
             children: [
@@ -276,9 +284,8 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
       groups.putIfAbsent(r.category, () => []).add(r);
     }
 
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    return Container(
+      decoration: AdminPanel.decoration(), // 241차
       child: Padding(
         padding: EdgeInsets.all(narrow ? 14 : 22),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -446,23 +453,14 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
     );
   }
 
+  // 241차: 공통 빈 화면 모양
   Widget _emptyCard(IconData icon, String title, String message, {Widget? action}) => Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            child: Padding(
-              padding: const EdgeInsets.all(28),
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Icon(icon, size: 44, color: kAdminAccent),
-                const SizedBox(height: 12),
-                Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                Text(message, textAlign: TextAlign.center, style: const TextStyle(color: Colors.black54, height: 1.5)),
-                if (action != null) ...[const SizedBox(height: 12), action],
-              ]),
-            ),
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: AdminPanel(
+            margin: EdgeInsets.zero,
+            padding: const EdgeInsets.all(12),
+            child: AdminEmpty(icon: icon, title: title, message: message, action: action),
           ),
         ),
       );
@@ -490,15 +488,23 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
       else
         for (final g in groups)
           Card(
+            // 241차: 테두리 카드 (ListTile이 그려지게 Card(Material) 그대로)
             elevation: 0,
+            color: Colors.white,
             margin: const EdgeInsets.only(bottom: 12),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            shape: AdminPanel.cardShape,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                  child: Text('${g.key}  ${g.value.length}개', style: const TextStyle(fontWeight: FontWeight.bold, color: kAdminAccent)),
+                  child: Row(children: [
+                    const Icon(Icons.folder_outlined, size: 18, color: kAdminAccent),
+                    const SizedBox(width: 6),
+                    Text(g.key, style: const TextStyle(fontWeight: FontWeight.w800, color: kAdminAccent)),
+                    const SizedBox(width: 8),
+                    AdminBadge('${g.value.length}개', color: kAdminMuted),
+                  ]),
                 ),
                 for (var i = 0; i < g.value.length; i++) _itemRow(g.value, i, narrow),
               ]),

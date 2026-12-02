@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/file_download.dart';
+import 'package:boardpad/services/stock_service.dart';
 import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/task_service.dart';
 import 'package:boardpad/utils/csv_export.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
+import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
 
 /// 237차 관리자 웹 '업무 분배' (claude/매장패드-업그레이드-계획.md 3단계)
@@ -16,6 +18,8 @@ import 'package:boardpad/widgets/admin_sidebar.dart';
 ///   [알바 이름] 매장 패드에서 [완료] 때 고르는 이름
 ///   [기록] 기간을 골라 CSV
 /// 운영자 허용 && 사장님 사용(StoreFeatures.tasksOn)일 때만 사이드바에 보임
+/// 241차: 화면 모양 개선 — 공통 머리·알약 탭(admin_page.dart), 현황에 날짜 칸·요약 4칸·타임별 진행 막대·끝낸 일 초록 줄(한 사람 동그라미),
+///   타임·할 일에 요일·시간·완료 유형 색 표시, 알바 이름 동그라미
 class AdminTasksScreen extends StatefulWidget {
   const AdminTasksScreen({super.key});
 
@@ -101,11 +105,12 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
       ? '--:--'
       : '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
+  // 241차: 카드 = 공통 흰 카드 모양(admin_page.dart — 옅은 테두리·그림자)
   Widget _card({required Widget child, EdgeInsets padding = const EdgeInsets.all(22)}) => Container(
         width: double.infinity,
         margin: const EdgeInsets.only(bottom: 14),
         padding: padding,
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+        decoration: AdminPanel.decoration(),
         child: child,
       );
 
@@ -118,44 +123,95 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
     final wd = _day.weekday;
     final todays = shifts.where((s) => s.days.contains(wd)).toList();
     final shown = todays.isEmpty ? shifts : todays;
+    final isToday = _day == _todayKst();
     return StreamBuilder<List<TaskLog>>(
       stream: _logsFor(date),
       builder: (context, snap) {
         final logs = snap.data ?? const <TaskLog>[];
-        return ListView(padding: const EdgeInsets.only(top: 16), children: [
-          Row(children: [
-            IconButton(
-              onPressed: () => setState(() => _day = _day.subtract(const Duration(days: 1))),
-              icon: const Icon(Icons.chevron_left),
-            ),
-            TextButton.icon(
-              onPressed: () async {
-                final d = await showDatePicker(
-                  context: context,
-                  firstDate: DateTime(2026, 1, 1),
-                  lastDate: DateTime.now().add(const Duration(days: 1)),
-                  initialDate: DateTime(_day.year, _day.month, _day.day),
-                );
-                if (d != null) setState(() => _day = DateTime.utc(d.year, d.month, d.day));
-              },
-              icon: const Icon(Icons.event),
-              label: Text('${_day.month}월 ${_day.day}일 (${TaskShift.dayNames[wd - 1]})',
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            ),
-            IconButton(
-              onPressed: _day.isBefore(_todayKst()) ? () => setState(() => _day = _day.add(const Duration(days: 1))) : null,
-              icon: const Icon(Icons.chevron_right),
-            ),
-            if (_day != _todayKst()) TextButton(onPressed: () => setState(() => _day = _todayKst()), child: const Text('오늘')),
-          ]),
-          const SizedBox(height: 8),
+        // 241차: 고른 날 요약 (보이는 타임 기준)
+        var total = 0, done = 0;
+        for (final s in shown) {
+          final d = TaskService.latestDone(logs, s.id);
+          total += s.tasks.length;
+          done += s.tasks.where((t) => d.containsKey(t.id)).length;
+        }
+        final people = {for (final l in logs) if (l.doneBy.isNotEmpty) l.doneBy};
+        return ListView(padding: const EdgeInsets.only(top: 16, bottom: 24), children: [
+          // 날짜 고르기
+          _card(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(children: [
+              IconButton(
+                tooltip: '전날',
+                onPressed: () => setState(() => _day = _day.subtract(const Duration(days: 1))),
+                icon: const Icon(Icons.chevron_left_rounded),
+              ),
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () async {
+                    final d = await showDatePicker(
+                      context: context,
+                      firstDate: DateTime(2026, 1, 1),
+                      lastDate: DateTime.now().add(const Duration(days: 1)),
+                      initialDate: DateTime(_day.year, _day.month, _day.day),
+                    );
+                    if (d != null) setState(() => _day = DateTime.utc(d.year, d.month, d.day));
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      const Icon(Icons.event_rounded, size: 20, color: kAdminAccent),
+                      const SizedBox(width: 8),
+                      Text('${_day.month}월 ${_day.day}일 (${TaskShift.dayNames[wd - 1]})',
+                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: kAdminAccent)),
+                      if (isToday) ...[const SizedBox(width: 8), const AdminBadge('오늘', color: kAdminInfo)],
+                    ]),
+                  ),
+                ),
+              ),
+              if (!isToday)
+                TextButton(onPressed: () => setState(() => _day = _todayKst()), child: const Text('오늘로')),
+              IconButton(
+                tooltip: '다음 날',
+                onPressed: _day.isBefore(_todayKst()) ? () => setState(() => _day = _day.add(const Duration(days: 1))) : null,
+                icon: const Icon(Icons.chevron_right_rounded),
+              ),
+            ]),
+          ),
           if (shifts.isEmpty)
-            _card(child: const Text('아직 타임이 없어요. [타임·할 일] 탭에서 만들어 주세요.', style: TextStyle(color: Colors.black54)))
+            _card(
+              child: AdminEmpty(
+                icon: Icons.schedule_rounded,
+                title: '아직 타임이 없어요',
+                message: '[타임·할 일]에서 알바 타임(예: 주말 오픈)과 그 타임의 할 일을 만들어 주세요.',
+                action: OutlinedButton.icon(
+                  onPressed: () => setState(() => _tab = 1),
+                  icon: const Icon(Icons.add),
+                  label: const Text('타임 만들러 가기'),
+                ),
+              ),
+            )
           else ...[
+            AdminStatRow(stats: [
+              AdminStat(icon: Icons.task_alt_rounded, label: '끝낸 일', value: '$done / $total', color: kAdminOk),
+              AdminStat(
+                icon: Icons.pending_actions_rounded,
+                label: '남은 일',
+                value: '${total - done}개',
+                color: total - done > 0 ? kAdminWarn : kAdminMuted,
+              ),
+              AdminStat(
+                icon: Icons.percent_rounded,
+                label: '진행률',
+                value: total == 0 ? '-' : '${(done * 100 / total).round()}%',
+              ),
+              AdminStat(icon: Icons.people_alt_outlined, label: '한 사람', value: '${people.length}명', color: kAdminInfo),
+            ]),
             if (todays.isEmpty)
               const Padding(
-                padding: EdgeInsets.only(bottom: 8),
-                child: Text('이 요일에 정해진 타임이 없어서 모든 타임을 보여 줘요.', style: TextStyle(color: Colors.black45)),
+                padding: EdgeInsets.only(bottom: 10),
+                child: AdminBadge('이 요일에 정해진 타임이 없어서 모든 타임을 보여 줘요.', color: kAdminMuted, icon: Icons.info_outline),
               ),
             for (final s in shown) _shiftBoard(s, logs),
           ],
@@ -168,38 +224,79 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
     final done = TaskService.latestDone(logs, s.id);
     final count = s.tasks.where((t) => done.containsKey(t.id)).length;
     final all = count == s.tasks.length && count > 0;
+    final ratio = s.tasks.isEmpty ? 0.0 : count / s.tasks.length;
     return _card(
+      padding: const EdgeInsets.fromLTRB(22, 18, 22, 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Expanded(
-            child: Text('${s.name}  ·  ${s.daysText} ${s.start}~${s.end}',
-                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-          ),
-          Text('$count / ${s.tasks.length}',
-              style: TextStyle(fontWeight: FontWeight.bold, color: all ? const Color(0xFF2E7D4F) : Colors.black54)),
-        ]),
-        const SizedBox(height: 8),
-        if (s.tasks.isEmpty) const Text('할 일 없음', style: TextStyle(color: Colors.black38)),
-        for (final t in s.tasks)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 5),
-            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Icon(done.containsKey(t.id) ? Icons.check_circle : Icons.radio_button_unchecked,
-                  size: 20, color: done.containsKey(t.id) ? const Color(0xFF2E7D4F) : Colors.black26),
-              const SizedBox(width: 10),
-              Expanded(child: Text(t.title)),
-              if (done[t.id] != null)
-                Flexible(
-                  child: Text(
-                    '${done[t.id]!.doneBy} ${_hm(done[t.id]!.doneAt)}${done[t.id]!.summary.isEmpty ? '' : ' · ${done[t.id]!.summary}'}',
-                    textAlign: TextAlign.right,
-                    style: const TextStyle(color: Colors.black54, fontSize: 13),
-                  ),
-                )
-              else
-                const Text('남음', style: TextStyle(color: Colors.black38, fontSize: 13)),
+            child: Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text(s.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: kAdminAccent)),
+              AdminBadge('${s.daysText} ${s.start}~${s.end}', color: kAdminMuted, icon: Icons.schedule_rounded),
             ]),
           ),
+          all
+              ? const AdminBadge('모두 끝', color: kAdminOk, icon: Icons.check_circle_rounded, solid: true)
+              : Text('$count / ${s.tasks.length}',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kAdminAccent)),
+        ]),
+        const SizedBox(height: 10),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: LinearProgressIndicator(
+            value: ratio,
+            minHeight: 8,
+            backgroundColor: const Color(0xFFEDEFF3),
+            color: all ? kAdminOk : kAdminInfo,
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (s.tasks.isEmpty) const Text('할 일 없음', style: TextStyle(color: Colors.black38)),
+        for (final t in s.tasks) _boardRow(t, done[t.id]),
+      ]),
+    );
+  }
+
+  /// 241차: 할 일 한 줄 — 끝낸 일은 연한 초록 바탕 + 한 사람·시각 표시
+  Widget _boardRow(TaskItem t, TaskLog? log) {
+    final ok = log != null;
+    return Container(
+      margin: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: ok ? const Color(0xFFEFF8F2) : const Color(0xFFF8F9FB),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+        Icon(ok ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+            size: 22, color: ok ? kAdminOk : Colors.black26),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(t.title,
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: ok ? Colors.black54 : Colors.black87,
+                )),
+            if (ok && log.summary.isNotEmpty)
+              Text(log.summary, style: const TextStyle(fontSize: 12.5, color: kAdminOk, fontWeight: FontWeight.w600)),
+          ]),
+        ),
+        const SizedBox(width: 10),
+        if (ok)
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            CircleAvatar(
+              radius: 12,
+              backgroundColor: kAdminAccent,
+              child: Text(log.doneBy.isEmpty ? '?' : log.doneBy.characters.first,
+                  style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold)),
+            ),
+            const SizedBox(width: 6),
+            Text('${log.doneBy} · ${_hm(log.doneAt)}',
+                style: const TextStyle(fontSize: 13, color: kAdminMuted, fontWeight: FontWeight.w600)),
+          ])
+        else
+          const AdminBadge('남음', color: kAdminWarn),
       ]),
     );
   }
@@ -225,8 +322,11 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
       const SizedBox(height: 14),
       if (shifts.isEmpty)
         _card(
-          child: const Text('예: 주말 오픈(토·일 11:00~17:00), 주말 마감(토·일 17:00~02:00), 평일 마감(월~금 18:00~01:00)',
-              style: TextStyle(color: Colors.black54)),
+          child: const AdminEmpty(
+            icon: Icons.schedule_rounded,
+            title: '아직 타임이 없어요',
+            message: '예: 주말 오픈(토·일 11:00~17:00), 주말 마감(토·일 17:00~02:00), 평일 마감(월~금 18:00~01:00)',
+          ),
         ),
       for (var i = 0; i < shifts.length; i++) _shiftCard(shifts, i),
     ]);
@@ -235,83 +335,131 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
   Widget _shiftCard(List<TaskShift> shifts, int i) {
     final s = shifts[i];
     return _card(
+      padding: const EdgeInsets.fromLTRB(22, 18, 14, 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(color: kAdminAccentSoft, borderRadius: BorderRadius.circular(12)),
+            child: const Icon(Icons.schedule_rounded, color: kAdminAccent, size: 22),
+          ),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(s.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-              Text('${s.daysText} · ${s.start}~${s.end}${s.overnight ? ' (다음 날까지)' : ''}',
-                  style: const TextStyle(color: Colors.black54)),
+              Text(s.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: kAdminAccent)),
+              const SizedBox(height: 4),
+              Wrap(spacing: 6, runSpacing: 4, children: [
+                AdminBadge(s.daysText, color: kAdminInfo, icon: Icons.calendar_today_rounded),
+                AdminBadge('${s.start}~${s.end}${s.overnight ? ' (다음 날까지)' : ''}', color: kAdminMuted, icon: Icons.access_time_rounded),
+                AdminBadge('할 일 ${s.tasks.length}개', color: kAdminAccent),
+              ]),
             ]),
           ),
           IconButton(
             tooltip: '위로',
             onPressed: i == 0 ? null : () => _swapShift(shifts, i, i - 1),
-            icon: const Icon(Icons.arrow_upward),
+            icon: const Icon(Icons.arrow_upward_rounded),
           ),
           IconButton(
             tooltip: '아래로',
             onPressed: i == shifts.length - 1 ? null : () => _swapShift(shifts, i, i + 1),
-            icon: const Icon(Icons.arrow_downward),
+            icon: const Icon(Icons.arrow_downward_rounded),
           ),
-          TextButton(onPressed: () => _editShift(s, i), child: const Text('타임 수정')),
-          TextButton(
+          OutlinedButton.icon(
+            onPressed: () => _editShift(s, i),
+            icon: const Icon(Icons.edit_outlined, size: 18),
+            label: const Text('타임 수정'),
+          ),
+          IconButton(
+            tooltip: '타임 지우기',
             onPressed: () => _deleteShift(s),
-            child: const Text('삭제', style: TextStyle(color: Colors.redAccent)),
+            icon: const Icon(Icons.delete_outline_rounded, color: kAdminDanger),
           ),
         ]),
-        const Divider(height: 20),
-        if (s.tasks.isEmpty) const Text('할 일이 없어요.', style: TextStyle(color: Colors.black38)),
+        const SizedBox(height: 12),
+        if (s.tasks.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 6),
+            child: Text('할 일이 없어요. 아래 [할 일 추가]를 눌러 주세요.', style: TextStyle(color: Colors.black38)),
+          ),
         for (var j = 0; j < s.tasks.length; j++)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2),
+          Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+            decoration: BoxDecoration(color: const Color(0xFFF8F9FB), borderRadius: BorderRadius.circular(10)),
             child: Row(children: [
-              SizedBox(width: 26, child: Text('${j + 1}', style: const TextStyle(color: Colors.black45))),
+              CircleAvatar(
+                radius: 13,
+                backgroundColor: kAdminAccent,
+                child: Text('${j + 1}', style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.bold)),
+              ),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(s.tasks[j].title, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  Text(
-                    [
-                      TaskKind.names[s.tasks[j].kind] ?? '',
-                      if (s.tasks[j].kind == TaskKind.confirm) '"${s.tasks[j].confirmShown}"',
-                      if (s.tasks[j].kind == TaskKind.number) '"${s.tasks[j].questionShown}" ${s.tasks[j].unit}',
-                      if (s.tasks[j].kind == TaskKind.expiry && s.tasks[j].products.isNotEmpty) s.tasks[j].products.join(', '),
-                      if (s.tasks[j].memo.isNotEmpty) s.tasks[j].memo,
-                    ].join(' · '),
-                    style: const TextStyle(fontSize: 12, color: Colors.black45),
-                  ),
+                  Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    Text(s.tasks[j].title, style: const TextStyle(fontWeight: FontWeight.w700)),
+                    AdminBadge(TaskKind.names[s.tasks[j].kind] ?? '', color: _kindColor(s.tasks[j].kind)),
+                    if (s.tasks[j].linksStock)
+                      AdminBadge('재고 ${s.tasks[j].stockName} ${s.tasks[j].stockMode == 'set' ? '수량으로' : '빼기'}',
+                          color: kAdminOk, icon: Icons.inventory_2_outlined),
+                  ]),
+                  if (_taskDetail(s.tasks[j]).isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(_taskDetail(s.tasks[j]), style: const TextStyle(fontSize: 12.5, color: kAdminMuted)),
+                    ),
                 ]),
               ),
               IconButton(
                 iconSize: 20,
+                tooltip: '위로',
                 onPressed: j == 0 ? null : () => _moveTask(s, j, j - 1),
-                icon: const Icon(Icons.keyboard_arrow_up),
+                icon: const Icon(Icons.keyboard_arrow_up_rounded),
               ),
               IconButton(
                 iconSize: 20,
+                tooltip: '아래로',
                 onPressed: j == s.tasks.length - 1 ? null : () => _moveTask(s, j, j + 1),
-                icon: const Icon(Icons.keyboard_arrow_down),
+                icon: const Icon(Icons.keyboard_arrow_down_rounded),
               ),
-              IconButton(iconSize: 20, onPressed: () => _editTask(s, j), icon: const Icon(Icons.edit_outlined)),
+              IconButton(iconSize: 20, tooltip: '고치기', onPressed: () => _editTask(s, j), icon: const Icon(Icons.edit_outlined)),
               IconButton(
                 iconSize: 20,
+                tooltip: '지우기',
                 onPressed: () => _guard(
                   () => TaskService.saveShift(s.copyWith(tasks: [...s.tasks]..removeAt(j))),
                   '할 일을 지웠어요.',
                 ),
-                icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                icon: const Icon(Icons.delete_outline_rounded, color: kAdminDanger),
               ),
             ]),
           ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         TextButton.icon(
           onPressed: s.tasks.length >= TaskService.maxTasks ? null : () => _editTask(s, null),
-          icon: const Icon(Icons.add),
+          icon: const Icon(Icons.add_circle_outline_rounded),
           label: const Text('할 일 추가'),
         ),
       ]),
     );
   }
+
+  // 241차: 완료 유형마다 색
+  static Color _kindColor(String kind) => switch (kind) {
+        TaskKind.confirm => kAdminInfo,
+        TaskKind.number => const Color(0xFF7B4FC9),
+        TaskKind.expiry => kAdminWarn,
+        _ => kAdminMuted,
+      };
+
+  // 241차: 할 일 아래 작은 설명 (확인 문구·질문·소분 품목·메모)
+  static String _taskDetail(TaskItem t) => [
+        if (t.kind == TaskKind.confirm) '"${t.confirmShown}"',
+        if (t.kind == TaskKind.number) '"${t.questionShown}"${t.unit.isEmpty ? '' : ' (${t.unit})'}',
+        if (t.kind == TaskKind.expiry && t.products.isNotEmpty) t.products.join(', '),
+        if (t.memo.isNotEmpty) t.memo,
+      ].join(' · ');
 
   Future<void> _swapShift(List<TaskShift> shifts, int a, int b) async {
     final list = [...shifts];
@@ -393,11 +541,11 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
     }
 
     return ListView(padding: const EdgeInsets.only(top: 16), children: [
-      _card(
+      AdminPanel(
+        icon: Icons.badge_outlined,
+        title: '알바 이름 ${staff.length}명',
+        subtitle: '매장 패드에서 [완료]를 누를 때 이 이름 중에서 골라요. 누가 했는지 기록에 남아요.',
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('매장 패드에서 [완료]를 누를 때 이 이름 중에서 골라요. 누가 했는지 기록에 남아요.',
-              style: TextStyle(color: Colors.black54)),
-          const SizedBox(height: 14),
           Row(children: [
             Expanded(
               child: TextField(
@@ -416,12 +564,23 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
           ]),
           const SizedBox(height: 8),
           if (staff.isEmpty)
-            const Text('아직 이름이 없어요. 이름이 없으면 패드에서 직접 써요.', style: TextStyle(color: Colors.black38))
+            const AdminEmpty(
+              icon: Icons.badge_outlined,
+              title: '아직 이름이 없어요',
+              message: '이름이 없으면 매장 패드에서 [완료]를 누를 때 직접 써요.',
+            )
           else
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final n in staff)
                 InputChip(
-                  label: Text(n),
+                  // 241차: 이름 첫 글자 동그라미
+                  avatar: CircleAvatar(
+                    backgroundColor: kAdminAccent,
+                    child: Text(n.characters.first, style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold)),
+                  ),
+                  label: Text(n, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  backgroundColor: Colors.white,
+                  side: const BorderSide(color: kAdminBorder),
                   onDeleted: () => _guard(() => TaskService.saveStaff([...staff]..remove(n)), ''),
                 ),
             ]),
@@ -493,13 +652,11 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
           },
         );
     return ListView(padding: const EdgeInsets.only(top: 16), children: [
-      _card(
+      AdminPanel(
+        icon: Icons.download_rounded,
+        title: '업무 기록 내려받기 (CSV)',
+        subtitle: '업무 날짜·타임·할 일·한 사람·완료 시각·입력(숫자·유통기한)·상태(완료/취소). 엑셀·구글 시트에서 열 수 있어요.',
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('업무 기록 내려받기 (CSV)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 4),
-          const Text('업무 날짜·타임·할 일·한 사람·완료 시각·입력(숫자·유통기한)·상태(완료/취소). 엑셀·구글 시트에서 열 수 있어요.',
-              style: TextStyle(color: Colors.black54)),
-          const SizedBox(height: 12),
           Wrap(spacing: 8, runSpacing: 8, children: [
             chip('today', '오늘'),
             chip('7d', '최근 7일'),
@@ -523,62 +680,62 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
     ]);
   }
 
-  Widget _offCard() => _card(
-        child: const Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.checklist_rounded, size: 48, color: kAdminAccent),
-          SizedBox(height: 12),
-          Text('업무 분배가 꺼져 있어요', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-          SizedBox(height: 8),
-          Text('신청한 매장은 매장 설정 > 기능 사용에서 켤 수 있어요. 아직 신청하지 않았다면 고도리 운영자에게 신청해 주세요.',
-              textAlign: TextAlign.center, style: TextStyle(color: Colors.black54, height: 1.5)),
-        ]),
+  Widget _offCard() => const AdminFeatureOff(
+        icon: Icons.checklist_rounded,
+        title: '업무 분배가 꺼져 있어요',
+        message: '신청한 매장은 매장 설정 > 기능 사용에서 켤 수 있어요. 아직 신청하지 않았다면 고도리 운영자에게 신청해 주세요.',
       );
+
+  // 241차: 위 탭 — 밑줄 탭(TabBar) → 재고관리와 같은 알약 탭(AdminTabs)
+  int _tab = 0; // 0 현황 · 1 타임·할 일 · 2 알바 이름 · 3 기록
 
   @override
   Widget build(BuildContext context) {
-    final narrow = MediaQuery.sizeOf(context).width < 700;
     return Scaffold(
-      backgroundColor: const Color(0xFFF4F6F8),
+      backgroundColor: kAdminPageBg,
       body: Row(
         children: [
           AdminSidebar(currentScreen: 'tasks', onNavigate: (s) => AdminSidebar.go(context, s)),
           Expanded(
             child: Padding(
-              padding: EdgeInsets.fromLTRB(narrow ? 16 : 32, narrow ? 16 : 32, narrow ? 16 : 32, 0),
+              padding: adminPagePadding(context, bottom: false),
               child: Align(
                 alignment: Alignment.topLeft,
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 900),
+                  constraints: const BoxConstraints(maxWidth: 960),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('업무 분배', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 4),
-                      const Text('알바 타임마다 할 일을 정하고, 매장 패드에서 누가 언제 했는지 확인해요.',
-                          style: TextStyle(color: Colors.black54)),
-                      const SizedBox(height: 12),
+                      const AdminPageHeader(
+                        icon: Icons.checklist_rounded,
+                        title: '업무 분배',
+                        subtitle: '알바 타임마다 할 일을 정하고, 매장 패드에서 누가 언제 했는지 확인해요.',
+                      ),
+                      const SizedBox(height: 18),
                       if (_on == null)
                         const Expanded(child: Center(child: CircularProgressIndicator()))
                       else if (_on == false)
                         _offCard()
-                      else
-                        Expanded(
-                          child: DefaultTabController(
-                            length: 4,
-                            child: Column(children: [
-                              const TabBar(
-                                isScrollable: true,
-                                tabAlignment: TabAlignment.start,
-                                labelColor: kAdminAccent,
-                                indicatorColor: kAdminAccent,
-                                tabs: [Tab(text: '현황'), Tab(text: '타임·할 일'), Tab(text: '알바 이름'), Tab(text: '기록')],
-                              ),
-                              Expanded(
-                                child: TabBarView(children: [_boardTab(), _shiftsTab(), _staffTab(), _csvTab()]),
-                              ),
-                            ]),
-                          ),
+                      else ...[
+                        AdminTabs(
+                          tabs: [
+                            const AdminTab(Icons.space_dashboard_outlined, '현황'),
+                            AdminTab(Icons.schedule_rounded, '타임·할 일', count: _shifts?.length),
+                            AdminTab(Icons.badge_outlined, '알바 이름', count: _staff?.length),
+                            const AdminTab(Icons.download_rounded, '기록'),
+                          ],
+                          selected: _tab,
+                          onChanged: (i) => setState(() => _tab = i),
                         ),
+                        Expanded(
+                          child: switch (_tab) {
+                            0 => _boardTab(),
+                            1 => _shiftsTab(),
+                            2 => _staffTab(),
+                            _ => _csvTab(),
+                          },
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -702,6 +859,57 @@ class _TaskDialogState extends State<_TaskDialog> {
   late final _products = TextEditingController(text: widget.task.products.join(', '));
   late String _kind = widget.task.kind;
   String? _error;
+  // 239차: 숫자 입력 → 재고 품목 잇기 (재고관리를 쓰는 매장만 — 못 읽으면 칸을 숨김)
+  late String _stockId = widget.task.stockItemId;
+  late String _stockName = widget.task.stockName;
+  late String _stockMode = widget.task.stockMode;
+  late final Future<List<StockItem>> _stockItems = StockService.loadItems(activeOnly: true);
+
+  Widget _stockLink() => FutureBuilder<List<StockItem>>(
+        future: _stockItems,
+        builder: (context, snap) {
+          if (snap.hasError) {
+            return const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: Text('재고관리를 켜면 이 숫자로 재고를 바로 바꿀 수 있어요.', style: TextStyle(fontSize: 12, color: Colors.black45)),
+            );
+          }
+          if (!snap.hasData) return const SizedBox(height: 4);
+          final items = snap.data!;
+          final known = items.any((e) => e.id == _stockId);
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            DropdownButtonFormField<String>(
+              initialValue: known ? _stockId : '',
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: '재고 품목 잇기 (선택)', border: OutlineInputBorder(), isDense: true),
+              items: [
+                const DropdownMenuItem(value: '', child: Text('잇지 않음 — 기록만')),
+                for (final e in items) DropdownMenuItem(value: e.id, child: Text('${e.name} (${e.categoryLabel})')),
+              ],
+              onChanged: (v) => setState(() {
+                _stockId = v ?? '';
+                _stockName = items.where((e) => e.id == _stockId).firstOrNull?.name ?? '';
+                final unit = items.where((e) => e.id == _stockId).firstOrNull?.unit;
+                if (unit != null && _unit.text.trim().isEmpty) _unit.text = unit;
+              }),
+            ),
+            if (_stockId.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'use', label: Text('쓴 만큼 재고에서 빼기')),
+                    ButtonSegment(value: 'set', label: Text('그 숫자를 지금 수량으로')),
+                  ],
+                  selected: {_stockMode},
+                  showSelectedIcon: false,
+                  onSelectionChanged: (v) => setState(() => _stockMode = v.first),
+                ),
+              ),
+            const SizedBox(height: 8),
+          ]);
+        },
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -738,6 +946,7 @@ class _TaskDialogState extends State<_TaskDialog> {
             if (_kind == TaskKind.number) ...[
               TextField(controller: _question, maxLength: 60, decoration: deco('질문', '예: 슬리브 몇 개 갈았나요?')),
               TextField(controller: _unit, maxLength: 10, decoration: deco('단위 (선택)', '예: 개')),
+              _stockLink(), // 239차
             ],
             if (_kind == TaskKind.expiry)
               TextField(
@@ -769,6 +978,9 @@ class _TaskDialogState extends State<_TaskDialog> {
                   for (final p in _products.text.split(RegExp(r'[,，\n]')))
                     if (p.trim().isNotEmpty) p.trim(),
                 ].take(20).toList(),
+                stockItemId: _kind == TaskKind.number ? _stockId : '',
+                stockName: _kind == TaskKind.number ? _stockName : '',
+                stockMode: _stockMode,
               ),
             );
           },

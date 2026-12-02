@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:boardpad/services/app_update_service.dart';
 import 'package:boardpad/widgets/store_brand.dart';
 import 'package:boardpad/l10n/guest_language.dart';
 import 'package:flutter/material.dart';
@@ -139,6 +142,8 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _openAdmin() async {
     final closed = await Navigator.push(context, adminPadRoute(const AdminOrderScreen()));
     await AdminSession.signOut();
+    // 238차: 관리자 패드를 오래 켜 둔 사이 올라온 새 버전도 로그인 화면 [업데이트 설치]에 바로 뜨게
+    if (AppUpdateService.supported) unawaited(AppUpdateService.instance.check());
     await AdminSession.savePrefs(storeId: _idController.text.trim().toLowerCase(), autoLogin: false);
     if (!mounted) return;
     setState(() {

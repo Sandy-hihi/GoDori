@@ -1,0 +1,586 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'package:boardpad/services/stock_live_service.dart';
+import 'package:boardpad/services/stock_service.dart';
+
+/// 239차 재고 '지금 수량' 화면 — 토스 POS 재고관리처럼 왼쪽 품목 목록 + 오른쪽 품목 상세(입출고 기록 표)
+///   매장용 패드 [재고] 탭(StockPadPanel)과 관리자 웹 '재고관리 > 지금 재고'가 같이 씀
+///   [수량 조정] → 입고(+)·출고(−)·지금 수량으로 + 조정 사유 → 서버(/api/stock/qty)가 바꾸고 기록, 부족하면 사장님 폰 알림
+///   [admin]: 관리자 웹 — 숨긴 품목도 보이고 '사용 중'·'부족 알림' 스위치. 직원·사장님용 — 한국어만
+const _navy = Color(0xFF1E2B3C);
+const _red = Color(0xFFD64545);
+const _blue = Color(0xFF2F6FDE);
+
+// 숫자 칸에 넣을 글 (쉼표 없이) — 보여 줄 때는 stock_service.dart stockNum('1,234')
+String _plain(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
+
+String _time(DateTime? t, DateTime now) {
+  if (t == null) return '';
+  String two(int n) => n.toString().padLeft(2, '0');
+  final hm = '${two(t.hour)}:${two(t.minute)}';
+  final sameDay = t.year == now.year && t.month == now.month && t.day == now.day;
+  return sameDay ? hm : '${two(t.month)}.${two(t.day)} $hm';
+}
+
+class StockBoard extends StatefulWidget {
+  const StockBoard({super.key, this.admin = false, this.by = '', this.source = ''});
+  final bool admin;
+  final String by; // 바꾼 사람 (비우면 서버가 '매장 패드'·'관리자 웹'·'직원'으로)
+  final String source; // 'pad' · 'web' · 'phone' (비우면 admin이면 web, 아니면 pad)
+  String get sourceOrDefault => source.isNotEmpty ? source : (admin ? 'web' : 'pad');
+
+  @override
+  State<StockBoard> createState() => _StockBoardState();
+}
+
+class _StockBoardState extends State<StockBoard> {
+  late final Stream<List<StockItem>> _items = StockService.watchItems(activeOnly: !widget.admin);
+  final _search = TextEditingController();
+  String _category = '';
+  String _sort = 'order'; // order · low · high · short(부족만)
+  String? _selected;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  List<StockItem> _filtered(List<StockItem> all) {
+    final q = _search.text.trim().toLowerCase();
+    var list = all.where((e) {
+      if (_category.isNotEmpty && e.categoryLabel != _category) return false;
+      if (q.isNotEmpty && !e.name.toLowerCase().contains(q) && !e.category.toLowerCase().contains(q)) return false;
+      if (_sort == 'short' && !e.low) return false;
+      return true;
+    }).toList();
+    num key(StockItem e) => e.qty ?? -1;
+    if (_sort == 'low') list.sort((a, b) => key(a).compareTo(key(b)));
+    if (_sort == 'high') list.sort((a, b) => key(b).compareTo(key(a)));
+    return list;
+  }
+
+  Widget _list(List<StockItem> all, List<StockItem> list, bool wide) {
+    final cats = {for (final e in all) e.categoryLabel}.toList()..sort();
+    Widget sortChip(String key, String label) => Padding(
+          padding: const EdgeInsets.only(right: 6),
+          child: ChoiceChip(
+            label: Text(label),
+            selected: _sort == key,
+            selectedColor: _navy,
+            labelStyle: TextStyle(color: _sort == key ? Colors.white : Colors.black87, fontWeight: FontWeight.w600),
+            showCheckmark: false,
+            onSelected: (_) => setState(() => _sort = key),
+          ),
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      TextField(
+        controller: _search,
+        onChanged: (_) => setState(() {}),
+        decoration: InputDecoration(
+          prefixIcon: const Icon(Icons.search),
+          hintText: '품목 이름 검색',
+          isDense: true,
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+        ),
+      ),
+      const SizedBox(height: 8),
+      DropdownButtonFormField<String>(
+        initialValue: _category,
+        isDense: true,
+        decoration: InputDecoration(
+          isDense: true,
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+        ),
+        items: [
+          const DropdownMenuItem(value: '', child: Text('전체 카테고리')),
+          for (final c in cats) DropdownMenuItem(value: c, child: Text(c)),
+        ],
+        onChanged: (v) => setState(() => _category = v ?? ''),
+      ),
+      const SizedBox(height: 8),
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(children: [
+          sortChip('order', '기본 순서'),
+          sortChip('low', '재고 적은 순'),
+          sortChip('high', '재고 많은 순'),
+          sortChip('short', '부족만'),
+        ]),
+      ),
+      const SizedBox(height: 8),
+      Expanded(
+        child: list.isEmpty
+            ? const Center(child: Text('품목이 없어요.', style: TextStyle(color: Colors.black45)))
+            : ListView.separated(
+                itemCount: list.length,
+                separatorBuilder: (_, _) => const Divider(height: 1),
+                itemBuilder: (context, i) {
+                  final e = list[i];
+                  final sel = wide && e.id == _selected;
+                  return Material(
+                    color: sel ? const Color(0xFFE8EDF4) : Colors.white,
+                    child: InkWell(
+                      onTap: () {
+                        if (wide) {
+                          setState(() => _selected = e.id);
+                        } else {
+                          Navigator.of(context).push(MaterialPageRoute(
+                            builder: (_) => Scaffold(
+                              appBar: AppBar(title: Text(e.name)),
+                              backgroundColor: const Color(0xFFF4F6F8),
+                              body: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: _StockDetail(itemId: e.id, admin: widget.admin, by: widget.by, source: widget.sourceOrDefault),
+                              ),
+                            ),
+                          ));
+                        }
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        child: Row(children: [
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Row(children: [
+                                Flexible(
+                                  child: Text(e.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.bold,
+                                        color: e.active ? Colors.black87 : Colors.black38,
+                                      )),
+                                ),
+                                if (e.alertOn)
+                                  const Padding(
+                                    padding: EdgeInsets.only(left: 4),
+                                    child: Icon(Icons.notifications_active, size: 14, color: Colors.orange),
+                                  ),
+                              ]),
+                              Text(
+                                [e.categoryLabel, if (e.minQty != null) '적정 ${stockNum(e.minQty)}${e.unit}', if (!e.active) '숨김']
+                                    .join(' · '),
+                                style: const TextStyle(fontSize: 12, color: Colors.black45),
+                              ),
+                            ]),
+                          ),
+                          Text('${stockNum(e.qty)}${e.qty == null ? '' : e.unit}',
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.bold,
+                                color: e.low ? _red : (e.qty == null ? Colors.black26 : Colors.black87),
+                              )),
+                        ]),
+                      ),
+                    ),
+                  );
+                },
+              ),
+      ),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<StockItem>>(
+      stream: _items,
+      builder: (context, snap) {
+        if (snap.hasError) {
+          return Center(child: Text('재고를 읽지 못했어요: ${snap.error}', style: const TextStyle(color: _red)));
+        }
+        final all = snap.data;
+        if (all == null) return const Center(child: CircularProgressIndicator());
+        if (all.isEmpty) {
+          return const Center(
+            child: Text('재고 품목이 아직 없어요.\n사장님이 관리자 웹 \'재고관리 > 재고 항목\'에서 만들면 여기에 나와요.',
+                textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: Colors.black54, height: 1.5)),
+          );
+        }
+        final list = _filtered(all);
+        return LayoutBuilder(builder: (context, c) {
+          final wide = c.maxWidth >= 760;
+          if (!wide) return _list(all, list, false);
+          final sel = all.where((e) => e.id == _selected).firstOrNull ?? (list.isNotEmpty ? list.first : null);
+          return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            SizedBox(width: 330, child: _list(all, list, true)),
+            const SizedBox(width: 16),
+            Expanded(
+              child: sel == null
+                  ? const Center(child: Text('품목을 골라 주세요.', style: TextStyle(color: Colors.black45)))
+                  : _StockDetail(key: ValueKey(sel.id), itemId: sel.id, admin: widget.admin, by: widget.by, source: widget.sourceOrDefault),
+            ),
+          ]);
+        });
+      },
+    );
+  }
+}
+
+/// 오른쪽 품목 상세 — 사용 중·부족 알림(관리자), 지금 수량 + [수량 조정], 입출고 기록 표(기간·입출고·사유 거르기)
+class _StockDetail extends StatefulWidget {
+  const _StockDetail({super.key, required this.itemId, required this.admin, required this.by, required this.source});
+  final String itemId;
+  final String source;
+  final bool admin;
+  final String by;
+
+  @override
+  State<_StockDetail> createState() => _StockDetailState();
+}
+
+class _StockDetailState extends State<_StockDetail> {
+  late final Stream<List<StockHistory>> _history = StockLiveService.watchHistory(widget.itemId, limit: 200);
+  StreamSubscription? _sub;
+  StockItem? _item;
+  String _days = '30'; // 7 · 30 · all
+  String _io = ''; // '' · in · out
+  String _reason = '';
+
+  @override
+  void initState() {
+    super.initState();
+    // 이 품목 문서 하나만 구독 (목록 구독과 따로 — 품목 상세 페이지로 열 때도 같게)
+    _sub = StockService.watchItem(widget.itemId).listen((it) {
+      if (mounted) setState(() => _item = it);
+    }, onError: (_) {});
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _adjust(StockItem it) async {
+    final res = await showDialog<String>(
+      context: context,
+      builder: (_) => StockAdjustDialog(item: it, source: widget.source, by: widget.by),
+    );
+    if (res != null && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(res)));
+  }
+
+  Future<void> _toggle(Future<void> Function() f) async {
+    try {
+      await f();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('바꾸지 못했어요: $e')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final it = _item;
+    if (it == null) return const Center(child: CircularProgressIndicator());
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, runSpacing: 8, children: [
+          Text(it.name, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+          if (widget.admin) ...[
+            FilterChip(
+              label: Text(it.active ? '사용 중' : '숨김'),
+              selected: it.active,
+              selectedColor: const Color(0xFFDCE7FB),
+              onSelected: (v) => _toggle(() => StockService.saveItem(
+                    id: it.id,
+                    name: it.name,
+                    category: it.category,
+                    unit: it.unit,
+                    minQty: it.minQty,
+                    active: v,
+                    memo: it.memo,
+                  )),
+            ),
+            FilterChip(
+              avatar: Icon(it.alertOn ? Icons.notifications_active : Icons.notifications_off_outlined, size: 18),
+              label: const Text('부족 알림'),
+              selected: it.alertOn,
+              selectedColor: const Color(0xFFFFE9C7),
+              tooltip: '적정 재고보다 적어지면 사장님 휴대폰으로 알림 (하루 한 번)',
+              onSelected: (v) => _toggle(() => StockLiveService.setAlertOn(it.id, v)),
+            ),
+          ],
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${stockNum(it.qty)}${it.qty == null ? '' : it.unit}',
+                  style: TextStyle(fontSize: 34, fontWeight: FontWeight.bold, color: it.low ? _red : Colors.black87)),
+              Text(
+                [
+                  if (it.minQty != null) '적정 ${stockNum(it.minQty)}${it.unit}${it.low ? ' — 부족' : ''}',
+                  if (it.qtyAt != null) '${_time(it.qtyAt, DateTime.now())} ${it.qtyBy}'.trim(),
+                  if (it.qty == null) '아직 수량을 넣지 않았어요',
+                ].join(' · '),
+                style: TextStyle(color: it.low ? _red : Colors.black54),
+              ),
+            ]),
+          ),
+          FilledButton.icon(
+            onPressed: () => _adjust(it),
+            style: FilledButton.styleFrom(backgroundColor: _navy, minimumSize: const Size(150, 52)),
+            icon: const Icon(Icons.tune),
+            label: const Text('수량 조정', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          ),
+        ]),
+        const Divider(height: 28),
+        Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: '7', label: Text('7일')),
+              ButtonSegment(value: '30', label: Text('30일')),
+              ButtonSegment(value: 'all', label: Text('전체')),
+            ],
+            selected: {_days},
+            showSelectedIcon: false,
+            onSelectionChanged: (v) => setState(() => _days = v.first),
+          ),
+          DropdownButton<String>(
+            value: _io,
+            items: const [
+              DropdownMenuItem(value: '', child: Text('입출고 전체')),
+              DropdownMenuItem(value: 'in', child: Text('입고')),
+              DropdownMenuItem(value: 'out', child: Text('출고')),
+            ],
+            onChanged: (v) => setState(() => _io = v ?? ''),
+          ),
+          DropdownButton<String>(
+            value: _reason,
+            items: [
+              const DropdownMenuItem(value: '', child: Text('조정 사유 전체')),
+              for (final e in StockReason.names.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+            ],
+            onChanged: (v) => setState(() => _reason = v ?? ''),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        Expanded(
+          child: StreamBuilder<List<StockHistory>>(
+            stream: _history,
+            builder: (context, snap) {
+              if (snap.hasError) return Text('기록을 읽지 못했어요: ${snap.error}', style: const TextStyle(color: _red));
+              final now = DateTime.now();
+              final since = _days == 'all' ? null : now.subtract(Duration(days: int.parse(_days)));
+              final rows = (snap.data ?? const <StockHistory>[]).where((h) {
+                if (since != null && h.at != null && h.at!.isBefore(since)) return false;
+                if (_io == 'in' && !h.isIn) return false;
+                if (_io == 'out' && h.isIn) return false;
+                if (_reason.isNotEmpty && h.reason != _reason) return false;
+                return true;
+              }).toList();
+              const head = TextStyle(fontSize: 13, color: Colors.black54, fontWeight: FontWeight.w600);
+              Widget cell(String s, {int flex = 2, TextStyle? style, TextAlign align = TextAlign.start}) =>
+                  Expanded(flex: flex, child: Text(s, textAlign: align, style: style, maxLines: 1, overflow: TextOverflow.ellipsis));
+              return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(color: const Color(0xFFF1F3F6), borderRadius: BorderRadius.circular(8)),
+                  child: Row(children: [
+                    cell('시간', flex: 3, style: head),
+                    cell('입출고', style: head),
+                    cell('조정 사유', flex: 3, style: head),
+                    cell('조정 개수', style: head, align: TextAlign.end),
+                    cell('조정 후 재고', style: head, align: TextAlign.end),
+                    cell('한 사람', flex: 3, style: head, align: TextAlign.end),
+                  ]),
+                ),
+                Expanded(
+                  child: !snap.hasData
+                      ? const Center(child: CircularProgressIndicator())
+                      : rows.isEmpty
+                          ? const Center(child: Text('기록이 없어요.', style: TextStyle(color: Colors.black38)))
+                          : ListView.builder(
+                              itemCount: rows.length,
+                              itemBuilder: (context, i) {
+                                final h = rows[i];
+                                final c = h.isIn ? _red : _blue;
+                                return Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                                  decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFEDEFF2)))),
+                                  child: Row(children: [
+                                    cell(_time(h.at, now), flex: 3),
+                                    cell(h.isIn ? '입고' : '출고'),
+                                    cell(StockReason.name(h.reason) + (h.note.isEmpty ? '' : ' · ${h.note}'), flex: 3),
+                                    cell('${h.isIn ? '+' : ''}${stockNum(h.delta)}',
+                                        style: TextStyle(color: c, fontWeight: FontWeight.bold), align: TextAlign.end),
+                                    cell(stockNum(h.after), align: TextAlign.end),
+                                    cell(h.by, flex: 3, style: const TextStyle(color: Colors.black54), align: TextAlign.end),
+                                  ]),
+                                );
+                              },
+                            ),
+                ),
+              ]);
+            },
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// [수량 조정] — 입고(+)·출고(−)·지금 수량으로 + 조정 사유 + 메모 → 결과 문구를 돌려줌(닫으면 null)
+class StockAdjustDialog extends StatefulWidget {
+  const StockAdjustDialog({super.key, required this.item, required this.source, this.by = ''});
+  final StockItem item;
+  final String source;
+  final String by;
+
+  @override
+  State<StockAdjustDialog> createState() => _StockAdjustDialogState();
+}
+
+class _StockAdjustDialogState extends State<StockAdjustDialog> {
+  String _mode = 'out'; // in · out · set
+  String _reason = 'use';
+  final _value = TextEditingController(text: '1');
+  final _note = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  static const _reasons = {
+    'in': ['in', 'etc'],
+    'out': ['use', 'waste', 'etc'],
+    'set': ['fix', 'count', 'etc'],
+  };
+
+  StockItem get it => widget.item;
+  num? get _n => num.tryParse(_value.text.trim());
+
+  num? get _after {
+    final n = _n;
+    if (n == null) return null;
+    final cur = it.qty ?? 0;
+    final a = _mode == 'in' ? cur + n : _mode == 'out' ? cur - n : n;
+    return a < 0 ? 0 : a;
+  }
+
+  void _setMode(String m) => setState(() {
+        _mode = m;
+        _reason = _reasons[m]!.first;
+        if (m == 'set') _value.text = _plain(it.qty ?? 0);
+      });
+
+  Future<void> _save() async {
+    final n = _n;
+    if (n == null || n < 0) return setState(() => _error = '0 이상의 숫자를 넣어 주세요.');
+    if (_mode != 'set' && n == 0) return setState(() => _error = '조정할 개수를 넣어 주세요.');
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final alerted = await StockLiveService.changeQty(
+        [StockChange(it.id, _mode == 'set' ? 'set' : 'add', _mode == 'set' ? n : (_mode == 'in' ? n : -n))],
+        source: widget.source,
+        reason: _reason,
+        by: widget.by,
+        note: _note.text,
+      );
+      if (!mounted) return;
+      Navigator.pop(context,
+          '${it.name} ${stockNum(_after)}${it.unit}로 바꿨어요.${alerted > 0 ? ' 적정 재고보다 적어서 사장님께 알렸어요.' : ''}');
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = '$e';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final n = _n;
+    return AlertDialog(
+      title: Text('${it.name} 수량 조정', style: const TextStyle(fontWeight: FontWeight.bold)),
+      content: SizedBox(
+        width: 440,
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('지금 ${stockNum(it.qty)}${it.qty == null ? '' : it.unit}', style: const TextStyle(color: Colors.black54)),
+          const SizedBox(height: 12),
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'in', icon: Icon(Icons.add), label: Text('입고')),
+              ButtonSegment(value: 'out', icon: Icon(Icons.remove), label: Text('출고')),
+              ButtonSegment(value: 'set', icon: Icon(Icons.edit), label: Text('지금 수량으로')),
+            ],
+            selected: {_mode},
+            showSelectedIcon: false,
+            onSelectionChanged: _busy ? null : (v) => _setMode(v.first),
+          ),
+          const SizedBox(height: 14),
+          Row(children: [
+            IconButton.filledTonal(
+              iconSize: 28,
+              onPressed: _busy ? null : () => setState(() => _value.text = _plain(((n ?? 0) - 1).clamp(0, 1000000))),
+              icon: const Icon(Icons.remove),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: TextField(
+                controller: _value,
+                enabled: !_busy,
+                autofocus: true,
+                textAlign: TextAlign.center,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+                onChanged: (_) => setState(() {}),
+                style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
+                decoration: InputDecoration(suffixText: it.unit, border: const OutlineInputBorder()),
+              ),
+            ),
+            const SizedBox(width: 10),
+            IconButton.filledTonal(
+              iconSize: 28,
+              onPressed: _busy ? null : () => setState(() => _value.text = _plain((n ?? 0) + 1)),
+              icon: const Icon(Icons.add),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          Text('조정 후 재고 ${stockNum(_after)}${it.unit}',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: _navy)),
+          const SizedBox(height: 12),
+          Wrap(spacing: 8, children: [
+            for (final r in _reasons[_mode]!)
+              ChoiceChip(
+                label: Text(StockReason.name(r)),
+                selected: _reason == r,
+                onSelected: _busy ? null : (_) => setState(() => _reason = r),
+              ),
+          ]),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _note,
+            enabled: !_busy,
+            maxLength: 100,
+            decoration: const InputDecoration(labelText: '메모 (선택)', border: OutlineInputBorder(), isDense: true),
+          ),
+          if (_error != null) Text(_error!, style: const TextStyle(color: _red)),
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: _busy ? null : () => Navigator.pop(context), child: const Text('닫기')),
+        FilledButton(
+          onPressed: _busy ? null : _save,
+          style: FilledButton.styleFrom(backgroundColor: _navy, minimumSize: const Size(120, 48)),
+          child: _busy
+              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+              : const Text('저장', style: TextStyle(fontWeight: FontWeight.bold)),
+        ),
+      ],
+    );
+  }
+}

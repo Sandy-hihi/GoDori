@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+import 'package:boardpad/services/stock_live_service.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/utils/csv_export.dart';
@@ -13,7 +14,8 @@ import 'package:boardpad/utils/csv_export.dart';
 ///     { date: 'YYYY-MM-DD'(업무 날짜 — 자정 넘는 마감은 전날), shiftId, shiftName, taskId, title, kind,
 ///       value?, unit?, note?, items?: [ {name, qty, expires} ], doneBy, doneAt, status: 'done'|'cancelled', cancelledAt? }
 /// - 운영자가 허용한 매장(features.tasks)만 (firestore.rules '업무 분배'). 기록은 지우지 않음 — 잘못 누르면 '취소' 표시
-/// - 재고 차감(슬리브 개수 등)은 4단계 재고 탭에서 number 유형에 재고 품목을 이어 붙임 (stockItemId 칸 자리만)
+/// - 239차: number 유형에 재고 품목을 이으면(stockItemId) 완료 때 재고 '지금 수량'을 바꿈 — stockMode 'use' 쓴 만큼 빼기 / 'set' 그 숫자로
+///   expiry 유형으로 적은 품목은 유통기한 목록(expiries)에도 같이 올라감
 
 /// 완료 유형
 class TaskKind {
@@ -45,6 +47,9 @@ class TaskItem {
   final String question; // number
   final String unit; // number
   final List<String> products; // expiry — 미리 적어 둔 품목(고르기만 하면 되게)
+  final String stockItemId; // 239차 number — 이은 재고 품목 ('' = 안 이음)
+  final String stockName; // 그 품목 이름(관리자 화면 표시용)
+  final String stockMode; // 'use' 쓴 만큼 빼기 | 'set' 지금 수량으로
 
   const TaskItem({
     required this.id,
@@ -55,7 +60,12 @@ class TaskItem {
     this.question = '',
     this.unit = '',
     this.products = const [],
+    this.stockItemId = '',
+    this.stockName = '',
+    this.stockMode = 'use',
   });
+
+  bool get linksStock => kind == TaskKind.number && stockItemId.isNotEmpty;
 
   factory TaskItem.fromMap(Map<String, dynamic> m) {
     String s(Object? v) => v is String ? v : '';
@@ -69,6 +79,9 @@ class TaskItem {
       question: s(m['question']),
       unit: s(m['unit']),
       products: (m['products'] is List) ? [for (final p in m['products'] as List) if (p is String && p.isNotEmpty) p] : const [],
+      stockItemId: s(m['stockItemId']),
+      stockName: s(m['stockName']),
+      stockMode: s(m['stockMode']) == 'set' ? 'set' : 'use',
     );
   }
 
@@ -81,9 +94,25 @@ class TaskItem {
         if (kind == TaskKind.number && question.isNotEmpty) 'question': question,
         if (kind == TaskKind.number && unit.isNotEmpty) 'unit': unit,
         if (kind == TaskKind.expiry && products.isNotEmpty) 'products': products,
+        if (kind == TaskKind.number && stockItemId.isNotEmpty) ...{
+          'stockItemId': stockItemId,
+          'stockName': stockName,
+          'stockMode': stockMode,
+        },
       };
 
-  TaskItem copyWith({String? title, String? memo, String? kind, String? confirmText, String? question, String? unit, List<String>? products}) =>
+  TaskItem copyWith({
+    String? title,
+    String? memo,
+    String? kind,
+    String? confirmText,
+    String? question,
+    String? unit,
+    List<String>? products,
+    String? stockItemId,
+    String? stockName,
+    String? stockMode,
+  }) =>
       TaskItem(
         id: id,
         title: title ?? this.title,
@@ -93,6 +122,9 @@ class TaskItem {
         question: question ?? this.question,
         unit: unit ?? this.unit,
         products: products ?? this.products,
+        stockItemId: stockItemId ?? this.stockItemId,
+        stockName: stockName ?? this.stockName,
+        stockMode: stockMode ?? this.stockMode,
       );
 
   String get confirmShown => confirmText.isNotEmpty ? confirmText : '다 했나요?';
@@ -315,6 +347,7 @@ class TaskService {
       .metered()
       .map((s) => [for (final d in s.docs) TaskLog.fromMap(d.id, d.data())]);
 
+  /// 완료 기록 — expiry 유형의 품목은 유통기한 목록(expiries)에도 같이 (한 번에 저장)
   static Future<void> complete({
     required String date,
     required TaskShift shift,
@@ -323,8 +356,29 @@ class TaskService {
     num? value,
     String note = '',
     List<ExpiryEntry> items = const [],
+  }) {
+    final batch = FirebaseFirestore.instance.batch();
+    final logRef = _logs.doc();
+    for (final e in items.take(20)) {
+      batch.set(
+        StoreScope.col('expiries').doc(),
+        StockLiveService.expiryDoc(name: e.name, qty: e.qty, expires: e.expires, source: 'task', by: doneBy, taskLogId: logRef.id),
+      );
+    }
+    batch.set(logRef, _logDoc(date: date, shift: shift, task: task, doneBy: doneBy, value: value, note: note, items: items));
+    return batch.commit();
+  }
+
+  static Map<String, dynamic> _logDoc({
+    required String date,
+    required TaskShift shift,
+    required TaskItem task,
+    required String doneBy,
+    num? value,
+    String note = '',
+    List<ExpiryEntry> items = const [],
   }) =>
-      _logs.add({
+      {
         'date': date,
         'shiftId': shift.id,
         'shiftName': shift.name,
@@ -338,7 +392,7 @@ class TaskService {
         'doneBy': doneBy,
         'doneAt': FieldValue.serverTimestamp(),
         'status': 'done',
-      });
+      };
 
   /// 잘못 누른 완료 취소 — 기록은 남기고 '취소'로
   static Future<void> cancel(String logId) =>

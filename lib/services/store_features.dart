@@ -11,6 +11,7 @@ import 'package:boardpad/services/store_scope.dart';
 ///     useTasks·useStock·useParking   사장님이 관리자 웹 매장 설정에서 '사용' (허용된 것만 스위치가 보임)
 ///     tasksOn·stockOn·parkingOn = 허용 && 사용 → 이때만 패드 탭·관리자 웹 메뉴가 보임
 ///     useStock 기본 true — 예전부터 재고관리를 쓰던 매장은 그대로 보이게
+///   autoUpdate      240차: 매장 태블릿 앱 새 버전을 손님이 없는 빈 시간에 설치 창으로 띄움 (사장님이 켬, 기본 꺼짐)
 /// 서버 쪽 기본값·검사는 functions/src/stores.js FEATURE_DEFAULTS 와 같아야 함
 class StoreFeatures {
   final bool adminDashboard;
@@ -22,6 +23,7 @@ class StoreFeatures {
   final bool useTasks;
   final bool useStock;
   final bool useParking;
+  final bool autoUpdate;
 
   const StoreFeatures({
     this.adminDashboard = true,
@@ -33,6 +35,7 @@ class StoreFeatures {
     this.useTasks = false,
     this.useStock = true,
     this.useParking = false,
+    this.autoUpdate = false,
   });
 
   /// 232차: 허용 && 사용
@@ -56,6 +59,7 @@ class StoreFeatures {
       useTasks: b('useTasks', defaults.useTasks),
       useStock: b('useStock', defaults.useStock),
       useParking: b('useParking', defaults.useParking),
+      autoUpdate: b('autoUpdate', defaults.autoUpdate),
     );
   }
 }
@@ -83,4 +87,7 @@ class StoreFeaturesService {
 
   /// 232차 관리자 웹: 업무·재고·주차 '사용' 켜기·끄기 — key는 'useTasks'·'useStock'·'useParking'
   static Future<StoreFeatures> setUse(String key, bool on) => AdminSession.setStoreFeatures({key: on});
+
+  /// 240차 관리자 웹: 태블릿 자동 업데이트 켜기·끄기
+  static Future<StoreFeatures> setAutoUpdate(bool on) => AdminSession.setStoreFeatures({'autoUpdate': on});
 }

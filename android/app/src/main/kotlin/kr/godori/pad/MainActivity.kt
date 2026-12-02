@@ -39,6 +39,8 @@ class MainActivity : FlutterActivity() {
                 }
                 // 152차: 앱 업데이트 (AppUpdater.kt)
                 "appInfo" -> result.success(AppUpdater.appInfo(this))
+                // 238차: '이 출처 허용'을 켜고 돌아왔는지 — 켜졌으면 패드가 설치를 저절로 이어 감
+                "canInstall" -> result.success(AppUpdater.canInstall(this))
                 // 160차: 태블릿이 켜진 뒤 지난 시간(밀리초) — 아침에 켜질 때만 새 버전 설치 화면을 저절로 띄우려고
                 "uptimeMs" -> result.success(android.os.SystemClock.elapsedRealtime())
                 // 172차: 유튜브 앱에서 바로 검색 — 검색 주소(youtube.com/results?search_query=…)로 열면
@@ -59,13 +61,44 @@ class MainActivity : FlutterActivity() {
                         result.success(false)
                     }
                 }
-                "installUpdate" -> {
+                // 240차: 새 버전 APK를 미리 받아 둠 (빈 시간 자동 설치 창이 바로 뜨게)
+                "prefetchUpdate" -> {
                     val url = call.argument<String>("url")
                     val sha = call.argument<String>("sha256")
                     if (url == null || sha == null) {
+                        result.success(false)
+                    } else {
+                        Thread {
+                            val ok = try {
+                                AppUpdater.download(this, url, sha)
+                                true
+                            } catch (e: Exception) {
+                                false
+                            }
+                            runOnUiThread { result.success(ok) }
+                        }.start()
+                    }
+                }
+                // 240차: 자동 설치 창을 아무도 안 누르면 고도리를 다시 앞으로 (singleTask라 위에 뜬 설치 화면은 닫힘)
+                "bringToFront" -> {
+                    try {
+                        startActivity(Intent(this, MainActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                        })
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.success(false)
+                    }
+                }
+                "installUpdate" -> {
+                    val url = call.argument<String>("url")
+                    val sha = call.argument<String>("sha256")
+                    val auto = call.argument<Boolean>("auto") == true // 240차: 빈 시간 자동 창
+                    if (url == null || sha == null) {
                         result.error("ARGS", "url·sha256이 없어요", null)
                     } else if (!AppUpdater.canInstall(this)) {
-                        AppUpdater.openInstallPermission(this)
+                        // 240차: 자동 창은 손님 화면에 설정 화면을 열지 않음
+                        if (!auto) AppUpdater.openInstallPermission(this)
                         result.success("needPermission")
                     } else {
                         Thread {

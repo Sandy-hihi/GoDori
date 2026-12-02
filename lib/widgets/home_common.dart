@@ -308,10 +308,18 @@ class _ExitDialogState extends State<_ExitDialog> {
                 Text(_updateMsg!, style: const TextStyle(color: Color(0xFF2E3A8C), height: 1.35)),
               ],
               const SizedBox(height: 10),
+              // 238차: 비밀번호를 넣기 전엔 버튼을 끄고 안내 — 예전엔 먼저 누르면 '비밀번호를 넣어 주세요'가 떠서
+              //   비밀번호를 넣고 한 번 더 눌러야 했음
+              if (_controller.text.trim().isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 6),
+                  child: Text('위 칸에 패드 비밀번호 또는 관리자 PIN을 넣으면 바로 설치할 수 있어요.',
+                      style: TextStyle(fontSize: 12, color: Colors.black54)),
+                ),
               Align(
                 alignment: Alignment.centerRight,
                 child: OutlinedButton.icon(
-                  onPressed: _checking ? null : _installUpdate,
+                  onPressed: _checking || _controller.text.trim().isEmpty ? null : _installUpdate,
                   icon: const Icon(Icons.system_update_alt, size: 18),
                   label: const Text('새 버전 설치'),
                 ),
@@ -363,7 +371,10 @@ class _ExitDialogState extends State<_ExitDialog> {
               autofocus: true,
               obscureText: true,
               readOnly: _checking, // 85차: 끄지 않음 — 틀려도 커서가 남아 바로 다시 입력 (웹에서 껐다 켜면 입력이 막힐 수 있음)
-              onChanged: (_) => _resetIdle(),
+              onChanged: (_) {
+                _resetIdle();
+                setState(() {}); // 238차: [새 버전 설치]는 비밀번호를 넣어야 켜짐
+              },
               onSubmitted: (_) => _submit(),
               decoration: InputDecoration(
                 labelText: '비밀번호 또는 PIN',

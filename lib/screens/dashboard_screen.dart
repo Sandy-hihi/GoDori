@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:boardpad/models/home_layout.dart';
 import 'package:boardpad/services/home_layout_service.dart';
@@ -18,12 +20,25 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   late final Stream<HomeLayout> _layoutStream = HomeLayoutService.watch();
+  // 238차: 매장 배치를 받기 전엔 기본 배치를 그리지 않음(로그인 직후 기본 배치가 0.5초쯤 보였다가 바뀌던 것).
+  //   이미 받은 적이 있으면 그것부터. 3초 안에 못 받으면(인터넷 끊김 등) 그때 기본 배치
+  bool _waitedTooLong = false;
+  Timer? _fallback;
 
   @override
   void initState() {
     super.initState();
     // 196차: 홈이 뜨고 조금 뒤 아직 기기에 없는 게임 사진을 미리 받아 둠 (태블릿 앱만, 웹은 아무것도 안 함)
     PadImageCache.warmUp();
+    _fallback = Timer(const Duration(seconds: 3), () {
+      if (mounted) setState(() => _waitedTooLong = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _fallback?.cancel();
+    super.dispose();
   }
 
   @override
@@ -35,9 +50,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       body: SafeArea(
         child: StreamBuilder<HomeLayout>(
           stream: _layoutStream,
-          initialData: HomeLayout.defaults(),
+          initialData: HomeLayoutService.lastForStore(), // 238차: 없으면 null → 빈 바탕
           builder: (context, snapshot) {
-            final layout = snapshot.data ?? HomeLayout.defaults();
+            final layout = snapshot.data ?? (_waitedTooLong ? HomeLayout.defaults() : null);
+            if (layout == null) return const SizedBox.expand(); // 238차: 매장 배치를 받는 동안 빈 바탕(kBg)
             // 화면 비율에 맞춘 크기로 그린 뒤 확대·축소 → 위아래·양옆 빈 띠 없이 꽉 참
             return LayoutBuilder(
               builder: (context, constraints) {

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:boardpad/services/stock_live_service.dart';
 import 'package:boardpad/services/task_service.dart';
 
 /// 237차 매장용 패드(방 0) [업무] 탭 — 지금 타임의 할 일을 보고 [완료]
@@ -61,7 +62,7 @@ class _TasksPadPanelState extends State<TasksPadPanel> {
   }
 
   Future<void> _complete(TaskShift shift, String date, TaskItem task) async {
-    final done = await showDialog<bool>(
+    final done = await showDialog<Object?>(
       context: context,
       builder: (_) => TaskCompleteDialog(
         shift: shift,
@@ -72,7 +73,11 @@ class _TasksPadPanelState extends State<TasksPadPanel> {
         onName: (n) => _lastName[shift.id] = n,
       ),
     );
-    if (done == true && mounted) {
+    if (!mounted) return;
+    // 239차: 재고에 못 넣었으면 그 안내 글이 옴(업무 기록은 저장됨)
+    if (done is String) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 8), content: Text(done)));
+    } else if (done == true) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('\'${task.title}\' 완료!')));
     }
   }
@@ -381,7 +386,21 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
         items: items,
       );
       widget.onName?.call(who);
-      if (mounted) Navigator.pop(context, true);
+      // 239차: 재고 품목을 이은 숫자 업무 → 지금 수량 바꾸기 (적정 재고 아래면 사장님 폰 알림)
+      String? stockWarn;
+      if (t.linksStock && value != null) {
+        try {
+          await StockLiveService.changeQty(
+            [StockChange(t.stockItemId, t.stockMode == 'set' ? 'set' : 'add', t.stockMode == 'set' ? value : -value)],
+            source: 'task',
+            by: who,
+            note: t.title,
+          );
+        } catch (e) {
+          stockWarn = '\'${t.title}\' 완료는 저장했는데 재고(${t.stockName})에 넣지 못했어요: $e';
+        }
+      }
+      if (mounted) Navigator.pop(context, stockWarn ?? true);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -434,6 +453,14 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
         int cur() => int.tryParse(_number.text.trim()) ?? 0;
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text(t.questionShown, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+          if (t.linksStock)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                t.stockMode == 'set' ? '재고 \'${t.stockName}\' 지금 수량이 이 숫자로 바뀌어요.' : '재고 \'${t.stockName}\'에서 이 숫자만큼 빠져요.',
+                style: const TextStyle(fontSize: 14, color: Colors.black54),
+              ),
+            ),
           const SizedBox(height: 10),
           Row(children: [
             IconButton.filledTonal(

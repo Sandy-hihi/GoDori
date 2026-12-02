@@ -1,0 +1,92 @@
+'use strict';
+// 239차: 재고 지금 수량·부족 신고 (src/stock-live.js)
+const test = require('node:test');
+const assert = require('node:assert');
+const { createStockLiveRoutes, createMemoryStockLive, seoulDay } = require('../src/stock-live');
+
+const httpError = (status, code, message) => Object.assign(new Error(message), { status, code });
+const PAD = { uid: 'admin-pad.p6', admin: true, store: 'p6' };
+const STAFF = { uid: 'stock.p6', stock: true, store: 'p6' };
+const GUEST = { uid: 'pad.p6.3', pad: true, store: 'p6' };
+
+function make({ features = { stock: true }, items } = {}) {
+  const data = createMemoryStockLive({
+    p6: items || {
+      cola: { name: '콜라', unit: '캔', minQty: 24, alertOn: true, qty: 30 },
+      cup: { name: '종이컵', unit: '줄', minQty: 5 }, // 알림 안 켬
+      sleeve: { name: '슬리브', unit: '개' },
+    },
+  });
+  const sent = [];
+  let t = Date.UTC(2026, 11, 3, 3, 0); // 한국 12-03 12:00
+  const r = createStockLiveRoutes({ data, notify: async (s, m) => { sent.push(m); return 1; }, httpError, now: () => t });
+  const call = (user, path, body) => r.route({ method: 'POST', body }, path, {
+    requireStoreUser: async () => user, rate: () => {}, features: async () => features,
+  });
+  return { data, sent, call, later: (ms) => { t += ms; } };
+}
+
+test('수량 바꾸기: 지금 수량으로·더하기/빼기, 기록 하나, 없는 품목은 건너뜀', async () => {
+  const { data, call, sent } = make();
+  const res = await call(PAD, '/api/stock/qty', {
+    changes: [{ itemId: 'sleeve', mode: 'set', value: 100 }, { itemId: 'sleeve', mode: 'add', value: -12 }, { itemId: 'nope', mode: 'set', value: 1 }],
+    source: 'task', by: '도유석',
+  });
+  assert.deepEqual(res.items, [{ id: 'sleeve', before: null, after: 88 }]);
+  assert.equal(data.st.items.p6.sleeve.qty, 88);
+  assert.equal(data.st.logs.length, 1);
+  assert.equal(data.st.logs[0].by, '도유석');
+  assert.equal(data.st.logs[0].source, 'task');
+  assert.equal(data.st.logs[0].changes.length, 2);
+  assert.equal(data.st.logs[0].reason, 'task'); // 업무에서 온 건 사유도 업무
+  assert.deepEqual(data.st.history.sleeve, [{ delta: 88, before: null, after: 88, reason: 'task', by: '도유석' }]); // 품목 기록은 합쳐서 한 줄
+  assert.equal(sent.length, 0);
+  await call(PAD, '/api/stock/qty', { changes: [{ itemId: 'sleeve', mode: 'add', value: 12 }], reason: 'in' });
+  assert.deepEqual(data.st.history.sleeve.at(-1), { delta: 12, before: 88, after: 100, reason: 'in', by: '매장 패드' });
+  await call(PAD, '/api/stock/qty', { changes: [{ itemId: 'sleeve', mode: 'set', value: 100 }] }); // 같은 숫자 → 품목 기록 없음
+  assert.equal(data.st.history.sleeve.length, 2);
+  assert.equal(data.st.logs.at(-1).reason, 'fix');
+  // 0 아래로는 안 내려감
+  await call(PAD, '/api/stock/qty', { changes: [{ itemId: 'sleeve', mode: 'add', value: -1000 }] });
+  assert.equal(data.st.items.p6.sleeve.qty, 0);
+  await assert.rejects(call(PAD, '/api/stock/qty', { changes: [{ itemId: 'sleeve', mode: 'set', value: -1 }] }), /0 이상/);
+  await assert.rejects(call(PAD, '/api/stock/qty', { changes: [] }), /바꿀 재고/);
+  await assert.rejects(call(PAD, '/api/stock/qty', { changes: [{ itemId: 'a/b', value: 1 }] }), /어느 품목/);
+});
+
+test('부족 알림: 알림 켠 품목이 적정 재고보다 적어질 때만, 하루 한 번', async () => {
+  const { data, call, sent, later } = make();
+  await call(STAFF, '/api/stock/qty', { changes: [{ itemId: 'cup', mode: 'set', value: 1 }] }); // 알림 안 켬
+  assert.equal(sent.length, 0);
+  const r = await call(STAFF, '/api/stock/qty', { changes: [{ itemId: 'cola', mode: 'set', value: 10 }] });
+  assert.equal(r.alerted, 1);
+  assert.equal(sent[0].title, '재고 부족: 콜라');
+  assert.equal(sent[0].body, '콜라 10캔 남음 (적정 24캔)');
+  assert.equal(data.st.items.p6.cola.lowAlertDay, seoulDay(Date.UTC(2026, 11, 3, 3, 0)));
+  assert.equal(data.st.logs.at(-1).by, '직원');
+  await call(STAFF, '/api/stock/qty', { changes: [{ itemId: 'cola', mode: 'add', value: -2 }] }); // 같은 날 또 → 안 보냄
+  assert.equal(sent.length, 1);
+  later(24 * 60 * 60 * 1000); // 다음 날
+  await call(STAFF, '/api/stock/qty', { changes: [{ itemId: 'cola', mode: 'add', value: -1 }] });
+  assert.equal(sent.length, 2);
+});
+
+test('재고 부족 신고: 품목과 상관없이 항상 알림, 글만도 됨', async () => {
+  const { data, call, sent } = make();
+  const a = await call(PAD, '/api/stock/report', { itemId: 'cup', by: '김알바' }); // 알림 안 켠 품목이어도
+  assert.equal(a.pushed, 1);
+  assert.equal(sent[0].title, '재고 부족 신고');
+  assert.equal(sent[0].body, '종이컵 (김알바)');
+  await call(STAFF, '/api/stock/report', { text: '빨대 다 떨어짐' });
+  assert.equal(sent[1].body, '빨대 다 떨어짐 (직원)');
+  assert.equal(data.st.reports[0].from, 'pad');
+  assert.equal(data.st.reports[1].from, 'phone');
+  await assert.rejects(call(PAD, '/api/stock/report', {}), /품목을 고르거나/);
+  await assert.rejects(call(PAD, '/api/stock/report', { itemId: 'nope' }), /없는 품목/);
+});
+
+test('재고관리를 안 쓰는 매장·손님 패드는 막힘', async () => {
+  await assert.rejects(make({ features: { stock: true, useStock: false } }).call(PAD, '/api/stock/qty', { changes: [{ itemId: 'cola', value: 1 }] }), /쓰지 않는/);
+  await assert.rejects(make({ features: {} }).call(PAD, '/api/stock/report', { text: 'x' }), /쓰지 않는/);
+  await assert.rejects(make().call(GUEST, '/api/stock/qty', { changes: [{ itemId: 'cola', value: 1 }] }), /바꿀 수 없는/);
+});

@@ -8,6 +8,7 @@ import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/utils/csv_export.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
+import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
 
 /// 233차 관리자 웹 '주차 관리' (claude/매장패드-업그레이드-계획.md 2단계)
@@ -15,6 +16,7 @@ import 'package:boardpad/widgets/admin_sidebar.dart';
 /// - 답은 사장님으로 로그인한 휴대폰 앱(고도리 재고)에 알림으로 감 — 이 화면은 목록만 바뀜(소리·알림 줄 없음, 사용자 결정 233차)
 /// - 기록: 기간을 골라 CSV 내려받기
 /// 운영자 허용 && 사장님 사용(StoreFeatures.parkingOn)일 때만 사이드바에 보임
+/// 241차: 화면 모양 개선 — 공통 머리(admin_page.dart), 오늘 요약 4칸, 넓으면 왼쪽 요청·내려받기 / 오른쪽 최근 요청, 결과에 아이콘·색
 class AdminParkingScreen extends StatefulWidget {
   const AdminParkingScreen({super.key});
 
@@ -170,46 +172,54 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
       : '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
   static String _md(DateTime? t) => t == null ? '' : '${t.month}/${t.day}';
 
-  Widget _card({required Widget child}) => Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
-        child: child,
-      );
+  // ───────── 241차: 화면 모양 (lib/widgets/admin_page.dart 공통 모양) ─────────
 
   Widget _requestCard() {
     final open = _openRequest;
     final now = DateTime.now();
     if (open != null) {
       final mins = open.requestedAt == null ? 0 : now.difference(open.requestedAt!).inMinutes;
-      return _card(
+      return AdminPanel(
+        color: const Color(0xFFFFF8E6),
+        borderColor: const Color(0xFFF3DFA8),
         child: Row(children: [
-          const SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 3, color: kAdminAccent)),
+          Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+            padding: const EdgeInsets.all(14),
+            child: const CircularProgressIndicator(strokeWidth: 3, color: kAdminWarn),
+          ),
           const SizedBox(width: 18),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('매장 패드의 답을 기다리는 중', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 4),
-              Text(
-                '${_hm(open.requestedAt)} 요청 · ${mins < 1 ? '방금' : '$mins분 전'}'
-                '${open.note.isEmpty ? '' : ' · 메모: ${open.note}'}'
-                ' — ${ParkingService.expireAfter.inMinutes}분 동안 답이 없으면 \'응답 없음\'이 돼요.',
-                style: const TextStyle(color: Colors.black54, height: 1.4),
-              ),
+              const Text('매장 패드의 답을 기다리는 중',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: kAdminAccent)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 8, runSpacing: 6, children: [
+                AdminBadge('${_hm(open.requestedAt)} 요청 · ${mins < 1 ? '방금' : '$mins분 전'}',
+                    color: kAdminWarn, icon: Icons.schedule_rounded),
+                if (open.note.isNotEmpty) AdminBadge(open.note, color: kAdminAccent, icon: Icons.sticky_note_2_outlined),
+              ]),
+              const SizedBox(height: 6),
+              Text('${ParkingService.expireAfter.inMinutes}분 동안 답이 없으면 \'응답 없음\'이 돼요.',
+                  style: const TextStyle(color: kAdminMuted, fontSize: 13)),
             ]),
           ),
           const SizedBox(width: 12),
-          OutlinedButton(onPressed: () => _cancel(open), child: const Text('요청 취소')),
+          OutlinedButton.icon(
+            onPressed: () => _cancel(open),
+            icon: const Icon(Icons.close_rounded, size: 18),
+            label: const Text('요청 취소'),
+          ),
         ]),
       );
     }
-    return _card(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('주차 자리 확인 요청', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 4),
-        const Text('누르면 매장용 패드(방 0)에서 소리가 나고, 알바가 주차 자리를 보고 있음·없음으로 답해요.',
-            style: TextStyle(color: Colors.black54)),
-        const SizedBox(height: 14),
+    return AdminPanel(
+      icon: Icons.local_parking_rounded,
+      title: '주차 자리 확인 요청',
+      subtitle: '누르면 매장용 패드(방 0)에서 소리가 나고, 알바가 주차 자리를 보고 있음·없음으로 답해요.',
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         TextField(
           controller: _note,
           enabled: !_sending,
@@ -217,83 +227,116 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
           decoration: const InputDecoration(
             labelText: '메모 (선택)',
             hintText: '예: 흰색 쏘나타 10분 뒤 도착해요',
+            prefixIcon: Icon(Icons.sticky_note_2_outlined),
             border: OutlineInputBorder(),
           ),
           onSubmitted: (_) => _request(),
         ),
-        const SizedBox(height: 6),
-        Align(
-          alignment: Alignment.centerRight,
+        const SizedBox(height: 4),
+        SizedBox(
+          height: 54,
           child: FilledButton.icon(
             onPressed: _sending ? null : _request,
-            style: FilledButton.styleFrom(backgroundColor: kAdminAccent, minimumSize: const Size(220, 52)),
+            style: FilledButton.styleFrom(
+              backgroundColor: kAdminAccent,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
             icon: _sending
                 ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : const Icon(Icons.local_parking_rounded),
-            label: const Text('주차 자리 확인 요청', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                : const Icon(Icons.send_rounded),
+            label: const Text('매장 패드에 물어보기', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
           ),
         ),
       ]),
     );
   }
 
+  /// 241차: 결과 표시 — 있음 초록·없음 빨강·기다림 노랑·응답 없음/취소 회색, 아이콘과 같이
   Widget _resultChip(ParkingRequest r, DateTime now) {
-    final (bg, fg) = switch (r.status) {
+    final (color, icon) = switch (r.status) {
       'answered' => r.answer == 'no'
-          ? (const Color(0xFFFDECEA), const Color(0xFFC62828))
-          : (const Color(0xFFE6F4EC), const Color(0xFF2E7D4F)),
-      'cancelled' => (const Color(0xFFF1F1F1), Colors.black45),
-      _ => r.expired(now) ? (const Color(0xFFF1F1F1), Colors.black45) : (const Color(0xFFFFF4D6), const Color(0xFF8A6100)),
+          ? (kAdminDanger, Icons.block_rounded)
+          : r.answer == 'yes'
+              ? (kAdminOk, Icons.check_circle_rounded)
+              : (kAdminInfo, Icons.chat_bubble_outline_rounded),
+      'cancelled' => (kAdminMuted, Icons.remove_circle_outline_rounded),
+      _ => r.expired(now) ? (kAdminMuted, Icons.timer_off_outlined) : (kAdminWarn, Icons.hourglass_top_rounded),
     };
-    return Container(
+    return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 260),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(12)),
-      child: Text(r.result(now),
-          maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: fg, fontWeight: FontWeight.bold)),
+      child: AdminBadge(r.result(now), color: color, icon: icon),
     );
+  }
+
+  /// 241차: 오늘 요약 (최근 30건 안에서 — 따로 읽지 않음)
+  Widget _todayStats() {
+    final list = _recent ?? const <ParkingRequest>[];
+    final now = DateTime.now();
+    final today = kstDayStart(now);
+    final t = list.where((r) => r.requestedAt != null && !r.requestedAt!.isBefore(today)).toList();
+    final yes = t.where((r) => r.status == 'answered' && r.answer == 'yes').length;
+    final no = t.where((r) => r.status == 'answered' && r.answer == 'no').length;
+    final none = t.where((r) => r.expired(now)).length;
+    return AdminStatRow(stats: [
+      AdminStat(icon: Icons.today_rounded, label: '오늘 요청', value: '${t.length}건'),
+      AdminStat(icon: Icons.check_circle_rounded, label: '자리 있음', value: '$yes건', color: kAdminOk),
+      AdminStat(icon: Icons.block_rounded, label: '자리 없음', value: '$no건', color: kAdminDanger),
+      AdminStat(icon: Icons.timer_off_outlined, label: '응답 없음', value: '$none건', color: kAdminMuted),
+    ]);
   }
 
   Widget _recentCard() {
     final list = _recent;
     final now = DateTime.now();
-    return _card(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('최근 요청', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        if (list == null)
-          const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator()))
-        else if (list.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 16),
-            child: Text('아직 요청한 기록이 없어요.', style: TextStyle(color: Colors.black45)),
-          )
-        else
-          for (final r in list)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                SizedBox(
-                  width: 92,
-                  child: Text('${_md(r.requestedAt)} ${_hm(r.requestedAt)}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, color: kAdminAccent)),
-                ),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(r.note.isEmpty ? '(메모 없음)' : r.note,
-                        style: TextStyle(color: r.note.isEmpty ? Colors.black38 : Colors.black87)),
-                    if (r.status == 'answered')
-                      Text(
-                        '${_hm(r.answeredAt)} 답함 · ${r.answeredBy == 'web' ? '관리자 웹' : '매장 패드'}'
-                        '${r.requestedAt != null && r.answeredAt != null ? ' · ${r.answeredAt!.difference(r.requestedAt!).inMinutes}분 걸림' : ''}',
-                        style: const TextStyle(fontSize: 12, color: Colors.black45),
-                      ),
-                  ]),
-                ),
-                const SizedBox(width: 12),
-                _resultChip(r, now),
-              ]),
-            ),
+    return AdminPanel(
+      icon: Icons.history_rounded,
+      title: '최근 요청',
+      subtitle: '최근 30건이에요. 답이 오면 바로 바뀌어요.',
+      child: list == null
+          ? const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator()))
+          : list.isEmpty
+              ? const AdminEmpty(icon: Icons.local_parking_rounded, title: '아직 요청한 기록이 없어요')
+              : Column(children: [
+                  for (var i = 0; i < list.length; i++) ...[
+                    if (i > 0) const Divider(height: 1, color: kAdminBorder),
+                    _recentRow(list[i], now),
+                  ],
+                ]),
+    );
+  }
+
+  Widget _recentRow(ParkingRequest r, DateTime now) {
+    final took = r.requestedAt != null && r.answeredAt != null ? r.answeredAt!.difference(r.requestedAt!).inMinutes : null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+        Container(
+          width: 64,
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          decoration: BoxDecoration(color: kAdminAccentSoft, borderRadius: BorderRadius.circular(10)),
+          child: Column(children: [
+            Text(_hm(r.requestedAt), style: const TextStyle(fontWeight: FontWeight.w800, color: kAdminAccent)),
+            Text(_md(r.requestedAt), style: const TextStyle(fontSize: 11.5, color: kAdminMuted)),
+          ]),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(r.note.isEmpty ? '메모 없음' : r.note,
+                style: TextStyle(
+                    fontWeight: r.note.isEmpty ? FontWeight.normal : FontWeight.w600,
+                    color: r.note.isEmpty ? Colors.black38 : Colors.black87)),
+            if (r.status == 'answered') ...[
+              const SizedBox(height: 2),
+              Text(
+                '${_hm(r.answeredAt)} 답함 · ${r.answeredBy == 'web' ? '관리자 웹' : '매장 패드'}${took == null ? '' : ' · $took분 걸림'}',
+                style: const TextStyle(fontSize: 12, color: kAdminMuted),
+              ),
+            ],
+          ]),
+        ),
+        const SizedBox(width: 12),
+        _resultChip(r, now),
       ]),
     );
   }
@@ -308,22 +351,22 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
           selectedColor: kAdminAccentSoft,
           onSelected: (_) => key == 'custom' ? _pickRange() : setState(() => _preset = key),
         );
-    return _card(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('기록 내려받기 (CSV)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 4),
-        const Text('엑셀·구글 시트에서 열 수 있어요. 요청 시각·메모·결과·답한 시각·걸린 시간이 들어가요.',
-            style: TextStyle(color: Colors.black54)),
-        const SizedBox(height: 12),
+    return AdminPanel(
+      icon: Icons.download_rounded,
+      title: '기록 내려받기 (CSV)',
+      subtitle: '엑셀·구글 시트에서 열 수 있어요. 요청 시각·메모·결과·답한 시각·걸린 시간이 들어가요.',
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Wrap(spacing: 8, runSpacing: 8, children: [
           chip('today', '오늘'),
           chip('7d', '최근 7일'),
           chip('30d', '최근 30일'),
           chip('custom', _preset == 'custom' && _custom != null ? '${day(from)} ~ ${day(last)}' : '기간 고르기'),
         ]),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         Row(children: [
-          Expanded(child: Text('${day(from)} ~ ${day(last)}', style: const TextStyle(color: Colors.black54))),
+          const Icon(Icons.date_range_rounded, size: 18, color: kAdminMuted),
+          const SizedBox(width: 6),
+          Expanded(child: Text('${day(from)} ~ ${day(last)}', style: const TextStyle(color: kAdminMuted))),
           FilledButton.icon(
             onPressed: _downloading ? null : _download,
             style: FilledButton.styleFrom(backgroundColor: kAdminAccent, minimumSize: const Size(160, 46)),
@@ -337,50 +380,51 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
     );
   }
 
-  Widget _offCard() => _card(
-        child: const Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.local_parking_rounded, size: 48, color: kAdminAccent),
-          SizedBox(height: 12),
-          Text('주차 관리가 꺼져 있어요', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-          SizedBox(height: 8),
-          Text('신청한 매장은 매장 설정 > 기능 사용에서 켤 수 있어요. 아직 신청하지 않았다면 고도리 운영자에게 신청해 주세요.',
-              textAlign: TextAlign.center, style: TextStyle(color: Colors.black54, height: 1.5)),
-        ]),
-      );
-
   @override
   Widget build(BuildContext context) {
-    final narrow = MediaQuery.sizeOf(context).width < 700;
+    final wide = MediaQuery.sizeOf(context).width >= 1280; // 사이드바 빼고 두 칸이 들어갈 때
     return Scaffold(
-      backgroundColor: const Color(0xFFF4F6F8),
+      backgroundColor: kAdminPageBg,
       body: Row(
         children: [
           AdminSidebar(currentScreen: 'parking', onNavigate: (s) => AdminSidebar.go(context, s)),
           Expanded(
             child: SingleChildScrollView(
-              padding: EdgeInsets.all(narrow ? 16 : 32),
+              padding: adminPagePadding(context),
               child: Align(
                 alignment: Alignment.topLeft,
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 820),
+                  constraints: BoxConstraints(maxWidth: wide ? 1200 : 820),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Text('주차 관리', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 4),
-                      const Text('매장 알바에게 주차 자리가 있는지 물어봐요. 답은 사장님으로 로그인한 휴대폰 앱(고도리 재고)에 알림으로 와요.',
-                          style: TextStyle(color: Colors.black54)),
-                      const SizedBox(height: 20),
+                      const AdminPageHeader(
+                        icon: Icons.local_parking_rounded,
+                        title: '주차 관리',
+                        subtitle: '매장 알바에게 주차 자리가 있는지 물어봐요. 답은 사장님으로 로그인한 휴대폰 앱(고도리 재고)에 알림으로 와요.',
+                      ),
+                      const SizedBox(height: 22),
                       if (_on == null)
                         const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator()))
                       else if (_on == false)
-                        _offCard()
+                        const AdminFeatureOff(
+                          icon: Icons.local_parking_rounded,
+                          title: '주차 관리가 꺼져 있어요',
+                          message: '신청한 매장은 매장 설정 > 기능 사용에서 켤 수 있어요. 아직 신청하지 않았다면 고도리 운영자에게 신청해 주세요.',
+                        )
                       else ...[
-                        _requestCard(),
-                        const SizedBox(height: 16),
-                        _recentCard(),
-                        const SizedBox(height: 16),
-                        _csvCard(),
+                        _todayStats(),
+                        if (wide)
+                          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Expanded(flex: 5, child: Column(children: [_requestCard(), _csvCard()])),
+                            const SizedBox(width: 16),
+                            Expanded(flex: 6, child: _recentCard()),
+                          ])
+                        else ...[
+                          _requestCard(),
+                          _recentCard(),
+                          _csvCard(),
+                        ],
                       ],
                     ],
                   ),

@@ -158,7 +158,8 @@ service cloud.firestore {
       match /stock_items/{itemId} {
         allow read: if stockUser();
         allow create, update: if isAdmin() && stockOn()
-                              && request.resource.data.keys().hasOnly(['name', 'category', 'unit', 'order', 'minQty', 'active', 'memo', 'createdAt', 'updatedAt'])
+                              && request.resource.data.keys().hasOnly(['name', 'category', 'unit', 'order', 'minQty', 'active', 'memo', 'createdAt', 'updatedAt',
+                                                                        'qty', 'qtyAt', 'qtyBy', 'lowAlertDay', 'alertOn']) // 239차: 지금 수량(서버가 씀)·부족 알림
                               && request.resource.data.name is string
                               && request.resource.data.name.size() >= 1
                               && request.resource.data.name.size() <= 60;
@@ -178,6 +179,26 @@ service cloud.firestore {
         allow create: if stockUser() && stockCountOk();
         allow update: if stockUser() && stockCountOk() && (resource.data.status == 'open' || isAdmin());
         allow delete: if isAdmin();
+      }
+      // 239차: 품목마다 입출고 기록(토스 재고관리처럼 품목 상세 표) — 서버만 씀
+      match /stock_items/{itemId}/history/{hid} {
+        allow read: if stockUser();
+        allow write: if false;
+      }
+      // 239차: 수량 바뀐 기록 — 서버(/api/stock/qty)만 씀
+      match /stockLogs/{logId} {
+        allow read: if stockUser();
+        allow write: if false;
+      }
+      // 239차: 직원 재고 부족 신고 — 서버(/api/stock/report)가 만들고 사장님(관리자 웹)이 '처리함'으로만
+      match /stockReports/{reportId} {
+        allow read: if stockUser();
+        allow create, delete: if false;
+        allow update: if isAdmin() && stockOn()
+                      && resource.data.status == 'open'
+                      && request.resource.data.status == 'done'
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'doneAt'])
+                      && request.resource.data.doneAt == request.time;
       }
 
       // ── 233차 주차 관리 — 운영자가 허용한 매장만(stores/{매장}.features.parking) ──
@@ -237,6 +258,31 @@ service cloud.firestore {
             && (!('items' in d) || (d.items is list && d.items.size() <= 20))
             && d.status == 'done'
             && d.doneAt == request.time;
+      }
+      // 239차: 소분 유통기한 목록 — 업무 '유통기한 입력' 완료 때(패드) 또는 [재고] 탭에서 직접 추가, [다 씀]·[버림]으로 끝냄
+      //   재고관리 또는 업무 분배를 허용한 매장. 지우지 않음(기록)
+      function expiryOn() {
+        let f = get(/databases/$(database)/documents/stores/$(storeId)).data.get('features', {});
+        return f.get('stock', false) == true || f.get('tasks', false) == true;
+      }
+      match /expiries/{expId} {
+        allow read: if (isAdmin() || isStock()) && expiryOn();
+        allow create: if (isAdmin() || isStock()) && expiryOn()
+                      && request.resource.data.keys().hasOnly(['name', 'qty', 'expires', 'itemId', 'source', 'taskLogId', 'by', 'createdAt', 'status'])
+                      && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 40
+                      && request.resource.data.qty is string && request.resource.data.qty.size() <= 20
+                      && request.resource.data.expires is string && request.resource.data.expires.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+                      && request.resource.data.source in ['task', 'manual']
+                      && request.resource.data.by is string && request.resource.data.by.size() <= 20
+                      && request.resource.data.status == 'active'
+                      && request.resource.data.createdAt == request.time;
+        allow update: if (isAdmin() || isStock()) && expiryOn()
+                      && resource.data.status == 'active'
+                      && request.resource.data.status in ['used', 'discarded']
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'doneAt', 'doneBy'])
+                      && request.resource.data.doneAt == request.time
+                      && request.resource.data.doneBy is string && request.resource.data.doneBy.size() <= 20;
+        allow delete: if false;
       }
       match /taskLogs/{logId} {
         allow read: if isAdmin() && tasksOn();

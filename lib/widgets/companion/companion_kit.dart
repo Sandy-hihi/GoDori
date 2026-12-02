@@ -249,7 +249,7 @@ class _CompanionScaffoldState extends State<CompanionScaffold> {
   @override
   void initState() {
     super.initState();
-    PadIdleHome.hold(this); // 게임 진행 중에는 30분 자동 홈으로 가지 않음
+    PadIdleHome.holdLong(this); // 게임 진행 중에는 30분 대신 1시간 안 만지면 홈으로 (242차 — 켜 둔 채 떠나면 잔상·앞 손님 화면)
     bindTrLanguage();
     Voice.instance.prepare(); // 189차: 더빙 파일 목록 미리 읽기
   }

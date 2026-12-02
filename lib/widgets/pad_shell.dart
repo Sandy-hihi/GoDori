@@ -177,7 +177,7 @@ class _PadSidebarState extends State<PadSidebar> {
     final scale = screen.height / design.height;
     return StreamBuilder<HomeLayout>(
       stream: _layout,
-      initialData: _last,
+      initialData: HomeLayoutService.lastForStore() ?? _last, // 238차: 홈에서 받은 매장 배치부터
       builder: (context, snap) {
         if (snap.data != null) _last = snap.data!;
         final layout = _last.forPadScreens();

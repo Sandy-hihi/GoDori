@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/parking_service.dart';
+import 'package:boardpad/widgets/pad_idle_home.dart';
 
 /// 233차 주차 관리 — 매장용 패드(방 0) 쪽
 /// - [ParkingWatcher]: 사장님 요청이 오면 어느 탭에 있든 소리 + 답하기 창. 답이 없으면 30초마다 소리 (요청마다 최대 4번)
@@ -85,6 +86,7 @@ class _ParkingWatcherState extends State<ParkingWatcher> {
       _rings[r.id] = 1;
     }
     _player.play(AssetSource(_sound));
+    PadIdleHome.bump(); // 240차: 알림이 울린 뒤 5분은 자동 업데이트 창을 안 띄움
     _showNext();
   }
 
@@ -96,6 +98,7 @@ class _ParkingWatcherState extends State<ParkingWatcher> {
       _rings[r.id] = (_rings[r.id] ?? 0) + 1;
     }
     _player.play(AssetSource(_sound));
+    PadIdleHome.bump(); // 240차
     _showNext();
   }
 

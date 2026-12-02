@@ -15,7 +15,9 @@ class OneNightSeriesScreen extends StatelessWidget {
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(28),
-          child: Wrap(spacing: 24, runSpacing: 24, alignment: WrapAlignment.center, children: [
+          // 239차: 두 카드 높이를 같게 — 더 긴 쪽에 맞춤
+          child: IntrinsicHeight(
+            child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             _SeriesCard(
               emoji: '🐺🧛',
               title: const Tr('한밤의 늑대인간 · 황혼에서 새벽까지 · 한밤의 뱀파이어', 'Werewolf · Daybreak · Vampire', '一夜狼人 · 破晓 · 一夜吸血鬼',
@@ -27,6 +29,7 @@ class OneNightSeriesScreen extends StatelessWidget {
               color: _wolf,
               onTap: () => homeGo(context, const WerewolfScreen()),
             ),
+            const SizedBox(width: 24),
             _SeriesCard(
               emoji: '🔤',
               title: const Tr('한밤의 수수께끼', 'Werewords', '一夜猜词', 'ワンナイト人狼ワード'),
@@ -37,6 +40,7 @@ class OneNightSeriesScreen extends StatelessWidget {
               onTap: () => homeGo(context, const WerewordsScreen()),
             ),
           ]),
+          ),
         ),
       ),
     );
@@ -59,17 +63,18 @@ class _SeriesCard extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(24),
         onTap: onTap,
+        // 239차: 높이 고정(280)이라 긴 설명이 잘렸음 → 내용만큼 늘어남(최소 300)
         child: Container(
-          width: 420,
-          height: 280,
+          width: 460,
+          constraints: const BoxConstraints(minHeight: 300),
           padding: const EdgeInsets.all(26),
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(24), border: Border.all(color: color, width: 3)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(emoji, style: const TextStyle(fontSize: 44)),
             const SizedBox(height: 12),
-            TrText(title, maxLines: 2, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: color, height: 1.25)),
+            TrText(title, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: color, height: 1.25)),
             const SizedBox(height: 10),
-            Expanded(child: TrText(desc, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: kBody, height: 1.4))),
+            TrText(desc, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: kBody, height: 1.4)),
           ]),
         ),
       ),

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'package:boardpad/l10n/guest_language.dart';
 import 'package:boardpad/services/admin_session.dart';
+import 'package:boardpad/services/app_update_service.dart';
 import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/widgets/pad_shell.dart';
 
@@ -21,7 +22,13 @@ import 'package:boardpad/widgets/pad_shell.dart';
 ///   roomStatus를 아직 못 읽었으면(null) 보내지 않음.
 /// - 관리자 패드(방 0)·로그인 화면·관리자 웹에서는 아무것도 안 함
 /// - 게임도구 타이머·스톱워치가 돌거나 룰 영상이 재생 중이면 기다림([hold]) — 끝난 뒤부터 다시 30분
+/// - 242차: 유튜브 설명 영상·게임 진행 화면은 1시간 안 만지면 홈으로([holdLong])
 /// main.dart 의 MaterialApp.builder 에서 모든 화면을 감쌈.
+///
+/// 240차: 자동 업데이트(app_update_service.dart)가 '지금 설치 창을 띄워도 되는지'를 여기서 물어봄 — [updateWindowOpen].
+///   손님 방 패드: 결제 전 패드 주문이 없고(토스 연동 매장) 30분 넘게 아무도 안 만짐 + 타이머·영상이 안 돌 때.
+///   매장용 패드(방 0): 5분 넘게 안 만지고 알림음(새 주문·직원 호출·주차)도 안 울렸을 때 — 알림음이 [bump]를 부름.
+///   매장 설정 '태블릿 자동 업데이트'(features.autoUpdate)가 꺼져 있으면 언제나 false.
 class PadIdleHome extends StatefulWidget {
   final Widget child;
   const PadIdleHome({super.key, required this.child});
@@ -30,9 +37,59 @@ class PadIdleHome extends StatefulWidget {
 
   static final Set<Object> _holds = {};
 
+  /// 240차: 마지막으로 화면을 만지거나 알림음이 울린 때 (홈으로 보낸 뒤에도 그대로 — 자동 업데이트용)
+  static DateTime lastActivity = DateTime.now();
+
+  /// 240차: 알림음이 울릴 때 부름 — 그 뒤 5분은 매장용 패드에 설치 창을 안 띄움
+  static void bump() => lastActivity = DateTime.now();
+
+  static _PadIdleHomeState? _live;
+
+  static const guestUpdateIdle = Duration(minutes: 30);
+  static const adminUpdateIdle = Duration(minutes: 5);
+
+  /// 240차: 지금 설치 창을 띄워도 되는지 (로그인 화면·관리자 웹·재고 앱은 false)
+  static bool updateWindowOpen([DateTime? now]) {
+    final s = _live;
+    if (s == null || s._store == null) return false;
+    return canAutoUpdate(
+      admin: s._admin,
+      autoUpdate: s._autoUpdate,
+      held: _holds.isNotEmpty || _longHolds.isNotEmpty,
+      idle: (now ?? DateTime.now()).difference(lastActivity),
+      tossPos: s._tossPos,
+      roomBusy: s._roomBusy,
+    );
+  }
+
+  /// 240차: [updateWindowOpen]의 판단 (테스트용으로 따로 뺌)
+  static bool canAutoUpdate({
+    required bool admin,
+    required bool? autoUpdate, // null = 매장 설정을 아직 못 읽음 → 안 띄움
+    required bool held,
+    required Duration idle,
+    required bool? tossPos,
+    bool? roomBusy,
+  }) {
+    if (autoUpdate != true || held) return false;
+    if (admin) return idle >= adminUpdateIdle;
+    return idle >= guestUpdateIdle && (tossPos == false || (tossPos == true && roomBusy == false));
+  }
+
   /// 돌아가는 동안엔 홈으로 보내지 않음 (타이머·스톱워치·영상 재생)
   static void hold(Object owner) => _holds.add(owner);
-  static void release(Object owner) => _holds.remove(owner);
+  static void release(Object owner) {
+    _holds.remove(owner);
+    _longHolds.remove(owner);
+  }
+
+  /// 242차: 화면이 열려 있기만 한 경우(유튜브 설명 영상·게임 진행 아발론 등)는 무한정 기다리지 않고
+  /// 아무도 안 만진 지 [longIdleLimit]가 지나면 홈으로 — 손님이 켜 둔 채 떠나면 같은 화면이 몇 시간 떠 있어
+  /// 다음 손님이 앞 손님 화면을 보고, 태블릿 LCD에 잔상(이미지 리텐션)도 생겼음.
+  /// 자동 업데이트 창은 [hold]처럼 막음(홈으로 가서 화면이 닫히면 풀림).
+  static const longIdleLimit = Duration(hours: 1);
+  static final Set<Object> _longHolds = {};
+  static void holdLong(Object owner) => _longHolds.add(owner);
 
   /// 홈으로 보낼 때인지 (테스트용으로 따로 뺌)
   static bool shouldGoHome({
@@ -60,6 +117,8 @@ class _PadIdleHomeState extends State<PadIdleHome> {
   DateTime _last = DateTime.now();
   String? _store; // 손님 방 패드로 로그인한 매장 (아니면 null)
   int? _room;
+  bool _admin = false; // 240차: 매장용 패드(방 0)로 로그인 — 홈으로 보내기는 안 하고 자동 업데이트만 봄
+  bool? _autoUpdate; // 240차: features.autoUpdate (null = 아직 못 읽음)
   bool? _tossPos;
   bool? _roomBusy; // 204차: 토스 연동 매장일 때만 — roomStatus.open이 비어 있지 않음
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _roomSub;
@@ -68,6 +127,7 @@ class _PadIdleHomeState extends State<PadIdleHome> {
   @override
   void initState() {
     super.initState();
+    PadIdleHome._live = this;
     try {
       _authSub = FirebaseAuth.instance.idTokenChanges().listen(_onUser);
     } catch (_) {
@@ -80,6 +140,7 @@ class _PadIdleHomeState extends State<PadIdleHome> {
     final gen = ++_gen;
     String? store;
     int? room;
+    var admin = false;
     if (user != null) {
       try {
         final claims = await tokenClaimsOf(user);
@@ -87,6 +148,11 @@ class _PadIdleHomeState extends State<PadIdleHome> {
         if (claims?['pad'] == true && claims?['store'] is String && r is num && r >= 1) {
           store = claims!['store'] as String;
           room = r.toInt();
+        } else if (claims?['admin'] == true && claims?['store'] is String && AppUpdateService.supported) {
+          // 240차: 매장용 패드(방 0) — 안드로이드 앱에서만(관리자 웹은 자동 업데이트와 상관없음)
+          store = claims!['store'] as String;
+          room = 0;
+          admin = true;
         }
       } catch (_) {
         return; // 토큰을 잠깐 못 읽음(인터넷 끊김 등) — 지금 상태 그대로
@@ -95,6 +161,8 @@ class _PadIdleHomeState extends State<PadIdleHome> {
     if (gen != _gen || (store == _store && room == _room)) return;
     _store = store;
     _room = room;
+    _admin = admin;
+    _autoUpdate = null;
     _tossPos = null;
     _last = DateTime.now();
     await _storeSub?.cancel();
@@ -104,8 +172,10 @@ class _PadIdleHomeState extends State<PadIdleHome> {
     // 매장 문서(누구나 읽기) — 운영자가 토스 연동을 켜고 끄면 바로 따라감. 문서 하나라 사용량 집계(metered)는 생략
     _storeSub = FirebaseFirestore.instance.collection('stores').doc(store).snapshots().listen(
       (s) {
-        _tossPos = StoreFeatures.fromStoreData(s.data()).tossPos;
-        _watchRoom(_tossPos == true);
+        final f = StoreFeatures.fromStoreData(s.data());
+        _tossPos = f.tossPos;
+        _autoUpdate = f.autoUpdate;
+        _watchRoom(_tossPos == true && !_admin);
       },
       onError: (e) => debugPrint('PadIdleHome: $e'),
     );
@@ -135,21 +205,22 @@ class _PadIdleHomeState extends State<PadIdleHome> {
     );
   }
 
-  void _touched() => _last = DateTime.now();
+  void _touched() => _last = PadIdleHome.lastActivity = DateTime.now();
 
   void _tick() {
     final now = DateTime.now();
     if (PadIdleHome._holds.isNotEmpty) {
-      _last = now; // 타이머·영상이 끝난 뒤부터 다시 셈
+      _last = PadIdleHome.lastActivity = now; // 타이머·영상이 끝난 뒤부터 다시 셈
       return;
     }
     if (!PadIdleHome.shouldGoHome(
       lastActivity: _last,
       now: now,
-      guestPad: _store != null,
+      guestPad: _store != null && !_admin,
       tossPos: _tossPos,
       held: false,
       roomBusy: _roomBusy,
+      limit: PadIdleHome._longHolds.isNotEmpty ? PadIdleHome.longIdleLimit : PadIdleHome.idleLimit, // 242차
     )) {
       return;
     }
@@ -160,6 +231,7 @@ class _PadIdleHomeState extends State<PadIdleHome> {
 
   @override
   void dispose() {
+    if (PadIdleHome._live == this) PadIdleHome._live = null;
     _check?.cancel();
     _authSub?.cancel();
     _storeSub?.cancel();

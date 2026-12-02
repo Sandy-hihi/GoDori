@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:boardpad/services/app_update_service.dart';
 import 'package:boardpad/shell/shell_messages.dart';
@@ -9,6 +11,9 @@ import 'package:boardpad/shell/shell_messages.dart';
 ///  · 패드 로그인 화면 맨 아래: [AppUpdateButton.panel] — 새 버전 정보 + [새 버전 설치]
 /// 손님 화면에는 그대로 안 보임(직원·관리자 화면에만 붙임). 직원용이라 한국어만.
 /// 화면이 열릴 때 새 버전을 한 번 더 확인함(작은 version.json 하나 — 서버 비용 0에 가까움).
+/// 238차: 버튼이 화면에 있는 동안 5분마다도 확인 — 예전엔 켤 때·1시간마다만 봐서, 관리자 패드를 켜 둔 채
+///   새 버전을 올리면 한참 버튼이 안 떴음(그래서 로그아웃 → 손님 방 로그아웃 창에서 설치하게 됐음).
+///   로그인 화면도 관리자 패드에서 돌아왔을 때 다시 확인(login_screen.dart). 받는 중·결과 문구는 AppUpdateService.status로 같이
 class AppUpdateButton extends StatefulWidget {
   final bool bar;
   const AppUpdateButton.bar({super.key}) : bar = true;
@@ -19,13 +24,22 @@ class AppUpdateButton extends StatefulWidget {
 }
 
 class _AppUpdateButtonState extends State<AppUpdateButton> {
-  bool _busy = false;
-  String? _msg;
+  static const _recheck = Duration(minutes: 5);
+  Timer? _timer;
 
   @override
   void initState() {
     super.initState();
-    if (AppUpdateService.supported) AppUpdateService.instance.check();
+    if (AppUpdateService.supported) {
+      AppUpdateService.instance.check();
+      _timer = Timer.periodic(_recheck, (_) => AppUpdateService.instance.check());
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
   }
 
   static String _title(AppRelease r) {
@@ -39,16 +53,8 @@ class _AppUpdateButtonState extends State<AppUpdateButton> {
   }
 
   Future<void> _install() async {
-    setState(() {
-      _busy = true;
-      _msg = null;
-    });
     final msg = await AppUpdateService.instance.install();
     if (!mounted) return;
-    setState(() {
-      _busy = false;
-      _msg = msg;
-    });
     if (widget.bar) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -91,26 +97,28 @@ class _AppUpdateButtonState extends State<AppUpdateButton> {
   @override
   Widget build(BuildContext context) {
     if (!AppUpdateService.supported) return const SizedBox.shrink();
-    return ValueListenableBuilder<AppRelease?>(
-      valueListenable: AppUpdateService.instance.available,
-      builder: (context, r, _) {
+    final svc = AppUpdateService.instance;
+    return ListenableBuilder(
+      listenable: Listenable.merge([svc.available, svc.busy, svc.status]),
+      builder: (context, _) {
+        final r = svc.available.value;
         if (r == null) return const SizedBox.shrink();
-        return widget.bar ? _barButton(r) : _panel(r);
+        return widget.bar ? _barButton(r, svc.busy.value) : _panel(r, svc.busy.value, svc.status.value);
       },
     );
   }
 
-  Widget _barButton(AppRelease r) {
+  Widget _barButton(AppRelease r, bool busy) {
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: FilledButton.icon(
-        onPressed: _busy ? null : () => _confirm(r),
+        onPressed: busy ? null : () => _confirm(r),
         style: FilledButton.styleFrom(
           backgroundColor: const Color(0xFFFFD54F),
           foregroundColor: const Color(0xFF4E3B00),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         ),
-        icon: _busy
+        icon: busy
             ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
             : const Icon(Icons.system_update_alt, size: 18),
         label: const Text('업데이트', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -118,7 +126,7 @@ class _AppUpdateButtonState extends State<AppUpdateButton> {
     );
   }
 
-  Widget _panel(AppRelease r) {
+  Widget _panel(AppRelease r, bool busy, String? msg) {
     final now = _nowText();
     return Container(
       margin: const EdgeInsets.only(top: 16),
@@ -133,16 +141,16 @@ class _AppUpdateButtonState extends State<AppUpdateButton> {
             const SizedBox(height: 6),
             Text(r.notes, style: const TextStyle(color: Colors.black87, height: 1.35)),
           ],
-          if (_msg != null) ...[
+          if (msg != null) ...[
             const SizedBox(height: 8),
-            Text(_msg!, style: const TextStyle(color: Color(0xFF2E3A8C), height: 1.35)),
+            Text(msg, style: const TextStyle(color: Color(0xFF2E3A8C), height: 1.35)),
           ],
           const SizedBox(height: 10),
           SizedBox(
             height: 46,
             child: OutlinedButton.icon(
-              onPressed: _busy ? null : _install,
-              icon: _busy
+              onPressed: busy ? null : _install,
+              icon: busy
                   ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                   : const Icon(Icons.system_update_alt, size: 20),
               label: const Text('업데이트 설치', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),

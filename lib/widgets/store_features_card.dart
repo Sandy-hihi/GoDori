@@ -11,6 +11,7 @@ const _toss = Color(0xFF3182F6);
 ///   패드 관리자 대시보드(방 번호 0): 사장님이 여기서 켜고 끔 (서버 /api/store/features)
 ///   토스 POS 연동: 운영자 페이지에서만 바꿈 — 여기서는 지금 상태만 보여 줌
 ///   232차: 업무 분배·재고관리·주차 관리 '사용' — 운영자가 허용한 것만 줄이 보이고, 사장님이 켜야 매장용 패드(방 0) 탭이 생김
+///   240차: 태블릿 자동 업데이트 — 끄면 새 버전 설치 창이 저절로 안 뜸(버튼으로는 언제나 설치)
 class StoreFeaturesCard extends StatefulWidget {
   const StoreFeaturesCard({super.key});
 
@@ -63,6 +64,25 @@ class _StoreFeaturesCardState extends State<StoreFeaturesCard> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(on ? '$name을(를) 켰어요. 매장용 패드(방 0)에 탭이 생겨요.' : '$name을(를) 껐어요. 매장용 패드에서 탭이 사라져요. 지난 기록은 지워지지 않아요.'),
+      ));
+    } on AdminLoginException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  // 240차: 태블릿 자동 업데이트
+  Future<void> _setAutoUpdate(bool on) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await StoreFeaturesService.setAutoUpdate(on);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(on
+            ? '자동 업데이트를 켰어요. 새 버전이 나오면 손님이 없는 빈 시간에 태블릿에 설치 창이 떠요.'
+            : '자동 업데이트를 껐어요. 새 버전은 태블릿의 [업데이트] 버튼으로 설치해 주세요.'),
       ));
     } on AdminLoginException catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
@@ -201,6 +221,20 @@ class _StoreFeaturesCardState extends State<StoreFeaturesCard> {
                       ]),
               ),
               if (f != null) ..._padFeatureRows(f),
+              const Divider(height: 24),
+              _row(
+                icon: Icons.system_update_outlined,
+                color: _navy,
+                title: '태블릿 자동 업데이트',
+                description: '고도리 새 버전이 나오면 태블릿이 미리 받아 두고, 손님이 없는 빈 시간에 설치 창을 띄워요.\n'
+                    '손님 방 패드는 결제 전 주문이 없고 30분 넘게 아무도 안 만졌을 때, 매장용 패드(방 0)는 5분 넘게 안 만졌을 때만 떠요. '
+                    '직원이 \'설치\'를 한 번 누르면 10~20초 뒤 고도리가 다시 켜져요. 꺼도 [업데이트] 버튼으로는 언제나 설치할 수 있어요.',
+                trailing: Switch(
+                  value: f?.autoUpdate ?? false,
+                  activeTrackColor: _navy,
+                  onChanged: (f == null || _saving) ? null : _setAutoUpdate,
+                ),
+              ),
             ],
           );
         },

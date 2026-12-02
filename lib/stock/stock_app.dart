@@ -7,7 +7,10 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:boardpad/services/admin_session.dart';
+import 'package:boardpad/services/stock_live_service.dart';
 import 'package:boardpad/services/stock_service.dart';
+import 'package:boardpad/widgets/stock_board.dart';
+import 'package:boardpad/widgets/stock_pad.dart';
 import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/stock/owner_parking_screen.dart';
@@ -440,6 +443,45 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
     }, onError: fail));
   }
 
+  // 239차: 재고 부족 신고 — 직원·사장님 모두 (사장님 폰으로 알림)
+  Widget _reportCard() => Card(
+        elevation: 0,
+        margin: const EdgeInsets.only(bottom: 16),
+        color: const Color(0xFFFFF4E8),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          leading: const Icon(Icons.report_outlined, color: _orange, size: 30),
+          title: const Text('재고 부족 신고', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          subtitle: const Text('떨어진 품목을 사장님께 바로 알려요'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => showStockReportDialog(context, by: widget.session.owner ? '사장님' : ''),
+        ),
+      );
+
+  // 239차: 지금 재고 — 매장 패드·관리자 웹과 같은 화면(좁으면 목록 → 누르면 상세·[수량 조정])
+  Widget _boardCard() => Card(
+        elevation: 0,
+        margin: const EdgeInsets.only(bottom: 16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          leading: const Icon(Icons.inventory_outlined, color: kAdminAccent, size: 30),
+          title: const Text('지금 재고', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          subtitle: const Text('품목별 수량·입출고 기록, 입고·출고 바로 넣기'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => Scaffold(
+              appBar: AppBar(title: const Text('지금 재고', style: TextStyle(fontWeight: FontWeight.bold))),
+              body: Padding(
+                padding: const EdgeInsets.all(12),
+                child: StockBoard(by: widget.session.owner ? '사장님' : '', source: 'phone'),
+              ),
+            ),
+          )),
+        ),
+      );
+
   // 233차: 사장님 + 주차 관리를 켠 매장 — 홈 맨 위 카드
   Widget _parkingCard() => Card(
         elevation: 0,
@@ -667,6 +709,8 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
     final done = counts.where((c) => !c.isOpen).toList();
     return ListView(padding: const EdgeInsets.all(16), children: [
       if (parking) _parkingCard(),
+      _reportCard(), // 239차
+      _boardCard(), // 239차
       if (items.isEmpty)
         _infoCard(Icons.info_outline, '셀 항목이 아직 없어요', '사장님이 관리자 웹 → 재고관리 → [재고 항목]에서 항목을 만들면 여기에 바로 나와요.')
       else ...[
@@ -896,7 +940,8 @@ class _StockCountScreenState extends State<StockCountScreen> {
           Text(missing == 0 ? '항목 ${items.length}개를 모두 셌어요.' : '아직 안 센 항목이 $missing개 있어요. 빈칸으로 끝낼까요?',
               style: TextStyle(color: missing == 0 ? Colors.black87 : _red, fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
-          const Text('끝내면 사장님이 관리자 웹에서 결과를 확인해요. 끝낸 뒤 고칠 땐 사장님이 다시 열어 줘야 해요.',
+          const Text('끝내면 센 숫자가 각 품목의 \'지금 재고\' 수량이 되고, 사장님이 관리자 웹에서 결과를 확인해요. '
+              '끝낸 뒤 고칠 땐 사장님이 다시 열어 줘야 해요.',
               style: TextStyle(color: Colors.black54)),
           const SizedBox(height: 12),
           TextField(
@@ -929,9 +974,27 @@ class _StockCountScreenState extends State<StockCountScreen> {
       }
       return;
     }
+    // 239차: 센 숫자 → 품목 '지금 수량' (서버 — 적정 재고 아래인 알림 품목은 사장님 폰 알림). 인터넷이 끊겼으면 못 넣음
+    String stockMsg = '';
+    if (!queued && c.counts.isNotEmpty) {
+      try {
+        await StockLiveService.changeQty(
+          [for (final e in c.counts.entries) StockChange(e.key, 'set', e.value)],
+          source: 'count',
+          by: c.counter,
+          countId: widget.countId,
+        );
+        stockMsg = ' 지금 재고 수량도 바꿨어요.';
+      } catch (e) {
+        stockMsg = ' (지금 재고 수량은 못 바꿨어요: $e — 사장님이 관리자 웹에서 고칠 수 있어요)';
+      }
+    } else if (queued) {
+      stockMsg = ' 지금 재고 수량은 인터넷이 될 때 사장님이 관리자 웹에서 맞춰 주세요.';
+    }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(queued ? '끝냈어요. 인터넷이 연결되면 사장님 화면에 올라가요.' : '조사를 끝냈어요. 수고하셨어요!'),
+      duration: const Duration(seconds: 6),
+      content: Text((queued ? '끝냈어요. 인터넷이 연결되면 사장님 화면에 올라가요.' : '조사를 끝냈어요. 수고하셨어요!') + stockMsg),
     ));
     Navigator.of(context).pop();
   }
