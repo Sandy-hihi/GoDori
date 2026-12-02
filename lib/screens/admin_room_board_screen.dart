@@ -74,6 +74,7 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
         _callsLoaded = true;
       });
     }, onError: fail));
+    RoomNamesService.ensure(); // 224차: 방 이름
     _subs.add(RoomSettingsService.watchCount().listen((n) {
       if (mounted) setState(() => _roomCount = n);
     }));
@@ -229,12 +230,24 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Text('${e.room}',
-                      style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: empty ? Colors.black38 : Colors.black87)),
-                  const SizedBox(width: 4),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text('번 방', style: TextStyle(color: empty ? Colors.black38 : Colors.black54)),
+                  // 224차: 방 이름 — 자유 이름이면 이름만 크게, 아니면 번호 + '번 룸/번 방/번'
+                  Flexible(
+                    child: RoomNamesBuilder(
+                      builder: (context, names) => names.isCustom(e.room)
+                          ? Text(names.label(e.room),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: empty ? Colors.black38 : Colors.black87))
+                          : Row(mainAxisSize: MainAxisSize.min, children: [
+                              Text('${e.room}',
+                                  style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: empty ? Colors.black38 : Colors.black87)),
+                              const SizedBox(width: 4),
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: Text(names.suffix.trim(), style: TextStyle(color: empty ? Colors.black38 : Colors.black54)),
+                              ),
+                            ]),
+                    ),
                   ),
                   const Spacer(),
                   if (groupColor != null) ...[
@@ -293,7 +306,7 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
                     style: const TextStyle(color: Colors.black54, fontSize: 12))
               // 114차: 포스 자리이동·합석으로 옮겨 간 방
               else if (empty && settledToday && e.movedTo != null)
-                Text('${_hm(e.settledAt!)} ${e.movedTo}번 방으로 옮김', style: const TextStyle(color: Colors.black45, fontSize: 12))
+                Text('${_hm(e.settledAt!)} ${RoomNamesService.current.label(e.movedTo)}${koreanRo(RoomNamesService.current.label(e.movedTo))} 옮김', style: const TextStyle(color: Colors.black45, fontSize: 12))
               else if (empty && settledToday)
                 Text('마지막 정산 ${_hm(e.settledAt!)}', style: const TextStyle(color: Colors.black38, fontSize: 12))
               else if (empty)
@@ -319,7 +332,7 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('${e.room}번 방 · ${e.stateLabel}${e.group == null ? '' : ' · 단체 ${e.group!.rooms.join('·')}번'}', style: const TextStyle(fontWeight: FontWeight.bold)),
+        title: Text('${RoomNamesService.current.label(e.room)} · ${e.stateLabel}${e.group == null ? '' : ' · 단체 ${e.group!.rooms.join('·')}번'}', style: const TextStyle(fontWeight: FontWeight.bold)),
         content: SizedBox(
           width: adminDialogWidth(ctx, 520),
           child: SingleChildScrollView(
@@ -407,7 +420,7 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
                 ];
                 final ok = await showBusyConfirm(
                   ctx,
-                  title: '${e.room}번 방 비우기',
+                  title: '${RoomNamesService.current.label(e.room)} 비우기',
                   message: '손님이 나간 방을 정리해요.\n'
                       '${parts.isEmpty ? '' : '${parts.join(' · ')}\n'}'
                       '주문 내역을 비우고, 그 방 손님 패드는 처음 화면(기본 언어)으로 돌아가요.\n'

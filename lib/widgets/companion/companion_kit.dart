@@ -443,7 +443,8 @@ class SetupCard extends StatelessWidget {
 }
 
 /// 밤 대본을 차례로 읽는 화면 (어두운 바탕, 지금 줄 크게)
-/// [onDone]은 끝까지 읽었을 때 부름. 화면을 닫거나 [멈추기]를 누르면 바로 멈춤
+/// [onDone]은 끝까지 읽었을 때 부름. 화면을 닫으면 바로 멈춤
+/// 219차: [일시정지]는 나가지 않고 그 자리에서 멈춤 → [계속]이면 이어서(세던 초는 남은 초부터, 읽던 대사는 그 줄 처음부터)
 class NightRunner extends StatefulWidget {
   final List<ScriptLine> lines;
   final VoidCallback onDone;
@@ -466,6 +467,8 @@ class _NightRunnerState extends State<NightRunner> {
   int _left = 0; // 남은 초 (countdown 줄)
   int _run = 0;
   bool _finished = false;
+  bool _paused = false; // 219차
+  bool _waiting = false; // 지금 줄을 다 읽고 초를 세는 중
 
   @override
   void initState() {
@@ -481,29 +484,37 @@ class _NightRunnerState extends State<NightRunner> {
 
   bool _alive(int id) => mounted && id == _run;
 
-  Future<void> _start(int from) async {
+  /// [resumeLeft]: 일시정지 뒤 [계속] — 첫 줄은 다시 읽지 않고 남은 초부터 셈
+  Future<void> _start(int from, {int? resumeLeft}) async {
     final id = ++_run;
     await Voice.instance.stop();
     if (!_alive(id)) return;
     setState(() {
       _finished = false;
+      _paused = false;
       _index = from;
-      _left = 0;
+      if (resumeLeft == null) _left = 0;
     });
     for (var i = from; i < widget.lines.length; i++) {
       if (!_alive(id)) return;
       final line = widget.lines[i];
-      setState(() {
-        _index = i;
-        _left = 0;
-      });
-      await Voice.instance.play(line.line);
-      if (!_alive(id)) return;
-      for (var s = line.pause; s > 0; s--) {
-        if (line.countdown) setState(() => _left = s);
+      final skipVoice = i == from && resumeLeft != null;
+      if (!skipVoice) {
+        setState(() {
+          _index = i;
+          _left = 0;
+          _waiting = false;
+        });
+        await Voice.instance.play(line.line);
+        if (!_alive(id)) return;
+      }
+      setState(() => _waiting = true);
+      for (var s = skipVoice ? resumeLeft : line.pause; s > 0; s--) {
+        setState(() => _left = s);
         await Future.delayed(const Duration(seconds: 1));
         if (!_alive(id)) return;
       }
+      setState(() => _left = 0);
     }
     if (!_alive(id)) return;
     setState(() {
@@ -511,6 +522,23 @@ class _NightRunnerState extends State<NightRunner> {
       _left = 0;
     });
     widget.onDone();
+  }
+
+  void _pause() {
+    _run++; // 돌던 대본 멈춤 (자리는 그대로)
+    Voice.instance.stop();
+    setState(() => _paused = true);
+  }
+
+  void _resume() {
+    // 초를 세던 중이면 남은 초부터, 읽던 중이면 그 줄 처음부터
+    if (_waiting && _left > 0) {
+      _start(_index, resumeLeft: _left);
+    } else if (_waiting) {
+      _start(_index + 1 < widget.lines.length ? _index + 1 : _index);
+    } else {
+      _start(_index);
+    }
   }
 
   @override
@@ -548,7 +576,12 @@ class _NightRunnerState extends State<NightRunner> {
                       textAlign: TextAlign.center,
                       style: const TextStyle(color: Colors.white60, fontSize: 20, fontWeight: FontWeight.w600, height: 1.4)),
                 ],
-                if (_left > 0) ...[
+                if (_paused) ...[
+                  const SizedBox(height: 18),
+                  const TrText(Tr('일시정지됨', 'Paused', '已暂停', '一時停止中'),
+                      style: TextStyle(color: kAmber, fontSize: 22, fontWeight: FontWeight.w800)),
+                ],
+                if (_left > 0 && line.countdown) ...[
                   const SizedBox(height: 22),
                   Text('$_left',
                       style: const TextStyle(color: kAmber, fontSize: 72, fontWeight: FontWeight.w900, height: 1)),
@@ -558,15 +591,12 @@ class _NightRunnerState extends State<NightRunner> {
           ),
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
             BigButton(
-              label: const Tr('멈추기', 'Stop', '停止', '止める'),
-              icon: Icons.stop,
+              label: _paused ? const Tr('계속', 'Resume', '继续', '再開') : const Tr('일시정지', 'Pause', '暂停', '一時停止'),
+              icon: _paused ? Icons.play_arrow : Icons.pause,
               color: Colors.white,
-              outlined: true,
-              onTap: () {
-                _run++;
-                Voice.instance.stop();
-                widget.onStop();
-              },
+              outlined: !_paused,
+              textColor: kInk,
+              onTap: _finished ? null : (_paused ? _resume : _pause),
             ),
             const SizedBox(width: 18),
             BigButton(

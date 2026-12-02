@@ -1,5 +1,6 @@
 import 'package:boardpad/l10n/guest_language.dart';
 import 'dart:async';
+import 'package:boardpad/services/room_settings_service.dart';
 import 'dart:math';
 
 import 'package:audioplayers/audioplayers.dart';
@@ -147,8 +148,11 @@ Widget buildGridWidget(BuildContext context, GridItem item, int? roomNumber, {bo
             FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
-              child: GuestText('${roomNumber ?? '-'}번 룸',
-                  style: const TextStyle(fontSize: 30, height: 1.15, fontWeight: FontWeight.w800, color: Color(0xFFF4EBDC))),
+              // 224차: 방 이름 (관리자 웹 매장 설정 '방 이름')
+              child: RoomNamesBuilder(
+                builder: (context, names) => GuestText(names.label(roomNumber),
+                    style: const TextStyle(fontSize: 30, height: 1.15, fontWeight: FontWeight.w800, color: Color(0xFFF4EBDC))),
+              ),
             ),
           ],
         ),

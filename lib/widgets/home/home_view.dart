@@ -1,5 +1,6 @@
 import 'package:boardpad/widgets/store_brand.dart';
 import 'package:boardpad/l10n/guest_language.dart';
+import 'package:boardpad/services/room_settings_service.dart';
 import 'package:flutter/material.dart';
 
 import 'package:boardpad/models/home_layout.dart';
@@ -306,13 +307,15 @@ class HomeSidebar extends StatelessWidget {
                   color: fg.withValues(alpha: 0.65),
                 ),
               ),
-              GuestText(
-                '${roomNumber ?? '-'}번 룸',
-                style: TextStyle(
-                  fontSize: 28,
-                  height: 1.15,
-                  fontWeight: FontWeight.w800,
-                  color: fg,
+              RoomNamesBuilder( // 224차: 방 이름
+                builder: (context, names) => GuestText(
+                  names.label(roomNumber),
+                  style: TextStyle(
+                    fontSize: 28,
+                    height: 1.15,
+                    fontWeight: FontWeight.w800,
+                    color: fg,
+                  ),
                 ),
               ),
             ],

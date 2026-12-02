@@ -105,6 +105,7 @@ function getHandle() {
   const { createP6SyncRoutes, createFirestoreP6Data, p6Fetcher } = require('./src/p6-sync');
   const { createGameInfoRoutes, createFirestoreGameInfoData } = require('./src/game-info');
   const { createPopularRoutes, createFirestorePopular } = require('./src/popular');
+  const { createSuggestionRoutes, createFirestoreSuggestions } = require('./src/suggestions'); // 221차: 건의함
 
   const db = getDb();
   const storesData = createFirestoreStores(db);
@@ -165,6 +166,11 @@ function getHandle() {
     insights: createInsightRoutes({
       data: createFirestoreInsights(db),
       stores: storesData,
+      httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
+    }),
+    // 건의함 (221차): 관리자 웹 '건의함' → 운영자 페이지 '건의함'
+    suggestions: createSuggestionRoutes({
+      data: createFirestoreSuggestions(db),
       httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
     }),
     // 인기 보드게임 순위 (197차): 관리자 웹 [지금 다시 계산] — 평소엔 아래 popularRanks가 매시간

@@ -19,6 +19,7 @@ import 'package:boardpad/widgets/companion/companion_tools_card.dart';
 import 'admin_event_manage_screen.dart';
 import 'admin_game_manage_screen.dart';
 import 'admin_home_layout_screen.dart';
+import 'package:boardpad/widgets/room_names_card.dart';
 import 'admin_menu_manage_screen.dart';
 import 'admin_notice_manage_screen.dart';
 import 'admin_toss_pos_screen.dart';
@@ -41,6 +42,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
   // 섹션 바로가기 (110차): 넓은 화면은 오른쪽 '지금 설정' 요약 칸, 좁은 화면은 위쪽 칩.
   // 누르면 그 카드로 스크롤, 스크롤하면 지금 보이는 섹션을 강조.
   final _roomKey = GlobalKey();
+  final _roomNamesKey = GlobalKey(); // 224차
   final _flowKey = GlobalKey();
   final _featuresKey = GlobalKey();
   final _phoneKey = GlobalKey();
@@ -56,6 +58,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
   late final Stream<bool> _deviceStream = PadDeviceService.watchAutoLaunch(); // 142차: 요약 칸용
   late final List<_Section> _sections = [
     _Section('room', _roomKey, Icons.meeting_room_outlined, '방 개수'),
+    _Section('roomNames', _roomNamesKey, Icons.badge_outlined, '방 이름'),
     _Section('flow', _flowKey, Icons.room_service_outlined, '음식 수령 방식'),
     _Section('features', _featuresKey, Icons.tune, '기능 사용'),
     _Section('phone', _phoneKey, Icons.call_outlined, '매장 전화번호'),
@@ -259,6 +262,8 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
         children: [
           _roomCard(),
           const SizedBox(height: 24),
+          RoomNamesCard(key: _roomNamesKey), // 224차: 방 이름 (10번 룸/방/번, 방마다 자유 이름)
+          const SizedBox(height: 24),
           _OrderFlowCard(key: _flowKey),
           const SizedBox(height: 24),
           StoreFeaturesCard(key: _featuresKey), // 59차: 패드 관리자 대시보드 켜기·끄기, 토스 POS 연동 상태
@@ -377,6 +382,14 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
           const SizedBox(height: 12),
           _summaryRow(_sec('room'), '방 개수', Text('$_saved개', style: _valueStyle),
               note: dirty ? '$_count개로 바꾸는 중 · 아직 저장 안 됨' : null),
+          // 224차: 방 이름 — 앱 전체가 같이 쓰는 구독(따로 안 읽음)
+          RoomNamesBuilder(
+            builder: (context, names) {
+              final custom = names.names.keys.where((n) => n <= (_saved ?? _count)).length;
+              return _summaryRow(_sec('roomNames'), '방 이름',
+                  Text('${names.defaultLabel(10)}${custom > 0 ? ' · $custom개 이름' : ''}', style: _valueStyle));
+            },
+          ),
           StreamBuilder<OrderFlow>(
             stream: _flowStream,
             builder: (context, snap) => _summaryRow(

@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:boardpad/services/room_settings_service.dart';
 
 import 'package:boardpad/models/order_flow.dart';
 import 'package:boardpad/models/staff_call_reason.dart';
@@ -41,9 +42,21 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
   // 한국 날짜 d의 0시 → UTC 시각
   static DateTime _startUtc(DateTime d) => DateTime.utc(d.year, d.month, d.day).subtract(const Duration(hours: 9));
 
+  void _onRoomNames() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    RoomNamesService.notifier.removeListener(_onRoomNames);
+    super.dispose();
+  }
+
   @override
   void initState() {
     super.initState();
+    RoomNamesService.ensure(); // 224차: 방 이름 (읽히면 다시 그림)
+    RoomNamesService.notifier.addListener(_onRoomNames);
     _load();
   }
 
@@ -225,7 +238,8 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
       child: Row(
         children: [
           SizedBox(width: 56, child: Text(_hm(e.at), style: const TextStyle(fontWeight: FontWeight.bold))),
-          SizedBox(width: 72, child: Text('${d['roomNumber'] ?? '?'}번 방', style: const TextStyle(fontWeight: FontWeight.bold))),
+          SizedBox(width: 88, child: Text(RoomNamesService.current.label(int.tryParse('${d['roomNumber']}')), // 224차: 방 이름
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold))),
           const Icon(Icons.notifications_active, size: 18, color: Color(0xFFE67E22)),
           const SizedBox(width: 6),
           Expanded(child: Text('직원 호출 — $label')),
@@ -234,6 +248,13 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
         ],
       ),
     );
+  }
+
+  /// 224차: 주문 문서 room('#10') → 자유 이름 또는 '#10'
+  static String _roomOf(Object? room) {
+    final raw = '${room ?? '?'}';
+    final n = int.tryParse(raw.replaceAll('#', '').trim());
+    return n == null ? raw : RoomNamesService.current.short(n);
   }
 
   Widget _orderRow(_LogEntry e) {
@@ -256,7 +277,8 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(width: 56, child: Text(_hm(e.at), style: const TextStyle(fontWeight: FontWeight.bold))),
-          SizedBox(width: 72, child: Text('${d['room'] ?? '?'}', style: const TextStyle(fontWeight: FontWeight.bold))),
+          SizedBox(width: 88, child: Text(_roomOf(d['room']), // 224차: 방 이름
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold))),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

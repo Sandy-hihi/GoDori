@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import '../firebase_options.dart';
 import '../services/admin_session.dart';
 import '../services/r2_upload.dart';
+import '../services/suggestion_service.dart' show Suggestion;
 
 class OpsException implements Exception {
   final String message;
@@ -92,6 +93,23 @@ class OpsService {
     }
     return out;
   }
+
+  /// 221차: 건의함 — 모든 매장 관리자가 보낸 건의 (openOnly면 '반영·완료' 뺌)
+  static Future<List<Suggestion>> suggestions({bool openOnly = true}) async {
+    final r = await _call('GET', '/api/ops/suggestions', query: {'status': openOnly ? 'open' : 'all'});
+    return [
+      for (final x in (r['items'] as List? ?? const []))
+        if (x is Map) Suggestion.fromJson(Map<String, dynamic>.from(x)),
+    ];
+  }
+
+  static Future<void> replySuggestion(String storeId, String id, {String? status, String? reply}) =>
+      _call('POST', '/api/ops/suggestions/reply', body: {
+        'storeId': storeId,
+        'id': id,
+        'status': ?status,
+        'reply': ?reply,
+      });
 
   static Future<List<Map<String, dynamic>>> stores() async {
     final r = await _call('GET', '/api/ops/stores');

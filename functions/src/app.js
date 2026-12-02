@@ -153,6 +153,7 @@ function createHandler({
   bgg, stores, getLegacySecrets = async () => ({}), verifyIdToken, createToken, attempts, video = null,
   ops = null, monitoring = null, revokeStoreTokens = async () => {}, now = () => Date.now(), toss = null, insights = null,
   translate = null, deleteStoreFiles = async () => ({}), orders = null, p6sync = null, gameInfo = null, popular = null,
+  suggestions = null, // 221차: 건의함
 }) {
   const limit = createLimiter(now);
 
@@ -749,6 +750,17 @@ function createHandler({
       if (path.startsWith('/api/stats/')) {
         if (!insights) throw httpError(503, 'NO_INSIGHTS', '매장 통계가 서버에 연결되지 않았어요.');
         return reply(200, await insights.route(req, path, { requireStoreUser, rate }));
+      }
+      // 221차: 건의함 — 관리자 웹이 운영자에게 건의 (src/suggestions.js)
+      if (path.startsWith('/api/suggest/')) {
+        if (!suggestions) throw httpError(503, 'NO_SUGGEST', '건의함이 서버에 연결되지 않았어요.');
+        return reply(200, await suggestions.route(req, path, { requireAdmin, rate }));
+      }
+      if (path === '/api/ops/suggestions' || path === '/api/ops/suggestions/reply') {
+        await requireOps(req);
+        rate('ops', 120, MIN, '운영자 요청');
+        if (!suggestions) throw httpError(503, 'NO_SUGGEST', '건의함이 서버에 연결되지 않았어요.');
+        return reply(200, await suggestions.opsRoute(req, path));
       }
       // 197차: 인기 보드게임 순위 — 관리자 웹 [지금 다시 계산]
       if (path.startsWith('/api/popular/')) {

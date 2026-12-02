@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:boardpad/services/room_settings_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:boardpad/models/order_flow.dart';
@@ -21,7 +22,21 @@ class AdminOrderScreen extends StatefulWidget {
   State<AdminOrderScreen> createState() => _AdminOrderScreenState();
 }
 
-class _AdminOrderScreenState extends State<AdminOrderScreen> {
+/// 223차: 관리자 패드를 탭 두 개로 — [주문 목록] · [패드 공지] (위에서 눌러 오감)
+/// - 새 주문·직원 호출 소리는 이 State의 구독이 냄 → 어느 탭에 있어도 남(탭은 화면 안에서만 바뀜, 화면을 새로 열지 않음)
+/// - 패드 공지 탭에 있는 동안 새 주문·호출이 오면 [주문 목록] 탭에 빨간 '새 주문' 표시 (그 탭을 누르면 사라짐)
+/// - 두 탭을 IndexedStack으로 둬서 오가도 주문 목록 구독을 다시 열지 않음(읽기 그대로). 패드 공지 탭은 처음 누를 때 만듦
+class _AdminOrderScreenState extends State<AdminOrderScreen> with SingleTickerProviderStateMixin {
+  late final TabController _tabs = TabController(length: 2, vsync: this)
+    ..addListener(() {
+      if (!mounted) return;
+      setState(() {
+        if (_tabs.index == 1) _noticeOpened = true;
+        if (_tabs.index == 0) _newWhileAway = false;
+      });
+    });
+  bool _noticeOpened = false; // 223차: 패드 공지 탭을 한 번이라도 열었는지
+  bool _newWhileAway = false; // 223차: 패드 공지 탭에 있는 동안 새 주문·호출이 옴
   final _audioPlayer = AudioPlayer();
   StreamSubscription? _callSubscription;
   StreamSubscription? _orderSubscription;
@@ -47,7 +62,17 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
     }, onError: (_) {});
   }
 
+  /// 224차: 주문 문서의 room('#10') → 자유 이름 또는 '#10'
+  static String _roomShort(RoomNames names, Object? room) {
+    final raw = '${room ?? '#?'}';
+    final n = int.tryParse(raw.replaceAll('#', '').trim());
+    return n == null ? raw : names.short(n);
+  }
+
   /// 새로 생긴 문서가 있으면 true. 서버 결과를 처음 받기 전까지는 목록만 채우고 false
+  /// 222차: 두 구독은 includeMetadataChanges: true — 안 그러면 캐시 결과와 서버 결과가 같을 때
+  /// '서버에서 왔음' 결과가 따로 안 와서 준비가 안 켜지고, 대시보드를 연 뒤 첫 주문·첫 호출이 무음이었음
+  /// (출처만 바뀐 결과는 docChanges가 비어 요금·metered 집계 0, 같은 번호는 _seen으로 걸러 소리 중복 없음)
   static bool _hasNew(QuerySnapshot snapshot, Set<String> seen, bool ready) {
     final ids = snapshot.docs.map((d) => d.id).toSet();
     final fresh = ready && ids.difference(seen).isNotEmpty;
@@ -58,11 +83,12 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
   void _listenForStaffCalls() {
     _callSubscription = StoreScope.col('staff_calls')
         .where('isAcknowledged', isEqualTo: false)
-        .snapshots()
+        .snapshots(includeMetadataChanges: true)
         .metered()
         .listen((snapshot) {
       if (_hasNew(snapshot, _seenCalls, _callsReady)) {
         _audioPlayer.play(AssetSource('sounds/ddingdong.mp3'));
+        _markAway();
       }
       if (!snapshot.metadata.isFromCache) _callsReady = true;
     });
@@ -77,18 +103,45 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
   void _listenForOrders() {
     _orderSubscription = StoreScope.col('orders')
         .where('status', isEqualTo: 'pending')
-        .snapshots()
+        .snapshots(includeMetadataChanges: true)
         .metered()
         .listen((snapshot) {
       if (_hasNew(snapshot, _seenOrders, _ordersReady)) {
         _audioPlayer.play(AssetSource(_orderSound));
+        _markAway();
       }
       if (!snapshot.metadata.isFromCache) _ordersReady = true;
     });
   }
 
+  // 223차: 패드 공지 탭에 있을 때 온 새 주문·호출 → [주문 목록] 탭에 표시
+  void _markAway() {
+    if (mounted && _tabs.index != 0 && !_newWhileAway) setState(() => _newWhileAway = true);
+  }
+
+  Widget _tabLabel(IconData icon, String text, {bool alert = false}) => Tab(
+        height: 50,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 22),
+            const SizedBox(width: 8),
+            Text(text, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+            if (alert) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(color: Colors.redAccent, borderRadius: BorderRadius.circular(10)),
+                child: const Text('새 주문', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+              ),
+            ],
+          ],
+        ),
+      );
+
   @override
   void dispose() {
+    _tabs.dispose();
     _callSubscription?.cancel();
     _orderSubscription?.cancel();
     _categorySubscription?.cancel();
@@ -155,21 +208,25 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
               icon: const Icon(Icons.logout, color: Colors.white70),
               label: const Text('로그아웃', style: TextStyle(color: Colors.white70, fontWeight: FontWeight.bold)),
             ),
-            const SizedBox(width: 12),
-            const Text('주문현황', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+          ],
+        ),
+        // 223차: 탭 두 개 — 주문 목록 / 패드 공지
+        bottom: TabBar(
+          controller: _tabs,
+          indicatorColor: Colors.white,
+          indicatorWeight: 4,
+          labelColor: Colors.white,
+          unselectedLabelColor: Colors.white54,
+          dividerColor: Colors.white24,
+          tabs: [
+            _tabLabel(Icons.receipt_long_rounded, '주문 목록', alert: _newWhileAway),
+            _tabLabel(Icons.campaign_rounded, '패드 공지'),
           ],
         ),
         iconTheme: const IconThemeData(color: Colors.white),
         actions: [
           // 212차: 새 버전이 있을 때만 [업데이트] (안드로이드 패드 앱) — 로그아웃 안 하고 바로 설치
           const AppUpdateButton.bar(),
-          // 206차: 모든 손님 패드에 팝업 공지 (마감 N분 전·커피 기계 청소 등)
-          TextButton.icon(
-            onPressed: () => showPadNoticeSender(context),
-            icon: const Icon(Icons.campaign_rounded, color: Colors.white),
-            label: const Text('패드 공지', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          ),
-          const SizedBox(width: 8),
           // 112차: 방 현황판 (방마다 이용 중·주문·결제 대기 — 읽기 전용, 뒤로 가기로 돌아옴)
           TextButton.icon(
             onPressed: () => Navigator.push(
@@ -204,7 +261,12 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
           ),
         ],
       ),
-      body: Column(
+      // 223차: 탭 — 0 주문 목록(예전 화면 그대로), 1 패드 공지(PadNoticePanel — 관리자 웹 '패드 공지'와 같은 화면)
+      body: IndexedStack(
+        index: _tabs.index,
+        sizing: StackFit.expand,
+        children: [
+      Column(
         children: [
           // ── 직원 호출 섹션 ──
           StreamBuilder<QuerySnapshot>(
@@ -268,7 +330,13 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Text(room, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: Colors.white)),
+                                RoomNamesBuilder( // 224차: 자유 이름을 정한 방은 이름
+                                  builder: (context, names) => FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(names.isCustom(int.tryParse(room)) ? names.label(int.tryParse(room)) : room,
+                                        style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: Colors.white)),
+                                  ),
+                                ),
                                 if (timeStr.isNotEmpty)
                                   Text(timeStr, style: const TextStyle(color: Colors.white70, fontSize: 11)),
                               ],
@@ -398,7 +466,17 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
-                                Text(data['room'] ?? '#?', style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white)),
+                                // 224차: 자유 이름을 정한 방은 이름, 아니면 '#10' 그대로
+                                RoomNamesBuilder(
+                                  builder: (context, names) => FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                                      child: Text(_roomShort(names, data['room']),
+                                          style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white)),
+                                    ),
+                                  ),
+                                ),
                                 const SizedBox(height: 4),
                                 Text(data['time'] ?? '', style: const TextStyle(color: Colors.white70)),
                                 const SizedBox(height: 6),
@@ -469,6 +547,12 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
           ),
         ],
       ),
+          // 패드 공지 탭 — 밝은 바탕(관리자 웹과 같은 모양). 처음 누르기 전엔 만들지 않음(구독 안 함)
+          _noticeOpened
+              ? const ColoredBox(color: Color(0xFFF4F6F8), child: SafeArea(top: false, child: PadNoticePanel()))
+              : const SizedBox.shrink(),
+        ],
+      ),
     ),
     );
   }
@@ -504,8 +588,10 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> {
             padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
             child: Row(
               children: [
-                Text((data['room'] ?? '#?').toString(),
-                    style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Colors.white)),
+                RoomNamesBuilder( // 224차: 방 이름
+                  builder: (context, names) => Text(_roomShort(names, data['room']),
+                      style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Colors.white)),
+                ),
                 const SizedBox(width: 10),
                 Text((data['time'] ?? '').toString(), style: const TextStyle(color: Colors.white70, fontSize: 13)),
                 const Spacer(),

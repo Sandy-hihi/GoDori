@@ -1,5 +1,6 @@
 import 'package:boardpad/l10n/guest_language.dart';
 import 'dart:async';
+import 'package:boardpad/services/room_settings_service.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:boardpad/models/order_flow.dart';
@@ -90,6 +91,8 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    RoomNamesService.ensure(); // 224차: 방 이름이 바뀌면 부제목도 바로
+    RoomNamesService.notifier.addListener(_onRoomNames);
     _flowSub = OrderFlowService.watch().listen((f) {
       if (mounted) setState(() => _flow = f);
     });
@@ -102,8 +105,13 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
     }
   }
 
+  void _onRoomNames() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    RoomNamesService.notifier.removeListener(_onRoomNames);
     _noteController.dispose();
     _scroll.dispose();
     _flowSub?.cancel();
@@ -624,7 +632,7 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
               current: 'food',
               roomNumber: widget.roomNumber,
               title: '음식 주문',
-              subtitle: '${widget.roomNumber ?? '-'}번 룸으로 가져다드려요',
+              subtitle: RoomNamesService.current.deliverTo(widget.roomNumber), // 224차: 방 이름
               headerBottom: _sections.isEmpty ? null : _categoryBar(),
               rightPanel: _cartPanel(),
               body: loading

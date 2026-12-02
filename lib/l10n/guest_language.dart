@@ -71,6 +71,14 @@ class GuestLanguage extends ChangeNotifier {
     if (exact != null) return exact[i];
     final custom = StoreTexts.of(code, text); // 168차: 사장님이 홈 화면에 쓴 글
     if (custom != null) return custom;
+    // 224차: 방 이름 ('10번 방'·'카운터' → Room 10·사장님이 쓴 외국어 이름), 'OO으로 가져다드려요'
+    final room = RoomLabels.of(i, text);
+    if (room != null) return room;
+    final deliver = RoomLabels.deliverPattern.firstMatch(text);
+    if (deliver != null) {
+      final r = RoomLabels.of(i, deliver[1]!);
+      if (r != null) return ['Delivered to {x}', '送至{x}', '{x}にお届けします'][i].replaceAll('{x}', r);
+    }
     final dated = _translateDateTime(text, i);
     if (dated != null) return dated;
     if (text.startsWith('전체 ')) {
@@ -290,6 +298,24 @@ class StoreTexts {
     if (m is! Map) return null;
     final v = m[text] ?? m[text.trim()];
     return v is String && v.trim().isNotEmpty ? v : null;
+  }
+}
+
+/// 224차: 방 이름의 외국어 — RoomNamesService(services/room_settings_service.dart)가 settings/rooms를 읽어 넣음.
+/// { 한국어 이름: [en, zh, ja] }. 아직 안 읽었으면 '10번 룸'·'10번 방'만 Room 10으로
+class RoomLabels {
+  static Map<String, List<String>> _m = const {};
+  static void update(Map<String, List<String>> table) => _m = table;
+  static final _fallback = RegExp(r'^(\d+)번 (?:룸|방)$');
+  static final deliverPattern = RegExp(r'^(.+?)(?:으로|로) 가져다드려요$');
+
+  static String? of(int i, String text) {
+    final t = text.trim();
+    final hit = _m[t];
+    if (hit != null) return hit[i];
+    final m = _fallback.firstMatch(t);
+    if (m == null) return null;
+    return ['Room {1}', '{1}号房', '{1}号室'][i].replaceAll('{1}', m[1]!);
   }
 }
 

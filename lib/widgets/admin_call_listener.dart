@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:boardpad/services/room_settings_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_ringtone_player/flutter_ringtone_player.dart';
 import 'package:boardpad/services/store_scope.dart';
@@ -24,6 +25,7 @@ class _AdminCallListenerState extends State<AdminCallListener> {
   @override
   void initState() {
     super.initState();
+    RoomNamesService.ensure(); // 224차: 방 이름
     _subscription = StoreScope.col('staff_calls')
         .where('isAcknowledged', isEqualTo: false)
         .snapshots()
@@ -88,7 +90,8 @@ class _AdminCallListenerState extends State<AdminCallListener> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          '${call['roomNumber']}번 방에서 호출',
+                          // 224차: 방 이름
+                          '${RoomNamesService.current.label(int.tryParse('${call['roomNumber']}'))}에서 호출',
                           style: const TextStyle(fontSize: 17),
                         ),
                         ElevatedButton(
