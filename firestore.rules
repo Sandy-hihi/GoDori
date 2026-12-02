@@ -3,7 +3,7 @@ rules_version = '2';
 // ─────────────────────────────────────────────────────────────
 // 고도리(GoDori) Firestore 보안 규칙 (3단계: 매장별 데이터, 47차)
 //
-// 데이터는 매장마다 따로: stores/{매장ID}/games, menus, orders, staff_calls, settings, videoStats, videoStatsDaily, stock_items·stock_counts(148차 재고관리)
+// 데이터는 매장마다 따로: stores/{매장ID}/games, menus, orders, staff_calls, settings, videoStats, videoStatsDaily, stock_items·stock_counts(148차 재고관리), parking(233차 주차 관리)
 //
 // 누가 무엇을 할 수 있나 (로그인은 전부 서버 함수 /api/auth/* 가 확인한 뒤 발급한 토큰)
 //   - 손님 패드: 매장 아이디 + 패드 비밀번호 + 방 번호 → 토큰 { pad: true, store, room }
@@ -180,6 +180,76 @@ service cloud.firestore {
         allow delete: if isAdmin();
       }
 
+      // ── 233차 주차 관리 — 운영자가 허용한 매장만(stores/{매장}.features.parking) ──
+      //   사장님(관리자 웹·폰 앱, 관리자 토큰)이 요청 → 매장용 패드(방 0)가 답. 기록은 지우지 않음(CSV)
+      //   답은 서버만 씀(/api/parking/answer — 사장님 폰 알림까지 한 번에). 앱이 직접 바꿀 수 있는 건 '취소'뿐
+      //   사장님 '사용' 스위치(useParking)는 화면에서만 — 허용만 검사
+      function parkingOn() {
+        return get(/databases/$(database)/documents/stores/$(storeId)).data.get('features', {}).get('parking', false) == true;
+      }
+      function parkingCreateOk() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['status', 'note', 'from', 'requestedAt'])
+            && d.status == 'waiting'
+            && d.note is string && d.note.size() <= 100
+            && d.from in ['web', 'phone']
+            && d.requestedAt == request.time;
+      }
+      function parkingCancelOk() {
+        let d = request.resource.data;
+        return resource.data.status == 'waiting'
+            && d.status == 'cancelled'
+            && d.diff(resource.data).affectedKeys().hasOnly(['status', 'answeredAt'])
+            && d.answeredAt == request.time;
+      }
+      match /parking/{reqId} {
+        allow read: if isAdmin() && parkingOn();
+        allow create: if isAdmin() && parkingOn() && parkingCreateOk();
+        allow update: if isAdmin() && parkingOn() && parkingCancelOk();
+        allow delete: if false;
+      }
+
+      // ── 237차 업무 분배 — 운영자가 허용한 매장만(features.tasks). 관리자 웹이 타임·할 일을 만들고, 매장용 패드(방 0)가 완료 기록 ──
+      //   (둘 다 관리자 토큰. 알바 이름은 settings/staff — 아래 settings 규칙)
+      function tasksOn() {
+        return get(/databases/$(database)/documents/stores/$(storeId)).data.get('features', {}).get('tasks', false) == true;
+      }
+      match /taskShifts/{shiftId} {
+        allow read: if isAdmin() && tasksOn();
+        allow create, update: if isAdmin() && tasksOn()
+                              && request.resource.data.keys().hasOnly(['name', 'days', 'start', 'end', 'order', 'tasks', 'updatedAt'])
+                              && request.resource.data.name is string
+                              && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 30
+                              && request.resource.data.days is list && request.resource.data.days.size() <= 7
+                              && request.resource.data.start is string && request.resource.data.end is string
+                              && request.resource.data.tasks is list && request.resource.data.tasks.size() <= 60;
+        allow delete: if isAdmin() && tasksOn();
+      }
+      function taskLogOk() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['date', 'shiftId', 'shiftName', 'taskId', 'title', 'kind', 'value', 'unit', 'note', 'items', 'doneBy', 'doneAt', 'status'])
+            && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+            && d.shiftId is string && d.taskId is string
+            && d.title is string && d.title.size() <= 80
+            && d.kind in ['plain', 'confirm', 'number', 'expiry']
+            && d.doneBy is string && d.doneBy.size() >= 1 && d.doneBy.size() <= 20
+            && (!('note' in d) || (d.note is string && d.note.size() <= 200))
+            && (!('items' in d) || (d.items is list && d.items.size() <= 20))
+            && d.status == 'done'
+            && d.doneAt == request.time;
+      }
+      match /taskLogs/{logId} {
+        allow read: if isAdmin() && tasksOn();
+        allow create: if isAdmin() && tasksOn() && taskLogOk();
+        // 잘못 누른 완료는 지우지 않고 '취소'로만
+        allow update: if isAdmin() && tasksOn()
+                      && resource.data.status == 'done'
+                      && request.resource.data.status == 'cancelled'
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelledAt'])
+                      && request.resource.data.cancelledAt == request.time;
+        allow delete: if false;
+      }
+
       // ── 룰 영상 재생 통계 (서버 함수 /api/video/play-url 이 기록) ──
       // 112차: 운영자 페이지에서만 봄(서버 /api/ops/video-stats) — 매장 관리자도 앱에서 직접 못 읽음
       match /videoStats/{gameId} {
@@ -212,7 +282,7 @@ service cloud.firestore {
         allow read: if member();
         // 관리자 페이지가 수정하는 문서만, 그 매장 관리자만 쓰기 허용.
         allow write: if isAdmin()
-                     && docId in ['genres', 'categories', 'events', 'notices', 'appRefresh', 'homeLayout', 'optionLibrary', 'soldOutSchedule', 'translationOverrides', 'padDevice', 'padNotice', 'padNoticePresets']; // padNotice = 패드 팝업 공지(206차), padNoticePresets = 공지 문구 목록(214차), optionLibrary = 옵션 목록(106차), soldOutSchedule = 자동 품절 시간(112차), translationOverrides = 번역 고침표(120차), padDevice = 태블릿 자동 실행(142차)
+                     && docId in ['genres', 'categories', 'events', 'notices', 'appRefresh', 'homeLayout', 'optionLibrary', 'soldOutSchedule', 'translationOverrides', 'padDevice', 'padNotice', 'padNoticePresets', 'staff']; // staff = 업무 분배 알바 이름(237차) // padNotice = 패드 팝업 공지(206차), padNoticePresets = 공지 문구 목록(214차), optionLibrary = 옵션 목록(106차), soldOutSchedule = 자동 품절 시간(112차), translationOverrides = 번역 고침표(120차), padDevice = 태블릿 자동 실행(142차)
         // 방 개수 (관리자 웹 '매장 설정'): 1 ~ 30 사이 숫자만
         // 224차: 방 이름 — format(기본 표시 세 가지), names·namesEn(방 번호 → 이름, 30개까지. 글자 수는 앱이 10·20자로 자름).
         //   이름은 화면 표시만 — 방 번호 검사(roomOk)·서버는 지금처럼 count만 읽음

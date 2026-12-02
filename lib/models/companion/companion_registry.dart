@@ -23,8 +23,9 @@ const List<CompanionTool> companionTools = [
   CompanionTool('readySetBet', Tr('레디 셋 벳', 'Ready Set Bet', '赛马下注', 'レディ・セット・ベット'),
       Tr('2~9명', '2-9 players', '2~9人', '2~9人'), {351040}),
   // 201차 — 147949 한밤의 늑대인간, 163166 황혼에서 새벽까지(Daybreak)
-  CompanionTool('werewolf', Tr('한밤의 늑대인간', 'One Night Ultimate Werewolf', '一夜终极狼人', 'ワンナイト人狼'),
-      Tr('3~10명', '3-10 players', '3~10人', '3~10人'), {147949, 163166}),
+  // 234차: '한밤의 시리즈'로 — 180956 한밤의 뱀파이어, 219215 한밤의 수수께끼(Werewords), 245422 Werewords 디럭스
+  CompanionTool('werewolf', Tr('한밤의 시리즈', 'One Night series', '一夜系列', 'ワンナイトシリーズ'),
+      Tr('3~10명', '3-10 players', '3~10人', '3~10人'), {147949, 163166, 180956, 219215, 245422}),
   // 156129 디셉션: 홍콩 살인사건, 227748 확장(Undercover Allies)
   CompanionTool('deception', Tr('디셉션: 홍콩 살인사건', 'Deception: Murder in Hong Kong', '诡探：香港谋杀案', 'ディセプション：香港殺人事件'),
       Tr('4~12명', '4-12 players', '4~12人', '4~12人'), {156129, 227748}),

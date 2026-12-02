@@ -1176,6 +1176,7 @@ class _NewGameCard extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 6, 8, 7),
               child: Text(guestField(context, game, 'title'),
+                  textAlign: TextAlign.center, // 231차: 게임 이름 가운데 정렬
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kInk)),

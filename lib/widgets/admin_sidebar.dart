@@ -15,10 +15,14 @@ import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/screens/admin_pad_notice_screen.dart';
 import 'package:boardpad/screens/admin_suggestion_screen.dart';
+import 'package:boardpad/screens/admin_parking_screen.dart';
+import 'package:boardpad/screens/admin_tasks_screen.dart';
 
 /// currentScreen: 'menu' | 'game' | 'event' | 'notice' | 'home' | 'store' | 'rooms' | 'translate'(120차 번역 관리)
 /// 112차: 'rooms'(방 현황판)는 사이드바가 직접 엶(AdminSidebar.go) — (룰 영상 통계는 운영자 페이지로 옮김)
 /// 148차: 'stock'(재고관리) — 재고관리를 신청한 매장(features.stock)만 보임(_StockGate)
+/// 233차: 'parking'(주차 관리) — 운영자 허용 && 사장님 사용(parkingOn)만 보임(_StockGate(test:))
+/// 237차: 'tasks'(업무 분배) — tasksOn일 때만
 /// 예전 화면들의 onNavigate 목록을 고치지 않아도 되게. 새 화면은 onNavigate에 AdminSidebar.go를 넘김
 class AdminSidebar extends StatelessWidget {
   final String currentScreen;
@@ -26,7 +30,7 @@ class AdminSidebar extends StatelessWidget {
 
   const AdminSidebar({super.key, required this.currentScreen, required this.onNavigate});
 
-  static const _selfOpened = {'rooms', 'translate', 'stock', 'orderLog', 'padNotice', 'suggest'}; // suggest = 건의함(221차) // padNotice = 패드 공지 보내기(220차 — 창 → 탭) // orderLog = 주문 기록(159차)
+  static const _selfOpened = {'tasks', 'parking', 'rooms', 'translate', 'stock', 'orderLog', 'padNotice', 'suggest'}; // suggest = 건의함(221차) // padNotice = 패드 공지 보내기(220차 — 창 → 탭) // orderLog = 주문 기록(159차)
 
   /// 관리자 웹 화면 바꾸기 (애니메이션 없이 바꿔 끼움)
   static void go(BuildContext context, String screen) {
@@ -43,6 +47,8 @@ class AdminSidebar extends StatelessWidget {
       'orderLog' => const AdminOrderLogScreen(),
       'padNotice' => const AdminPadNoticeScreen(),
       'suggest' => const AdminSuggestionScreen(),
+      'parking' => const AdminParkingScreen(),
+      'tasks' => const AdminTasksScreen(),
       _ => null,
     };
     if (target == null) return;
@@ -111,6 +117,8 @@ class AdminSidebar extends StatelessWidget {
               _buildItem(Icons.meeting_room_outlined, '방 현황판', 'rooms'),
               _buildItem(Icons.receipt_long_outlined, '주문 기록', 'orderLog'), // 159차
               _StockGate(child: _buildItem(Icons.inventory_2_outlined, '재고관리', 'stock')),
+              _StockGate(test: _tasksOn, child: _buildItem(Icons.checklist_rounded, '업무 분배', 'tasks')), // 237차
+              _StockGate(test: _parkingOn, child: _buildItem(Icons.local_parking_rounded, '주차 관리', 'parking')), // 233차
               const Divider(color: Colors.white24),
               _buildItem(Icons.forum_outlined, '건의함', 'suggest'), // 221차
               ],
@@ -189,6 +197,8 @@ class AdminSidebar extends StatelessWidget {
                   item(Icons.meeting_room_outlined, '방 현황판', 'rooms'),
                   item(Icons.receipt_long_outlined, '주문 기록', 'orderLog'), // 159차
                   _StockGate(child: item(Icons.inventory_2_outlined, '재고관리', 'stock')),
+                  _StockGate(test: _tasksOn, child: item(Icons.checklist_rounded, '업무 분배', 'tasks')), // 237차
+                  _StockGate(test: _parkingOn, child: item(Icons.local_parking_rounded, '주차 관리', 'parking')), // 233차
                   const Divider(color: Colors.white24, height: 1),
                   item(Icons.forum_outlined, '건의함', 'suggest'), // 221차
                       ],
@@ -226,9 +236,14 @@ class AdminSidebar extends StatelessWidget {
 
 /// 148차: 재고관리를 신청한 매장(stores/{매장}.features.stock — 운영자가 켬)만 사이드바 줄을 보임
 /// 구독은 State에서 한 번만(100차 규칙), 처음엔 마지막으로 받은 값(StoreFeaturesService.last)으로 그려 깜빡임 없게
+bool _stockOn(StoreFeatures f) => f.stockOn;
+bool _parkingOn(StoreFeatures f) => f.parkingOn; // 233차
+bool _tasksOn(StoreFeatures f) => f.tasksOn; // 237차
+
 class _StockGate extends StatefulWidget {
   final Widget child;
-  const _StockGate({required this.child});
+  final bool Function(StoreFeatures f) test; // 233차: 어떤 기능이 켜졌을 때 보일지 (기본 재고관리)
+  const _StockGate({required this.child, this.test = _stockOn});
 
   @override
   State<_StockGate> createState() => _StockGateState();
@@ -241,6 +256,7 @@ class _StockGateState extends State<_StockGate> {
   Widget build(BuildContext context) => StreamBuilder<StoreFeatures>(
         stream: _features,
         initialData: StoreFeaturesService.last,
-        builder: (context, snap) => (snap.data?.stock ?? false) ? widget.child : const SizedBox.shrink(),
+        builder: (context, snap) =>
+            (snap.data != null && widget.test(snap.data!)) ? widget.child : const SizedBox.shrink(), // 232차: 허용 && 사용
       );
 }

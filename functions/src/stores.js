@@ -69,8 +69,29 @@ function statusError(status) {
 //   adminDashboard  패드 방 번호 0 관리자 대시보드(주문 현황). 사장님이 관리자 웹 '매장 설정'에서, 운영자도 바꿀 수 있음
 //   tossPos         토스 POS 연동. 운영자 페이지에서만 바꿈 (사장님은 보기만)
 //   stock           재고관리(148차) — 신청한 매장만. 운영자 페이지에서만 켬. 켜지면 관리자 웹 '재고관리' 탭 + 재고 앱 로그인
-const FEATURE_DEFAULTS = { adminDashboard: true, tossPos: false, stock: false, p6Sync: false }; // p6Sync = 월 정액권 앱 게임 연동(149차, 운영자만)
-const OWNER_FEATURES = ['adminDashboard']; // 사장님(관리자)이 직접 바꿀 수 있는 것
+//   232차 매장용 패드(방 0) 업무·재고·주차 — '운영자 허용 + 사장님 사용':
+//     tasks·stock·parking   운영자가 허용(운영자 페이지에서만)
+//     useTasks·useStock·useParking   사장님이 관리자 웹 매장 설정에서 '사용' (허용된 것만 보임)
+//     실제로 보임 = 허용 && 사용. useStock 기본 true — 예전부터 재고관리를 쓰던 매장은 그대로 보이게
+const FEATURE_DEFAULTS = {
+  adminDashboard: true, tossPos: false, stock: false, p6Sync: false, // p6Sync = 월 정액권 앱 게임 연동(149차, 운영자만)
+  tasks: false, parking: false, useTasks: false, useStock: true, useParking: false, // 232차
+};
+const OWNER_FEATURES = ['adminDashboard', 'useTasks', 'useStock', 'useParking']; // 사장님(관리자)이 직접 바꿀 수 있는 것
+const OPS_ONLY_MESSAGES = {
+  tossPos: '토스 POS 연동은 운영자에게 요청해 주세요.',
+  stock: '재고관리는 운영자에게 신청해 주세요.',
+  p6Sync: '월 정액권 앱 연동은 운영자에게 요청해 주세요.',
+  tasks: '업무 분배는 운영자에게 신청해 주세요.',
+  parking: '주차 관리는 운영자에게 신청해 주세요.',
+};
+// 232차: 허용 && 사용 (재고 앱 로그인 등 서버 검사용)
+function featureOn(features, key) {
+  const f = features || {};
+  const use = 'use' + key[0].toUpperCase() + key.slice(1);
+  const useOn = typeof f[use] === 'boolean' ? f[use] : FEATURE_DEFAULTS[use];
+  return f[key] === true && useOn !== false;
+}
 
 function featuresOf(storeData) {
   const f = (storeData && storeData.features) || {};
@@ -85,7 +106,7 @@ function cleanFeatures(body, allowed = Object.keys(FEATURE_DEFAULTS)) {
   for (const [k, v] of Object.entries(body || {})) {
     if (k === 'storeId') continue;
     if (!Object.prototype.hasOwnProperty.call(FEATURE_DEFAULTS, k)) throw httpError(400, 'INVALID_FEATURE', `모르는 설정이에요: ${k}`);
-    if (!allowed.includes(k)) throw httpError(403, 'OPS_ONLY', k === 'tossPos' ? '토스 POS 연동은 운영자에게 요청해 주세요.' : k === 'stock' ? '재고관리는 운영자에게 신청해 주세요.' : k === 'p6Sync' ? '월 정액권 앱 연동은 운영자에게 요청해 주세요.' : '운영자만 바꿀 수 있는 설정이에요.');
+    if (!allowed.includes(k)) throw httpError(403, 'OPS_ONLY', OPS_ONLY_MESSAGES[k] || '운영자만 바꿀 수 있는 설정이에요.');
     if (typeof v !== 'boolean') throw httpError(400, 'INVALID_FEATURE', `${k}는 true/false로 보내 주세요.`);
     out[k] = v;
   }
@@ -145,10 +166,17 @@ function checkSecret(given, { hash, plain }) {
 // account 문서에서 비밀번호 종류별로 꺼내기. kind: 'pad' | 'pin' | 'web'(없으면 pin)
 function secretOf(account, kind) {
   const a = account || {};
+  // 233차: 재고 앱 master(사장님)·partner(직원) 비밀번호 — 앱에서 바꾸기 전엔 관리자 웹·패드 비밀번호를 그대로 씀
+  if (kind === 'master') return hasHash(a.stockMasterHash) ? { hash: a.stockMasterHash } : secretOf(a, 'web');
+  if (kind === 'partner') return hasHash(a.stockPartnerHash) ? { hash: a.stockPartnerHash } : secretOf(a, 'pad');
   if (kind === 'pad') return { hash: a.padPasswordHash, plain: a.padPassword };
   if (kind === 'pin') return { hash: a.pinHash, plain: a.pin };
   const hasWeb = (a.webPasswordHash || '') !== '' || (a.webPassword != null && String(a.webPassword) !== '');
   return hasWeb ? { hash: a.webPasswordHash, plain: a.webPassword } : { hash: a.pinHash, plain: a.pin };
+}
+
+function hasHash(h) {
+  return typeof h === 'string' && h.startsWith('scrypt$');
 }
 
 // 145차: 글자(평문)로 저장된 비밀번호면 해시로 바꿀 칸 이름(예: 'padPasswordHash'), 이미 해시거나 없으면 null
@@ -511,6 +539,7 @@ module.exports = {
   statusError,
   FEATURE_DEFAULTS,
   OWNER_FEATURES,
+  featureOn,
   featuresOf,
   cleanFeatures,
   MAX_ROOMS,

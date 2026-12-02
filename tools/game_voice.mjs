@@ -33,7 +33,7 @@ const CONFIG = path.join(ROOT, '게임 진행 음성 설정.txt');
 const LANGS = ['ko', 'en', 'zh', 'ja'];
 const LANG_NAMES = { ko: '한국어', en: '영어', zh: '중국어', ja: '일본어' };
 const AUDIO_EXT = ['.mp3', '.wav', '.m4a', '.ogg', '.aac'];
-const GROUP_NAMES = { avalon: '아발론', cheese: '누가 치즈를 훔쳤을까', race: '레디 셋 벳 중계', werewolf: '한밤의 늑대인간', deception: '디셉션', insider: '인사이더' };
+const GROUP_NAMES = { avalon: '아발론', cheese: '누가 치즈를 훔쳤을까', race: '레디 셋 벳 중계', werewolf: '한밤의 시리즈', werewords: '한밤의 수수께끼', deception: '디셉션', insider: '인사이더' };
 
 // ── 입력 ──
 let rl = null;
@@ -103,6 +103,7 @@ VOICE_AVALON=JBFqnCBsd6RMkjVDRZzb
 VOICE_CHEESE=JBFqnCBsd6RMkjVDRZzb
 VOICE_RACE=JBFqnCBsd6RMkjVDRZzb
 VOICE_WEREWOLF=JBFqnCBsd6RMkjVDRZzb
+VOICE_WEREWORDS=JBFqnCBsd6RMkjVDRZzb
 VOICE_DECEPTION=JBFqnCBsd6RMkjVDRZzb
 VOICE_INSIDER=JBFqnCBsd6RMkjVDRZzb
 # 감정 태그 (eleven_v3 전용, 대사 앞에 붙음 — 예: [excited] [whispers] [playful]). 대사마다 정해 둔 태그가 있으면 그게 먼저
@@ -110,6 +111,7 @@ TAG_AVALON=
 TAG_CHEESE=[playful]
 TAG_RACE=[excited]
 TAG_WEREWOLF=[whispers]
+TAG_WEREWORDS=
 TAG_DECEPTION=
 TAG_INSIDER=
 # 태그를 아예 안 쓰려면 off (v3가 아닌 모델은 자동으로 off)
@@ -177,7 +179,7 @@ function writeScript(lines, m, langs) {
 
 // ── 192차: SRT 대본 (Vrew 자막 불러오기용) ──
 const SRT_DIR = path.join(ROOT, '게임 진행 대본 SRT');
-const SRT_NAMES = { avalon: '아발론', cheese: '치즈도둑', race: '레디셋벳', werewolf: '늑대인간', deception: '디셉션', insider: '인사이더' };
+const SRT_NAMES = { avalon: '아발론', cheese: '치즈도둑', race: '레디셋벳', werewolf: '늑대인간', werewords: '수수께끼', deception: '디셉션', insider: '인사이더' };
 function srtTime(ms) {
   const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60, x = ms % 1000;
   const p = (n, w = 2) => String(n).padStart(w, '0');

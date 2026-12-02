@@ -43,8 +43,8 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
     super.initState();
     _subs.add(StoreFeaturesService.watch().listen((f) {
       if (!mounted) return;
-      setState(() => _stockOn = f.stock);
-      if (f.stock) _startData();
+      setState(() => _stockOn = f.stockOn); // 232차: 운영자 허용 && 사장님 사용
+      if (f.stockOn) _startData();
     }));
   }
 
@@ -145,9 +145,10 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 Icon(Icons.inventory_2_outlined, size: 48, color: kAdminAccent),
                 SizedBox(height: 12),
-                Text('재고관리는 신청한 매장만 쓸 수 있어요', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                Text('재고관리가 꺼져 있어요', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
                 SizedBox(height: 8),
-                Text('직원이 휴대폰으로 창고를 돌며 재고 숫자를 입력하고, 여기서 바로 확인하는 기능이에요.\n고도리 운영자에게 신청해 주세요.',
+                Text('직원이 휴대폰으로 창고를 돌며 재고 숫자를 입력하고, 여기서 바로 확인하는 기능이에요.\n'
+                    '신청한 매장은 매장 설정 > 기능 사용에서 켤 수 있어요. 아직 신청하지 않았다면 고도리 운영자에게 신청해 주세요.',
                     textAlign: TextAlign.center, style: TextStyle(color: Colors.black54, height: 1.5)),
               ]),
             ),

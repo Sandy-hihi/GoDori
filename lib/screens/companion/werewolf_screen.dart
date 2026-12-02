@@ -1,11 +1,88 @@
 import 'package:boardpad/models/companion/werewolf_rules.dart';
+import 'package:boardpad/screens/companion/werewords_screen.dart';
 import 'package:boardpad/widgets/companion/companion_kit.dart';
 import 'package:boardpad/widgets/home/home_theme.dart';
 import 'package:flutter/material.dart';
 
+/// 234차: '한밤의 시리즈' 첫 화면 — [한밤의 늑대인간 · 황혼에서 새벽까지 · 한밤의 뱀파이어](섞어서 가능) / [한밤의 수수께끼](따로)
+class OneNightSeriesScreen extends StatelessWidget {
+  const OneNightSeriesScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return CompanionScaffold(
+      title: const Tr('한밤의 시리즈', 'One Night series', '一夜系列', 'ワンナイトシリーズ'),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(28),
+          child: Wrap(spacing: 24, runSpacing: 24, alignment: WrapAlignment.center, children: [
+            _SeriesCard(
+              emoji: '🐺🧛',
+              title: const Tr('한밤의 늑대인간 · 황혼에서 새벽까지 · 한밤의 뱀파이어', 'Werewolf · Daybreak · Vampire', '一夜狼人 · 破晓 · 一夜吸血鬼',
+                  'ワンナイト人狼 · デイブレイク · ヴァンパイア'),
+              desc: const Tr('세 게임의 캐릭터를 골라서 진행해요. 한 게임 캐릭터만 고르면 그 게임 그대로, 섞어서 고르면 섞어서 진행돼요.',
+                  'Pick characters from the three games. Choose from one game to play it as is, or mix them freely.',
+                  '从三款游戏中挑选角色。只选一款游戏的角色就按该游戏进行，混合选择则混合进行。',
+                  '3つのゲームからキャラクターを選びます。1つのゲームだけならそのまま、混ぜて選べば混ぜて進行します。'),
+              color: _wolf,
+              onTap: () => homeGo(context, const WerewolfScreen()),
+            ),
+            _SeriesCard(
+              emoji: '🔤',
+              title: const Tr('한밤의 수수께끼', 'Werewords', '一夜猜词', 'ワンナイト人狼ワード'),
+              desc: const Tr('시장이 고른 마법의 단어를 예, 아니요 질문으로 맞혀요. 패드가 단어를 내고 밤 진행과 타이머까지 해요.',
+                  'Find the Mayor\'s secret word with yes-or-no questions. The pad gives the words, runs the night and the timer.',
+                  '用是或否的问题猜出村长的秘密词语。平板负责出词、夜晚流程和计时。', '村長の秘密の言葉を「はい・いいえ」の質問で当てます。パッドがお題・夜の進行・タイマーを担当。'),
+              color: _village,
+              onTap: () => homeGo(context, const WerewordsScreen()),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _SeriesCard extends StatelessWidget {
+  final String emoji;
+  final Tr title;
+  final Tr desc;
+  final Color color;
+  final VoidCallback onTap;
+  const _SeriesCard({required this.emoji, required this.title, required this.desc, required this.color, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(24),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(24),
+        onTap: onTap,
+        child: Container(
+          width: 420,
+          height: 280,
+          padding: const EdgeInsets.all(26),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(24), border: Border.all(color: color, width: 3)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(emoji, style: const TextStyle(fontSize: 44)),
+            const SizedBox(height: 12),
+            TrText(title, maxLines: 2, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: color, height: 1.25)),
+            const SizedBox(height: 10),
+            Expanded(child: TrText(desc, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: kBody, height: 1.4))),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
 /// 201차: 한밤의 늑대인간 (+황혼에서 새벽까지) 진행 — ① 인원·카드 고르기 ② 밤(공식 순서대로 역할 깨우기) ③ 낮(토론 → 3·2·1 투표 → 결과 안내)
+/// 234차: 한밤의 뱀파이어까지 — 게임 고르기(여러 개) → 게임별로 나눈 캐릭터에서 고르기 → 고른 캐릭터만으로 섞인 공식 순서 대본
 class WerewolfScreen extends StatefulWidget {
-  const WerewolfScreen({super.key});
+  /// 게임 목록에서 바로 열었을 때 그 게임만 골라 둠
+  final Set<OnuwSet>? initialSets;
+  const WerewolfScreen({super.key, this.initialSets});
 
   @override
   State<WerewolfScreen> createState() => _WerewolfScreenState();
@@ -16,19 +93,36 @@ enum _Phase { setup, night, day }
 const _wolf = Color(0xFFB3412F);
 const _village = Color(0xFF2F6FED);
 const _solo = Color(0xFF8E44D9);
+const _vamp = Color(0xFF7B1E3A);
 
 Color _teamColor(OnuwRole r) {
   if (OnuwRules.isWolf(r) || r == OnuwRole.minion) return _wolf;
-  if (r == OnuwRole.tanner || r == OnuwRole.doppelganger) return _solo;
+  if (OnuwRules.isVampire(r) || r == OnuwRole.renfield) return _vamp;
+  if (r == OnuwRole.tanner || r == OnuwRole.doppelganger || r == OnuwRole.copycat || r == OnuwRole.assassin || r == OnuwRole.apprenticeAssassin) {
+    return _solo;
+  }
   return _village;
 }
 
 class _WerewolfScreenState extends State<WerewolfScreen> {
   _Phase _phase = _Phase.setup;
   int _players = 5;
-  late Map<OnuwRole, int> _counts = OnuwRules.recommended(_players);
-  bool _showDaybreak = false;
+  late final Set<OnuwSet> _sets = {...(widget.initialSets ?? const {OnuwSet.werewolf})};
+  late Map<OnuwRole, int> _counts = OnuwRules.recommended(_players, _sets);
   int _look = 10;
+
+  void _toggleSet(OnuwSet set) {
+    setState(() {
+      if (_sets.contains(set)) {
+        if (_sets.length == 1) return; // 하나는 남김
+        _sets.remove(set);
+        _counts.removeWhere((r, _) => OnuwRules.setOf(r) == set);
+      } else {
+        _sets.add(set);
+      }
+      if (_counts.isEmpty) _counts = OnuwRules.recommended(_players, _sets);
+    });
+  }
 
   int get _cards => OnuwRules.cardCount(_counts);
   int get _need => OnuwRules.cardsNeeded(_players);
@@ -50,10 +144,10 @@ class _WerewolfScreenState extends State<WerewolfScreen> {
   Widget build(BuildContext context) {
     switch (_phase) {
       case _Phase.setup:
-        return CompanionScaffold(title: const Tr('한밤의 늑대인간', 'One Night Ultimate Werewolf', '一夜终极狼人', 'ワンナイト人狼'), body: _setup());
+        return CompanionScaffold(title: const Tr('한밤의 시리즈', 'One Night series', '一夜系列', 'ワンナイトシリーズ'), body: _setup());
       case _Phase.night:
         return CompanionScaffold(
-          title: const Tr('한밤의 늑대인간 · 밤', 'Werewolf · Night', '一夜狼人 · 夜晚', 'ワンナイト人狼 · 夜'),
+          title: const Tr('한밤의 시리즈 · 밤', 'One Night · Night', '一夜系列 · 夜晚', 'ワンナイト · 夜'),
           dark: true,
           onClose: () => setState(() => _phase = _Phase.setup),
           body: NightRunner(
@@ -65,10 +159,12 @@ class _WerewolfScreenState extends State<WerewolfScreen> {
         );
       case _Phase.day:
         return CompanionScaffold(
-          title: const Tr('한밤의 늑대인간 · 낮', 'Werewolf · Day', '一夜狼人 · 白天', 'ワンナイト人狼 · 昼'),
+          title: const Tr('한밤의 시리즈 · 낮', 'One Night · Day', '一夜系列 · 白天', 'ワンナイト · 昼'),
           onClose: () => setState(() => _phase = _Phase.setup),
           body: DayTalkVote(
-            title: const Tr('누가 늑대인간일까요?', 'Who are the werewolves?', '谁是狼人？', '人狼は誰でしょう？'),
+            title: OnuwRules.usesMarks(_counts) && !_counts.keys.any(OnuwRules.isWolf)
+                ? const Tr('누가 뱀파이어일까요?', 'Who are the vampires?', '谁是吸血鬼？', 'ヴァンパイアは誰でしょう？')
+                : const Tr('누가 늑대인간일까요?', 'Who are the werewolves?', '谁是狼人？', '人狼は誰でしょう？'),
             subtitle: const Tr('밤에 본 것을 말하거나 숨기세요. 카드는 아직 뒤집지 마세요!', 'Share or hide what you saw at night. Don\'t flip cards yet!',
                 '说出或隐瞒你在夜里看到的。先不要翻牌！', '夜に見たことを話すか隠してください。まだカードを表にしないで！'),
             emoji: '🐺',
@@ -84,10 +180,7 @@ class _WerewolfScreenState extends State<WerewolfScreen> {
 
   Widget _setup() {
     final ok = _cards == _need;
-    final roles = [
-      for (final r in OnuwRole.values)
-        if (OnuwRules.base.contains(r) || _showDaybreak || (_counts[r] ?? 0) > 0) r,
-    ];
+    final usedSets = {for (final e in _counts.entries) if (e.value > 0) OnuwRules.setOf(e.key)};
     return ListView(
       padding: const EdgeInsets.fromLTRB(32, 6, 32, 28),
       children: [
@@ -100,9 +193,18 @@ class _WerewolfScreenState extends State<WerewolfScreen> {
                 selected: _players == n,
                 onTap: () => setState(() {
                   _players = n;
-                  _counts = OnuwRules.recommended(n);
+                  _counts = OnuwRules.recommended(n, _sets);
                 }),
               ),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        // 234차: 어떤 게임의 캐릭터를 쓸지 (여러 개 고르면 섞어서)
+        SetupCard(
+          title: const Tr('어떤 게임으로 하나요? (여러 개 고르면 섞어서)', 'Which games? (pick several to mix)', '玩哪款游戏？（可多选混合）', 'どのゲームで遊びますか？（複数で混合）'),
+          child: Wrap(spacing: 10, runSpacing: 10, children: [
+            for (final set in OnuwSet.values)
+              PickChip(text: onuwSetNames[set]!.of(context), selected: _sets.contains(set), onTap: () => _toggleSet(set)),
           ]),
         ),
         const SizedBox(height: 14),
@@ -121,14 +223,38 @@ class _WerewolfScreenState extends State<WerewolfScreen> {
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             // 208차: 역할 칸 크기 통일 — 한 칸 최소 180, 같은 너비·높이
+            // 234차: 게임별로 나눠서
             LayoutBuilder(builder: (context, box) {
               const gap = 10.0;
               final cols = ((box.maxWidth + gap) / (180 + gap)).floor().clamp(2, 8).toInt();
               final w = ((box.maxWidth - gap * (cols - 1)) / cols).floorToDouble();
-              return Wrap(spacing: gap, runSpacing: gap, children: [
-                for (final r in roles) _RoleChip(role: r, width: w, count: _counts[r] ?? 0, onTap: () => _tapRole(r)),
+              return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                for (final set in OnuwSet.values)
+                  if (_sets.contains(set)) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6, bottom: 8),
+                      child: TrText(onuwSetNames[set]!, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: kInk)),
+                    ),
+                    Wrap(spacing: gap, runSpacing: gap, children: [
+                      for (final r in OnuwRules.rolesOf[set]!) _RoleChip(role: r, width: w, count: _counts[r] ?? 0, onTap: () => _tapRole(r)),
+                    ]),
+                    const SizedBox(height: 10),
+                  ],
               ]);
             }),
+            if (usedSets.length > 1)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: TrText(
+                  usedSets.contains(OnuwSet.vampire)
+                      ? const Tr('섞어서 진행해요: 황혼(뱀파이어 표식) → 모두 표식 확인 → 밤(늑대인간·마을) 순서예요.',
+                          'Mixed game: Dusk (vampire marks) → everyone checks their mark → Night (werewolves & village).',
+                          '混合进行：黄昏（吸血鬼标记）→ 所有人查看标记 → 夜晚（狼人与村庄）。', '混合で進行：夕暮れ（ヴァンパイアの印）→ 全員が印を確認 → 夜（人狼・村）。')
+                      : const Tr('섞어서 진행해요: 두 게임 캐릭터를 공식 순서대로 깨워요.', 'Mixed game: characters from both games wake in the official order.',
+                          '混合进行：两款游戏的角色按官方顺序醒来。', '混合で進行：両ゲームのキャラクターを公式の順番で起こします。'),
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _vamp),
+                ),
+              ),
             const SizedBox(height: 12),
             TrText(
               const Tr('카드는 인원 + 가운데 3장이 있어야 해요 ({n}장).', 'You need players + 3 center cards ({n} cards).', '需要人数 + 中间3张牌（共{n}张）。',
@@ -140,18 +266,25 @@ class _WerewolfScreenState extends State<WerewolfScreen> {
               const Padding(
                 padding: EdgeInsets.only(top: 6),
                 child: TrText(
-                  Tr('알파 늑대: 늑대인간 카드 1장을 더 준비해서 가운데 카드 옆에 따로 엎어 두세요.', 'Alpha Wolf: put one extra Werewolf card face down beside the center cards.',
+                  Tr('태초의 늑대인간: 늑대인간 카드 1장을 더 준비해서 가운데 카드 옆에 따로 엎어 두세요.', 'Alpha Wolf: put one extra Werewolf card face down beside the center cards.',
                       '头狼：再准备一张狼人牌，面朝下单独放在中间牌旁边。', 'アルファウルフ：人狼カードをもう1枚、中央のカードの横に別に伏せて置いてください。'),
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _wolf),
                 ),
               ),
+            if (usedSets.contains(OnuwSet.vampire))
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: TrText(
+                  Tr('표식: 모든 사람 앞에 결백 표식을 엎어 두고, 나머지 표식은 표식 판에 놓으세요.', 'Marks: give every player a face-down Mark of Clarity and put the other marks on the mark boards.',
+                      '标记：每位玩家面前面朝下放一个清明标记，其余标记放在标记板上。', '印：全員の前に清らかな印を伏せて置き、残りの印は印ボードに置いてください。'),
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: _vamp),
+                ),
+              ),
             const SizedBox(height: 10),
             TextButton.icon(
-              onPressed: () => setState(() => _showDaybreak = !_showDaybreak),
-              icon: Icon(_showDaybreak ? Icons.expand_less : Icons.expand_more),
-              label: TrText(_showDaybreak
-                  ? const Tr('확장(황혼에서 새벽까지) 역할 접기', 'Hide Daybreak roles', '收起《破晓》角色', 'デイブレイクの役職を隠す')
-                  : const Tr('확장(황혼에서 새벽까지) 역할 보기', 'Show Daybreak roles', '显示《破晓》角色', 'デイブレイクの役職を表示')),
+              onPressed: () => setState(() => _counts = OnuwRules.recommended(_players, _sets)),
+              icon: const Icon(Icons.auto_fix_high),
+              label: const TrText(Tr('추천 카드로 바꾸기', 'Use recommended cards', '换成推荐牌组', 'おすすめのカードにする')),
             ),
           ]),
         ),

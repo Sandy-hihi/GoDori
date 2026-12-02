@@ -8,6 +8,7 @@ import 'package:boardpad/models/companion/ready_set_bet_race.dart';
 import 'package:boardpad/models/companion/voice_lines.dart';
 import 'package:boardpad/models/companion/voice_lines_social.dart';
 import 'package:boardpad/models/companion/werewolf_rules.dart';
+import 'package:boardpad/models/companion/werewords_rules.dart';
 import 'package:boardpad/models/companion/party_rules.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -313,6 +314,72 @@ void main() {
       }
       for (final l in [WerewolfVoice.dayStart, WerewolfVoice.oneMinute, WerewolfVoice.three, WerewolfVoice.two, WerewolfVoice.one, WerewolfVoice.vote]) {
         expect(ids, contains(l.id));
+      }
+    });
+  });
+
+  // 234차: 한밤의 시리즈 (늑대인간 + 황혼에서 새벽까지 + 뱀파이어 섞기) · 한밤의 수수께끼
+  group('한밤의 시리즈', () {
+    test('역할은 게임 하나에만 속함 · 게임별 추천 카드', () {
+      for (final r in OnuwRole.values) {
+        expect(OnuwRules.rolesOf.values.where((l) => l.contains(r)).length, 1, reason: '$r');
+      }
+      for (var p = OnuwRules.minPlayers; p <= OnuwRules.maxPlayers; p++) {
+        final v = OnuwRules.recommended(p, {OnuwSet.vampire});
+        expect(OnuwRules.cardCount(v), OnuwRules.cardsNeeded(p), reason: '뱀파이어 $p명');
+        expect(v.keys.every((r) => OnuwRules.setOf(r) == OnuwSet.vampire), isTrue);
+        final d = OnuwRules.recommended(p, {OnuwSet.daybreak});
+        expect(d.keys.every((r) => OnuwRules.setOf(r) == OnuwSet.daybreak), isTrue);
+      }
+    });
+
+    test('늑대인간만 고르면 표식(해질녘) 없음, 뱀파이어를 섞으면 해질녘 → 표식 확인 → 밤', () {
+      final plain = [for (final l in OnuwRules.nightScript(OnuwRules.recommended(5))) l.line.id];
+      expect(plain, isNot(contains(WerewolfVoice.marksLook.id)));
+      final mixed = {OnuwRole.werewolf: 2, OnuwRole.vampire: 2, OnuwRole.seer: 1, OnuwRole.cupid: 1, OnuwRole.gremlin: 1, OnuwRole.doppelganger: 1};
+      final ids = [for (final l in OnuwRules.nightScript(mixed)) l.line.id];
+      int at(String id) => ids.indexOf(id);
+      final doppel = WerewolfVoice.open[OnuwRole.doppelganger]!.id;
+      final vamps = WerewolfVoice.openVampire[OnuwRole.vampire]!.id;
+      expect(at(doppel), lessThan(at(vamps))); // 뱀파이어가 있으면 도플갱어는 −7
+      expect(ids.where((id) => id == doppel).length, 1);
+      expect(at(vamps), lessThan(at(WerewolfVoice.openVampire[OnuwRole.cupid]!.id)));
+      expect(at(WerewolfVoice.openVampire[OnuwRole.cupid]!.id), lessThan(at(WerewolfVoice.marksLook.id)));
+      expect(at(WerewolfVoice.marksLook.id), lessThan(at(WerewolfVoice.loversOpen.id)));
+      expect(at(WerewolfVoice.loversOpen.id), lessThan(at(WerewolfVoice.open[OnuwRole.werewolf]!.id)));
+      expect(at(WerewolfVoice.open[OnuwRole.seer]!.id), lessThan(at(WerewolfVoice.openVampire[OnuwRole.gremlin]!.id)));
+      expect(ids, contains(WerewolfVoice.doppelAs[OnuwRole.cupid]!.id));
+      expect(OnuwRules.dayNotes(mixed).length, greaterThan(OnuwRules.dayNotes({OnuwRole.werewolf: 2}).length));
+    });
+  });
+
+  group('한밤의 수수께끼', () {
+    test('역할 카드 = 인원 + 1장(시장 포함), 7명부터 늑대인간 2', () {
+      for (var p = WerewordsRules.minPlayers; p <= WerewordsRules.maxPlayers; p++) {
+        for (final opt in [false, true]) {
+          final c = WerewordsRules.roleCards(p, minion: opt, beholder: opt);
+          expect(c.values.fold<int>(0, (a, b) => a + b), p + 1, reason: '$p명');
+          expect(c[WerewordsRole.mayor], 1);
+          expect(c[WerewordsRole.werewolf], p >= 7 ? 2 : 1);
+        }
+      }
+    });
+
+    test('밤 대본 줄이 대사 목록에 있고, 단어 후보는 겹치지 않음', () {
+      final ids = allVoiceLines().map((l) => l.id).toSet();
+      for (final st in WerewordsRules.nightSteps(minion: true, beholder: true)) {
+        expect(ids, contains(st.line.id));
+      }
+      final steps = WerewordsRules.nightSteps();
+      // 236차: 한국어판 설명서 — 시장 → 예언자 → 늑대인간
+      final order = [for (final st in steps) st.line.id];
+      expect(order.indexOf(WerewordsVoice.seerOpen.id), lessThan(order.indexOf(WerewordsVoice.wolvesOpen.id)));
+      expect(steps.where((s) => s.pickWord).length, 1);
+      expect(steps.where((s) => s.showWord).length, 2);
+      for (final l in WordLevel.values) {
+        final w = WerewordsRules.wordChoices(l, random: Random(1));
+        expect(w.map((t) => t.ko).toSet().length, 3);
+        expect(werewordsWords[l]!.length, greaterThanOrEqualTo(20));
       }
     });
   });

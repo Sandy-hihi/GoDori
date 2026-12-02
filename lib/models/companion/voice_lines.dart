@@ -439,6 +439,7 @@ List<VoiceLine> allVoiceLines() => [
       ...RaceVoice.all,
       // 201차: 한밤의 늑대인간 · 디셉션 · 인사이더 (voice_lines_social.dart)
       ...WerewolfVoice.all,
+      ...WerewordsVoice.all, // 234차: 한밤의 수수께끼
       ...DeceptionVoice.all,
       ...InsiderVoice.all,
     ];

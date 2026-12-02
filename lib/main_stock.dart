@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
-import 'firebase_options.dart';
 import 'stock/stock_app.dart';
+import 'stock/stock_firebase.dart';
 
 /// 고도리 재고 앱 (148차) — 직원 휴대폰용 (안드로이드·iOS)
 ///   켜기:  flutter run -t lib/main_stock.dart  (크롬으로 볼 땐 -d chrome)
@@ -11,6 +11,7 @@ import 'stock/stock_app.dart';
 /// 화면·로그인은 lib/stock/stock_app.dart, 데이터는 lib/services/stock_service.dart
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  // 233차: 안드로이드는 재고 앱 자신의 Firebase 앱 ID(있으면) — 휴대폰 알림(FCM)에 필요 (lib/stock/stock_firebase.dart)
+  await Firebase.initializeApp(options: stockFirebaseOptions());
   runApp(const StockApp());
 }

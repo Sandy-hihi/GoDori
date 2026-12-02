@@ -106,6 +106,7 @@ function getHandle() {
   const { createGameInfoRoutes, createFirestoreGameInfoData } = require('./src/game-info');
   const { createPopularRoutes, createFirestorePopular } = require('./src/popular');
   const { createSuggestionRoutes, createFirestoreSuggestions } = require('./src/suggestions'); // 221차: 건의함
+  const { createOwnerPushRoutes, createFirestoreOwnerPush, createFcmPush } = require('./src/owner-push'); // 233차: 사장님 폰 알림·주차 답
 
   const db = getDb();
   const storesData = createFirestoreStores(db);
@@ -171,6 +172,12 @@ function getHandle() {
     // 건의함 (221차): 관리자 웹 '건의함' → 운영자 페이지 '건의함'
     suggestions: createSuggestionRoutes({
       data: createFirestoreSuggestions(db),
+      httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
+    }),
+    // 사장님 휴대폰 알림 + 주차 답하기 (233차): 매장용 패드 답 → 사장님으로 로그인한 폰 앱에만 FCM 알림
+    ownerPush: createOwnerPushRoutes({
+      data: createFirestoreOwnerPush(db),
+      push: createFcmPush(),
       httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
     }),
     // 인기 보드게임 순위 (197차): 관리자 웹 [지금 다시 계산] — 평소엔 아래 popularRanks가 매시간

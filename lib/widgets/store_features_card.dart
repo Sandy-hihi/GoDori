@@ -10,6 +10,7 @@ const _toss = Color(0xFF3182F6);
 /// 관리자 웹 '매장 설정' — 기능 켜기·끄기 카드 (59차)
 ///   패드 관리자 대시보드(방 번호 0): 사장님이 여기서 켜고 끔 (서버 /api/store/features)
 ///   토스 POS 연동: 운영자 페이지에서만 바꿈 — 여기서는 지금 상태만 보여 줌
+///   232차: 업무 분배·재고관리·주차 관리 '사용' — 운영자가 허용한 것만 줄이 보이고, 사장님이 켜야 매장용 패드(방 0) 탭이 생김
 class StoreFeaturesCard extends StatefulWidget {
   const StoreFeaturesCard({super.key});
 
@@ -51,6 +52,52 @@ class _StoreFeaturesCardState extends State<StoreFeaturesCard> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  // 232차: 업무·재고·주차 '사용' 켜기·끄기 (key: useTasks·useStock·useParking)
+  Future<void> _setUse(String key, String name, bool on) async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await StoreFeaturesService.setUse(key, on);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(on ? '$name을(를) 켰어요. 매장용 패드(방 0)에 탭이 생겨요.' : '$name을(를) 껐어요. 매장용 패드에서 탭이 사라져요. 지난 기록은 지워지지 않아요.'),
+      ));
+    } on AdminLoginException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  List<Widget> _padFeatureRows(StoreFeatures f) {
+    final rows = <(bool, String, String, IconData, String, bool)>[
+      (f.tasks, 'useTasks', '업무 분배', Icons.checklist_rounded,
+          '알바 타임(주말 오픈·평일 마감 등)마다 할 일을 정해 두면, 매장용 패드 [업무] 탭에서 보고 [완료]를 눌러요.', f.useTasks),
+      (f.stock, 'useStock', '재고관리', Icons.inventory_2_outlined,
+          '관리자 웹 \'재고관리\' 메뉴와 직원 휴대폰 재고 앱, 매장용 패드 [재고] 탭이에요.', f.useStock),
+      (f.parking, 'useParking', '주차 관리', Icons.local_parking_rounded,
+          '사장님이 \'주차 자리 확인\'을 요청하면 매장용 패드에서 알림음이 울리고, 알바가 있음·없음으로 답해요.', f.useParking),
+    ];
+    final out = <Widget>[];
+    for (final (allowed, key, name, icon, desc, on) in rows) {
+      if (!allowed) continue;
+      out
+        ..add(const Divider(height: 24))
+        ..add(_row(
+          icon: icon,
+          color: _navy,
+          title: name,
+          description: desc,
+          trailing: Switch(
+            value: on,
+            activeTrackColor: _navy,
+            onChanged: _saving ? null : (v) => _setUse(key, name, v),
+          ),
+        ));
+    }
+    return out;
   }
 
   Widget _row({
@@ -153,6 +200,7 @@ class _StoreFeaturesCardState extends State<StoreFeaturesCard> {
                           ),
                       ]),
               ),
+              if (f != null) ..._padFeatureRows(f),
             ],
           );
         },

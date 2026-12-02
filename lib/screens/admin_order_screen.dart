@@ -14,6 +14,9 @@ import 'package:boardpad/widgets/admin_pad_gate.dart';
 import 'package:boardpad/utils/order_items.dart';
 import 'package:boardpad/widgets/app_update_button.dart';
 import 'package:boardpad/widgets/pad_notice_sender.dart';
+import 'package:boardpad/services/store_features.dart';
+import 'package:boardpad/screens/admin_pad_tabs.dart';
+import 'package:boardpad/widgets/parking_pad.dart';
 
 class AdminOrderScreen extends StatefulWidget {
   const AdminOrderScreen({super.key});
@@ -26,16 +29,44 @@ class AdminOrderScreen extends StatefulWidget {
 /// - 새 주문·직원 호출 소리는 이 State의 구독이 냄 → 어느 탭에 있어도 남(탭은 화면 안에서만 바뀜, 화면을 새로 열지 않음)
 /// - 패드 공지 탭에 있는 동안 새 주문·호출이 오면 [주문 목록] 탭에 빨간 '새 주문' 표시 (그 탭을 누르면 사라짐)
 /// - 두 탭을 IndexedStack으로 둬서 오가도 주문 목록 구독을 다시 열지 않음(읽기 그대로). 패드 공지 탭은 처음 누를 때 만듦
-class _AdminOrderScreenState extends State<AdminOrderScreen> with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(length: 2, vsync: this)
+/// 232차: 매장 기능에 따라 탭이 늘어남 — [업무]·[재고]·[주차] (운영자 허용 && 사장님 사용일 때만, StoreFeatures.tasksOn 등).
+///   탭 수가 바뀌면 TabController를 새로 만들고 보고 있던 탭을 그대로 고름. 탭은 이름(key)으로 구분
+class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProviderStateMixin {
+  static List<String> _keysFor(StoreFeatures? f) => [
+        'orders',
+        'notice',
+        if (f?.tasksOn ?? false) 'tasks',
+        if (f?.stockOn ?? false) 'stock',
+        if (f?.parkingOn ?? false) 'parking',
+      ];
+  List<String> _tabKeys = _keysFor(StoreFeaturesService.last);
+  late TabController _tabs = _makeTabs(0);
+  StreamSubscription<StoreFeatures>? _featureSubscription;
+  final Set<String> _opened = {'orders'}; // 한 번이라도 연 탭 (223차 패드 공지처럼 처음 누를 때 만듦)
+  String get _tabKey => _tabKeys[_tabs.index.clamp(0, _tabKeys.length - 1)];
+
+  TabController _makeTabs(int index) => TabController(length: _tabKeys.length, initialIndex: index, vsync: this)
     ..addListener(() {
       if (!mounted) return;
       setState(() {
-        if (_tabs.index == 1) _noticeOpened = true;
-        if (_tabs.index == 0) _newWhileAway = false;
+        _opened.add(_tabKey);
+        if (_tabKey == 'orders') _newWhileAway = false;
       });
     });
-  bool _noticeOpened = false; // 223차: 패드 공지 탭을 한 번이라도 열었는지
+
+  void _onFeatures(StoreFeatures f) {
+    final keys = _keysFor(f);
+    if (!mounted || keys.join(',') == _tabKeys.join(',')) return;
+    final current = _tabKey;
+    setState(() {
+      _tabKeys = keys;
+      final old = _tabs;
+      _tabs = _makeTabs(keys.contains(current) ? keys.indexOf(current) : 0);
+      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    });
+  }
+
+  bool get _noticeOpened => _opened.contains('notice'); // 223차: 패드 공지 탭을 한 번이라도 열었는지
   bool _newWhileAway = false; // 223차: 패드 공지 탭에 있는 동안 새 주문·호출이 옴
   final _audioPlayer = AudioPlayer();
   StreamSubscription? _callSubscription;
@@ -56,6 +87,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with SingleTickerPr
     super.initState();
     _listenForStaffCalls();
     _listenForOrders();
+    _featureSubscription = StoreFeaturesService.watch().listen(_onFeatures); // 232차
     _categorySubscription = StoreScope.col('settings').doc('categories').snapshots().listen((d) {
       final list = (d.data()?['list'] as List?)?.map((e) => e.toString()).toList() ?? const <String>[];
       if (mounted) setState(() => _categoryOrder = list);
@@ -116,7 +148,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with SingleTickerPr
 
   // 223차: 패드 공지 탭에 있을 때 온 새 주문·호출 → [주문 목록] 탭에 표시
   void _markAway() {
-    if (mounted && _tabs.index != 0 && !_newWhileAway) setState(() => _newWhileAway = true);
+    if (mounted && _tabKey != 'orders' && !_newWhileAway) setState(() => _newWhileAway = true);
   }
 
   Widget _tabLabel(IconData icon, String text, {bool alert = false}) => Tab(
@@ -142,6 +174,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with SingleTickerPr
   @override
   void dispose() {
     _tabs.dispose();
+    _featureSubscription?.cancel();
     _callSubscription?.cancel();
     _orderSubscription?.cancel();
     _categorySubscription?.cancel();
@@ -218,9 +251,18 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with SingleTickerPr
           labelColor: Colors.white,
           unselectedLabelColor: Colors.white54,
           dividerColor: Colors.white24,
+          // 232차: 탭이 많아지면 가로로 밀어서 봄
+          isScrollable: _tabKeys.length > 3,
+          tabAlignment: _tabKeys.length > 3 ? TabAlignment.start : null,
           tabs: [
-            _tabLabel(Icons.receipt_long_rounded, '주문 목록', alert: _newWhileAway),
-            _tabLabel(Icons.campaign_rounded, '패드 공지'),
+            for (final k in _tabKeys)
+              switch (k) {
+                'orders' => _tabLabel(Icons.receipt_long_rounded, '주문 목록', alert: _newWhileAway),
+                'notice' => _tabLabel(Icons.campaign_rounded, '패드 공지'),
+                'tasks' => _tabLabel(Icons.checklist_rounded, '업무'),
+                'stock' => _tabLabel(Icons.inventory_2_outlined, '재고'),
+                _ => _tabLabel(Icons.local_parking_rounded, '주차'),
+              },
           ],
         ),
         iconTheme: const IconThemeData(color: Colors.white),
@@ -262,8 +304,11 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with SingleTickerPr
         ],
       ),
       // 223차: 탭 — 0 주문 목록(예전 화면 그대로), 1 패드 공지(PadNoticePanel — 관리자 웹 '패드 공지'와 같은 화면)
-      body: IndexedStack(
-        index: _tabs.index,
+      // 233차: 주차 확인 요청이 오면 어느 탭에 있든 소리 + 답하기 창 (주차 탭이 있을 때만 구독)
+      body: ParkingWatcher(
+        enabled: _tabKeys.contains('parking'),
+        child: IndexedStack(
+        index: _tabs.index.clamp(0, _tabKeys.length - 1),
         sizing: StackFit.expand,
         children: [
       Column(
@@ -551,7 +596,11 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with SingleTickerPr
           _noticeOpened
               ? const ColoredBox(color: Color(0xFFF4F6F8), child: SafeArea(top: false, child: PadNoticePanel()))
               : const SizedBox.shrink(),
+          // 232차: 업무·재고·주차 탭 (처음 누를 때 만듦)
+          for (final k in _tabKeys.skip(2))
+            _opened.contains(k) ? AdminPadFeatureTab(feature: k) : const SizedBox.shrink(),
         ],
+      ),
       ),
     ),
     );

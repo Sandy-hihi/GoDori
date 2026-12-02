@@ -4,7 +4,9 @@ import 'package:boardpad/screens/companion/ready_set_bet_screen.dart';
 import 'package:boardpad/screens/companion/deception_screen.dart';
 import 'package:boardpad/screens/companion/insider_screen.dart';
 import 'package:boardpad/screens/companion/skull_king_screen.dart';
+import 'package:boardpad/models/companion/werewolf_rules.dart';
 import 'package:boardpad/screens/companion/werewolf_screen.dart';
+import 'package:boardpad/screens/companion/werewords_screen.dart';
 import 'package:boardpad/models/companion/companion_registry.dart';
 import 'package:boardpad/services/companion_settings.dart';
 import 'package:boardpad/widgets/companion/companion_kit.dart';
@@ -15,7 +17,17 @@ import 'package:flutter/material.dart';
 /// 189차: 매장 설정(관리자 웹 '매장 설정' → 게임 진행 도구)에 따라 보이는 도구만 — 기본은 매장 게임 목록에 있는 게임만
 /// 새 게임을 넣으려면 models/companion/companion_registry.dart 한 줄 + 아래 [_visuals] + lib/screens/companion/ 화면 하나
 /// 210차: 게임 진행 도구 화면 (게임 목록 상세에서 바로 열기) — 화면이 없는 도구면 null
-Widget? companionScreenFor(String id) => _CompanionHubState._visuals[id]?.open();
+/// 234차: 한밤의 시리즈는 게임(BGG 번호)에 따라 바로 그 화면 — 수수께끼는 한밤의 수수께끼, 늑대인간·새벽·뱀파이어는 그 게임만 골라 둔 화면
+Widget? companionScreenFor(String id, {Object? geekId}) {
+  if (id == 'werewolf') {
+    final g = geekIdOf(geekId);
+    if (g == 219215 || g == 245422) return const WerewordsScreen();
+    if (g == 147949) return const WerewolfScreen(initialSets: {OnuwSet.werewolf});
+    if (g == 163166) return const WerewolfScreen(initialSets: {OnuwSet.daybreak});
+    if (g == 180956) return const WerewolfScreen(initialSets: {OnuwSet.vampire});
+  }
+  return _CompanionHubState._visuals[id]?.open();
+}
 
 class CompanionHub extends StatefulWidget {
   const CompanionHub({super.key});
@@ -60,11 +72,12 @@ class _CompanionHubState extends State<CompanionHub> {
     ),
     // 201차
     'werewolf': _HubGame(
-      desc: const Tr('고른 역할만 공식 순서대로 깨우고(확장 포함), 낮 토론 타이머와 3·2·1 투표까지', 'Wakes only the chosen roles in official order (Daybreak too), then day timer and 3-2-1 vote',
-          '只按官方顺序唤醒所选角色（含《破晓》），再进行白天计时和3·2·1投票', '選んだ役職だけを公式の順番で起こし（拡張対応）、昼のタイマーと3·2·1投票まで'),
+      desc: const Tr('늑대인간 · 황혼에서 새벽까지 · 뱀파이어를 섞어서 밤 진행, 한밤의 수수께끼는 단어·타이머까지',
+          'Mix Werewolf, Daybreak and Vampire for the night — plus Werewords with words and timer',
+          '混合狼人、破晓、吸血鬼进行夜晚，一夜猜词也提供词语和计时', '人狼・デイブレイク・ヴァンパイアを混ぜて夜を進行、ワードはお題とタイマーまで'),
       icon: Icons.dark_mode_outlined,
       color: const Color(0xFFB3412F),
-      open: () => const WerewolfScreen(),
+      open: () => const OneNightSeriesScreen(),
     ),
     'deception': _HubGame(
       desc: const Tr('살인자·공범·목격자 밤 진행, 라운드마다 30초 발표 타이머와 사건 해결 판정', 'Runs the murderer/accomplice/witness night, 30-second talks each round and the verdict',

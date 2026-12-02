@@ -35,7 +35,7 @@
 // /api/bgg/* 와 영상 올리기·지우기는 그 매장 관리자만, /api/video/play-url 은 그 매장 패드·관리자.
 
 const crypto = require('crypto');
-const { STORE_ID_RE, MAX_ROOMS, RESERVED_IDS, STATUSES, cleanStoreId, hashSecret, checkSecret, secretOf, plainHashField, safeEqual, statusError, seoulDateKey, OWNER_FEATURES, cleanFeatures } = require('./stores');
+const { STORE_ID_RE, MAX_ROOMS, RESERVED_IDS, STATUSES, cleanStoreId, hashSecret, checkSecret, secretOf, plainHashField, safeEqual, statusError, seoulDateKey, OWNER_FEATURES, cleanFeatures, featureOn } = require('./stores');
 
 const MIN = 60 * 1000;
 const IMAGE_MAX_BYTES = 1.5 * 1024 * 1024;
@@ -148,12 +148,14 @@ function clientIp(headers) {
 // orders:           손님 패드 주문 만들기 (src/orders.js createOrderRoutes, 147차). 없으면 /api/order/* 는 503
 // p6sync:           월 정액권 앱 → 고도리 게임 맞추기 (src/p6-sync.js createP6SyncRoutes, 149차). 없으면 /api/p6/* 는 503
 // gameInfo:         게임 영어 이름·자세한 설명(AI 요약)·설명 번역 (src/game-info.js, 159차). 없으면 /api/games/* 는 503
+// ownerPush:        사장님 휴대폰 알림 + 주차 답하기 (src/owner-push.js, 233차). 없으면 /api/owner/*·/api/parking/* 는 503
 // popular:          인기 보드게임 순위 다시 계산 (src/popular.js createPopularRoutes, 197차). 없으면 /api/popular/* 는 503
 function createHandler({
   bgg, stores, getLegacySecrets = async () => ({}), verifyIdToken, createToken, attempts, video = null,
   ops = null, monitoring = null, revokeStoreTokens = async () => {}, now = () => Date.now(), toss = null, insights = null,
   translate = null, deleteStoreFiles = async () => ({}), orders = null, p6sync = null, gameInfo = null, popular = null,
   suggestions = null, // 221차: 건의함
+  ownerPush = null, // 233차: 사장님 휴대폰 알림 + 주차 답하기
 }) {
   const limit = createLimiter(now);
 
@@ -333,21 +335,44 @@ function createHandler({
   //   패드 비밀번호 → 직원 토큰 { stock: true, store } — 재고 항목 읽기 + 재고 조사 숫자 쓰기만 (firestore.rules stock_*)
   //   관리자 웹 비밀번호(없으면 PIN) → 사장님 토큰 { admin: true, stock: true, store } — 앱에서 결과 확인·조사 지우기까지
   //   매장 기능 features.stock(운영자가 켬)이 꺼져 있으면 비밀번호가 맞아도 403 STOCK_OFF
+  //   232차: 사장님이 매장 설정에서 재고관리 '사용'을 끄면(useStock false) 403 STOCK_UNUSED
+  //   233차: 사장님은 주차 관리만 켠 매장도 들어올 수 있음(휴대폰 알림·주차 요청) — 직원은 재고관리가 켜져 있어야
+  //   233차: { storeId, user: 'master'|'partner', password } — 아이디로 사장님(master)·직원(partner)을 나눔.
+  //          비밀번호는 앱에서 바꾸기 전까지 master = 관리자 웹 비밀번호, partner = 패드 비밀번호 (stockPassword로 바꿈)
+  //          user가 없으면(예전 앱) 예전처럼 비밀번호 종류로 나눔
   async function stockLogin(req) {
     const body = req.body || {};
     const storeId = cleanStoreId(body.storeId);
     const password = textField(body.password, '비밀번호');
+    const user = typeof body.user === 'string' ? body.user.trim().toLowerCase() : '';
+    if (user && !['master', 'partner'].includes(user)) {
+      throw httpError(400, 'BAD_USER', '아이디는 master(사장님) 또는 partner(직원)예요.');
+    }
     const ip = clientIp(req.headers);
     await checkLock(ip, storeId);
     const account = await stores.getAccount(storeId);
-    const web = account ? checkSecret(password, secretOf(account, 'web')) === true : false;
-    const pad = !web && account ? checkSecret(password, secretOf(account, 'pad')) === true : false;
+    let web = false;
+    let pad = false;
+    if (account && user === 'master') web = checkSecret(password, secretOf(account, 'master')) === true;
+    else if (account && user === 'partner') pad = checkSecret(password, secretOf(account, 'partner')) === true;
+    else if (account) {
+      web = checkSecret(password, secretOf(account, 'web')) === true;
+      pad = !web && checkSecret(password, secretOf(account, 'pad')) === true;
+    }
     if (!web && !pad) throw await fail(ip, 'WRONG_PASSWORD', '아이디 또는 비밀번호가 올바르지 않습니다.', storeId);
-    await upgradePlain(storeId, account, web ? 'web' : 'pad', password);
+    // 앱 전용 비밀번호가 없어 관리자 웹·패드 비밀번호로 맞았을 때만 그 칸을 해시로 (145차)
+    const ownHash = web ? account.stockMasterHash : account.stockPartnerHash;
+    if (!user || typeof ownHash !== 'string' || !ownHash.startsWith('scrypt$')) {
+      await upgradePlain(storeId, account, web ? 'web' : 'pad', password);
+    }
     const blocked = statusError(account.status);
     if (blocked) throw blocked;
-    if (!account.features || account.features.stock !== true) {
+    const ownerOk = web && featureOn(account.features, 'parking');
+    if (!ownerOk && (!account.features || account.features.stock !== true)) {
       throw httpError(403, 'STOCK_OFF', '이 매장은 재고관리 기능을 아직 신청하지 않았어요. 고도리 운영자에게 신청해 주세요.');
+    }
+    if (!ownerOk && !featureOn(account.features, 'stock')) {
+      throw httpError(403, 'STOCK_UNUSED', '재고관리가 꺼져 있어요. 관리자 웹 매장 설정에서 재고관리를 \'사용\'으로 바꿔 주세요.');
     }
     await resetLock(ip, storeId);
     await recordUsage(storeId, { logins: 1 });
@@ -356,6 +381,34 @@ function createHandler({
           token: await createToken(`stock-owner.${storeId}`, { admin: true, stock: true, store: storeId }) }
       : { role: 'staff', store: storeId, storeName: account.name,
           token: await createToken(`stock.${storeId}`, { stock: true, store: storeId }) };
+  }
+
+  // ── 233차: 재고 앱 비밀번호 바꾸기 { current, next } — 로그인한 사람의 아이디(master·partner) 비밀번호만 ──
+  //   바꾸면 그 뒤로는 앱 전용 비밀번호(stockMasterHash·stockPartnerHash) — 관리자 웹·패드 비밀번호는 그대로
+  //   잊어버리면 운영자가 Firestore stores/{매장}/private/account 의 stockMasterHash(또는 stockPartnerHash)를 지우면
+  //   다시 관리자 웹(패드) 비밀번호로 들어올 수 있음
+  async function stockPassword(req) {
+    const decoded = await requireStoreUser(req);
+    if (decoded.stock !== true) throw httpError(403, 'FORBIDDEN', '재고 앱에서만 바꿀 수 있어요.');
+    const storeId = decoded.store;
+    const master = decoded.admin === true && decoded.uid === `stock-owner.${storeId}`;
+    const body = req.body || {};
+    const current = textField(body.current, '지금 비밀번호');
+    const next = String(body.next == null ? '' : body.next).trim();
+    const [min, max] = master ? [6, 100] : [4, 50];
+    if (next.length < min || next.length > max) {
+      throw httpError(400, 'INVALID_PASSWORD', `새 비밀번호는 ${min}자 이상으로 정해 주세요.`);
+    }
+    const ip = clientIp(req.headers);
+    await checkLock(ip, storeId);
+    const account = await stores.getAccount(storeId);
+    if (!account || checkSecret(current, secretOf(account, master ? 'master' : 'partner')) !== true) {
+      throw await fail(ip, 'WRONG_PASSWORD', '지금 비밀번호가 맞지 않아요.', storeId);
+    }
+    await resetLock(ip, storeId);
+    await stores.setSecrets(storeId, { [master ? 'stockMasterHash' : 'stockPartnerHash']: hashSecret(next) });
+    console.log(`[재고 앱 비밀번호] ${storeId} ${master ? 'master' : 'partner'} 바꿈`);
+    return { ok: true, user: master ? 'master' : 'partner' };
   }
 
   // ── 가입 (48차) ──
@@ -423,7 +476,7 @@ function createHandler({
     return { ok: true, kind: pad ? 'pad' : 'pin' };
   }
 
-  // ── 매장 기능 켜기·끄기 (59차) — 사장님은 adminDashboard만, tossPos는 운영자 페이지에서 ──
+  // ── 매장 기능 켜기·끄기 (59차) — 사장님은 adminDashboard·useTasks·useStock·useParking(232차)만, 나머지는 운영자 페이지에서 ──
   async function setStoreFeatures(req) {
     const user = await requireAdmin(req);
     rate(`features:${user.store}`, 20, MIN, '설정 변경');
@@ -739,6 +792,7 @@ function createHandler({
       if (path === '/api/auth/store-login' && req.method === 'POST') return reply(200, await storeLogin(req));
       if (path === '/api/auth/login' && req.method === 'POST') return reply(200, await webLogin(req));
       if (path === '/api/auth/stock-login' && req.method === 'POST') return reply(200, await stockLogin(req)); // 148차
+      if (path === '/api/auth/stock-password' && req.method === 'POST') return reply(200, await stockPassword(req)); // 233차
       if (path === '/api/store/passwords' && req.method === 'POST') return reply(200, await setPasswords(req));
       if (path === '/api/admin/migrate-legacy' && req.method === 'POST') return reply(200, await migrateLegacy(req));
       if (path === '/api/stores/check-id' && req.method === 'GET') return reply(200, await checkId(req));
@@ -755,6 +809,12 @@ function createHandler({
       if (path.startsWith('/api/suggest/')) {
         if (!suggestions) throw httpError(503, 'NO_SUGGEST', '건의함이 서버에 연결되지 않았어요.');
         return reply(200, await suggestions.route(req, path, { requireAdmin, rate }));
+      }
+      // 233차: 사장님 휴대폰 알림 등록 + 주차 답하기 (src/owner-push.js)
+      if (path.startsWith('/api/owner/') || path.startsWith('/api/parking/')) {
+        if (!ownerPush) throw httpError(503, 'NO_OWNER_PUSH', '사장님 알림이 서버에 연결되지 않았어요.');
+        const features = async (s) => ((await stores.getAccount(s)) || {}).features || null;
+        return reply(200, await ownerPush.route(req, path, { requireAdmin, rate, features }));
       }
       if (path === '/api/ops/suggestions' || path === '/api/ops/suggestions/reply') {
         await requireOps(req);

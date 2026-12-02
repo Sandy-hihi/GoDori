@@ -715,7 +715,7 @@ class _GameListScreenState extends State<GameListScreen> {
     final ownVideo = hasStoreRuleVideo(game);
     final rulebook = hasRulebook(game);
     final tool = CompanionSettings.toolForGeekId(game['geekId']); // 210차
-    final toolScreen = tool == null ? null : companionScreenFor(tool.id);
+    final toolScreen = tool == null ? null : companionScreenFor(tool.id, geekId: game['geekId']); // 234차: 게임별 바로 그 화면
 
     showDialog(
       context: context,

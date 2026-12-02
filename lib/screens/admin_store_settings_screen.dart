@@ -408,6 +408,19 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
                       icon: Icons.dashboard_outlined),
                   _summaryRow(_sec('features'), '토스 POS', _onOff(f?.tossPos, '연동 중', '사용 안 함'),
                       icon: Icons.point_of_sale_outlined),
+                  // 232차: 매장용 패드(방 0)에 더해진 탭 — 운영자가 허용한 기능이 하나라도 있을 때만
+                  if (f != null && (f.tasks || f.stock || f.parking))
+                    _summaryRow(
+                      _sec('features'),
+                      '매장 패드 탭',
+                      Text(
+                        (f.tasksOn || f.stockOn || f.parkingOn)
+                            ? [if (f.tasksOn) '업무', if (f.stockOn) '재고', if (f.parkingOn) '주차'].join('·')
+                            : '추가 없음',
+                        style: _valueStyle,
+                      ),
+                      icon: Icons.tablet_mac_outlined,
+                    ),
                 ],
               );
             },

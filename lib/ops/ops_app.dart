@@ -401,7 +401,7 @@ class _StoresTabState extends State<_StoresTab> {
     try {
       final f = await OpsService.setFeatures(id, {key: on});
       s['features'] = f;
-      const labels = {'tossPos': '토스 POS 연동', 'adminDashboard': '패드 관리자 대시보드', 'stock': '재고관리', 'p6Sync': '월 정액권 앱 게임 연동'}; // 148차 재고관리 · 149차 정액권 연동
+      const labels = {'tossPos': '토스 POS 연동', 'adminDashboard': '패드 관리자 대시보드', 'stock': '재고관리', 'p6Sync': '월 정액권 앱 게임 연동', 'tasks': '업무 분배', 'parking': '주차 관리'}; // 148차 재고관리 · 149차 정액권 연동 · 232차 업무·주차
       if (mounted) _toast(context, '$id: ${labels[key] ?? key} ${on ? '켬' : '끔'}');
     } on OpsException catch (e) {
       if (mounted) _toast(context, e.message);
@@ -510,6 +510,9 @@ class _StoresTabState extends State<_StoresTab> {
                     _featureSwitch(s, 'adminDashboard', '패드 관리자 대시보드(방 0)', true, busy),
                     _featureSwitch(s, 'stock', '재고관리(신청 매장)', false, busy), // 148차: 관리자 웹 '재고관리' 탭 + 재고 앱
                     _featureSwitch(s, 'p6Sync', '월 정액권 앱 게임 연동(플랫폼6)', false, busy), // 149차: 보드게임 관리 [정액권 앱과 맞추기] + 정액권 앱 신호
+                    // 232차: 매장용 패드 업무·주차 탭 허용 — 켜면 사장님 매장 설정에 '사용' 스위치가 보임(실제로 쓰려면 사장님이 켬)
+                    _featureSwitch(s, 'tasks', '업무 분배 허용', false, busy),
+                    _featureSwitch(s, 'parking', '주차 관리 허용', false, busy),
                   ]),
                   if ((s['features'] as Map?)?['tossPos'] == true)
                     OpsTossRow(storeId: id, overview: _toss, onChanged: _loadToss),
