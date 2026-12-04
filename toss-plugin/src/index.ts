@@ -36,12 +36,14 @@
 //   115차 0.4.2: 단체손님을 풀어도 묶음이 남던 것 — group.tableIds에 자기 테이블이 있고 2개 이상일 때만 묶음으로 봄,
 //     테이블 이벤트를 놓쳐도 1분마다 묶음을 다시 읽어(포스 안이라 무료) 바뀌었을 때만 신호. 토스 묶음 색(group.color)도 보냄
 //   125차 0.4.8: 같은 포스 주문 알림이 한꺼번에 여러 번 와도 서버엔 한 번(도는 중이면 끝난 뒤 한 번 더만)
+//   251차 0.4.11: 0.4.10의 '포스 설정 → 외부서비스 설정에 연결 코드'는 웹 워커 플러그인엔 그 화면이 없어서 못 씀 →
+//     운영자가 운영자 페이지에서 이 포스의 시리얼을 미리 등록 → 30분 안에 이 포스가 보낸 신호에 한 번만 열쇠(서버).
+//     플러그인은 열쇠가 없으면 그냥 신호(hello)만 보내고, 등록 전이면 포스 화면에 시리얼을 한 번 알려 줌. 설정 화면 코드는 뺌
 //   250차 0.4.10: 토스 라이브 검수 반려(12-04) 반영
 //     ① 세트 구성품 덧붙이기는 고도리가 넣은 포스 주문(godori.mine)에만 — 직원이 포스에서 직접 받은 주문엔 안 붙임
 //     ② 타이머(10분·켜진 뒤 15초)에서 주문 목록을 훑어 덧붙이던 scanOpenOrders를 뺌(타이머에서 주문을 바꾸지 않음)
 //        — 고도리 주문은 넣은 직후(place → kickSetParts)와 주문 추가·변경 이벤트에서 덧붙임
-//     ③ 기기 열쇠: hello만으로는 안 줌 → 운영자 페이지에서 만든 1회용 '연결 코드'를 포스 설정 → 외부서비스 설정 → 고도리
-//        화면에 넣어야 발급(posPluginSdk.setting). 예전 방식(0.4.9 이하) 열쇠는 서버가 더 받지 않음 → 코드로 다시 연결
+//     ③ 기기 열쇠: hello만으로는 안 줌(→ 251차 0.4.11부터 운영자 시리얼 등록). 예전 방식(0.4.9 이하) 열쇠는 서버가 더 받지 않음
 //     ④ order.add·addMenu가 오류(시한 초과 등)여도 실제로 들어갔을 수 있음 → 테이블 주문을 다시 읽어 확인,
 //        모르면 POS_UNKNOWN(서버가 다시 내려주지 않음 — 직원이 포스 확인)
 //     ⑤ webpack production 빌드, zip은 dist/ 폴더만(템플릿과 같게)
@@ -64,7 +66,7 @@ import { posPluginSdk } from "@tossplace/pos-plugin-sdk";
 import * as Sentry from "@sentry/browser";
 
 const SERVER = "https://godori-pad.web.app";
-const VERSION = "0.4.10";
+const VERSION = "0.4.11";
 const PLUGIN_ID = "godori-pad-pos";
 const HELLO_EVERY_MS = 10 * 60 * 1000;
 const WAIT_MS = 30 * 1000; // 승인 전·플러그인으로 안 보내는 매장
@@ -72,8 +74,7 @@ const K_TOKEN = "godori.token";
 const K_DONE = "godori.done"; // { 고도리 주문 ID: { posOrderId, tableId, tableTitle, appended } } — 최근 200개
 const K_MINE = "godori.mine"; // 고도리 주문을 넣은 포스 주문 ID — 최근 300개
 const K_PARTS = "godori.parts"; // 103차 { 포스 주문 ID: { 구성품 상품 ID: 덧붙인 개수 } } — 최근 200개
-const K_SENTRY = "godori.sentryDsn";
-const SETTING_CODE = "linkCode"; // 250차: 포스 설정 화면의 연결 코드 칸 id // 204차: 서버가 준 Sentry DSN
+const K_SENTRY = "godori.sentryDsn"; // 204차: 서버가 준 Sentry DSN
 const K_OPEN = "godori.open"; // 113차 { 포스 주문 ID: 넣은 시각 ms } — 아직 안 끝난 고도리 포스 주문 (다시 확인용)
 const RECHECK_MS = 2 * 60 * 1000; // 113차: 열린 고도리 포스 주문 다시 확인 간격
 const OPEN_KEEP_MS = 2 * 86400 * 1000; // 이틀 넘은 건 그만 확인
@@ -221,7 +222,7 @@ const state = {
   token: "",
   approved: false,
   pollMs: WAIT_MS,
-  needCode: false, // 250차: 서버가 연결 코드를 기다림(열쇠 없음·예전 열쇠)
+  needCode: false, // 250·251차: 서버가 운영자 등록을 기다림(열쇠 없음·예전 열쇠)
 };
 
 async function post(path: string, body: Obj): Promise<{ code: number; json: Obj }> {
@@ -305,10 +306,8 @@ async function hello(reason: string) {
       ...(groupOf(x) || {}), // 114차: 단체손님 (115차: 풀린 묶음은 뺌·색)
     }));
     if (!t.error) lastGroupSig = groupSigOf(t.tables);
-    const linkCode = state.token && !state.needCode ? "" : await readLinkCode(); // 250차: 열쇠가 없을 때만 코드를 보냄
     const { code, json } = await post("hello", {
       stage: "hello", reason, ...who(), merchantName: state.merchantName, halls, tables, tableError, errors,
-      ...(linkCode ? { linkCode } : {}),
     });
     if (code !== 200) {
       console.log(`[고도리] 신호(${reason}) → ${code}`, json);
@@ -318,15 +317,15 @@ async function hello(reason: string) {
     if (json.deviceToken) {
       state.token = String(json.deviceToken);
       await posPluginSdk.storage.set(K_TOKEN, state.token);
-      sLog("info", "연결 코드로 고도리와 연결됨");
+      sLog("info", "운영자가 등록한 포스로 고도리와 연결됨");
     }
-    // 250차: 서버가 연결 코드를 기다리면 가진 열쇠(예전 방식)는 버림 → 설정 화면에 코드를 넣으면 다음 hello에서 연결
+    // 250·251차: 서버가 운영자 등록을 기다리면 가진 열쇠(예전 방식)는 버림 → 운영자가 이 시리얼을 등록하면 다음 hello(30초 안)에서 연결
     state.needCode = json.needCode === true;
     if (state.needCode && state.token) {
       state.token = "";
       await posPluginSdk.storage.set(K_TOKEN, "").catch(() => undefined);
     }
-    if (state.needCode) askForCode();
+    if (state.needCode) askForRegister();
     state.approved = json.approved === true;
     state.pollMs = Number(json.pollMs) || WAIT_MS;
     if (json.deviceProblem) sLog("warn", String(json.deviceProblem));
@@ -824,36 +823,16 @@ async function sendBills(tables: Obj[]) {
 // 250차(검수 반려 ②): 113차 scanOpenOrders(10분·켜진 뒤 15초 타이머로 열린 주문을 훑어 덧붙이기)는 뺌.
 //   고도리 주문은 넣은 직후(place → kickSetParts)와 주문 추가·변경 이벤트에서 덧붙임.
 
-// 250차: 연결 코드 — 포스 설정 → 외부서비스 설정 → 고도리 화면(posPluginSdk.setting)
-async function readLinkCode(): Promise<string> {
-  try {
-    const v = await posPluginSdk.setting.getValues<Record<string, string>>();
-    return String((v && v[SETTING_CODE]) || "").replace(/[\s-]/g, "").toUpperCase().slice(0, 20);
-  } catch {
-    return "";
-  }
-}
+// 251차: 운영자 등록 전 — 포스 화면에 이 포스의 시리얼을 한 번 알려 줌(운영자 페이지에 넣을 번호)
 let asked = false;
-function askForCode() {
+function askForRegister() {
   if (asked) return;
   asked = true;
-  sLog("warn", "연결 코드가 필요해요 — 운영자 페이지에서 코드를 만들어 포스 설정에 넣어 주세요");
+  sLog("warn", `운영자 등록이 필요한 포스 (시리얼 ${state.serial})`);
   try {
-    posPluginSdk.toast.warn({ message: "고도리: 포스 설정 → 외부서비스 설정 → 고도리에 연결 코드를 넣어 주세요" });
+    posPluginSdk.toast.warn({ message: `고도리 연결 전이에요 — 운영자에게 이 포스 번호를 알려 주세요: ${state.serial || "확인 불가"}` });
   } catch {
-    // 알림을 못 띄워도 괜찮음
-  }
-}
-async function setupSettings() {
-  try {
-    await posPluginSdk.setting.setInputs([
-      { id: SETTING_CODE, label: "고도리 연결 코드 (운영자에게 받은 8자리)", type: "text", required: false, default: "", placeholder: "예: K7Q2M9XP" },
-    ]);
-    posPluginSdk.setting.on("change", () => {
-      if (!state.token || state.needCode) hello("code");
-    });
-  } catch (e) {
-    sLog("warn", `설정 화면을 만들지 못함: ${errText(e)}`);
+    // 알림을 못 띄워도 괜찮음(운영자 페이지 [포스 플러그인] 창에 마지막 신호 시리얼이 보임)
   }
 }
 
@@ -908,7 +887,6 @@ async function main() {
   } catch (e) {
     post("hello", { stage: "error", reason: "table-events", errors: [`table.on: ${errText(e)}`] }).catch(() => undefined);
   }
-  await setupSettings(); // 250차
   await hello("start");
   setInterval(() => hello("timer"), HELLO_EVERY_MS);
   setInterval(() => {

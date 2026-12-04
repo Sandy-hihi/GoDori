@@ -154,9 +154,9 @@ class OpsService {
     return (r['cleared'] as num?)?.toInt() ?? 0;
   }
 
-  /// 250차: 포스 기기 1회용 연결 코드 만들기 → { code, expiresAt, merchantId, merchantName } (30분, 한 번만)
-  static Future<Map<String, dynamic>> tossPluginCode(String storeId) =>
-      _call('POST', '/api/ops/toss/plugin-code', body: {'storeId': storeId});
+  /// 251차: 포스 시리얼 미리 등록 → { serial, expiresAt } (30분 안에 그 포스의 신호에 한 번만 열쇠)
+  static Future<Map<String, dynamic>> tossPluginSerial(String storeId, String serial) =>
+      _call('POST', '/api/ops/toss/plugin-serial', body: {'storeId': storeId, 'serial': serial});
 
   /// 포스 플러그인 기기 승인·취소·지우기 (100차)
   static Future<void> tossPluginDevice(String merchantId, String serial, {bool? approved, bool remove = false}) =>

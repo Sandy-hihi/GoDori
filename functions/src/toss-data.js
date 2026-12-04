@@ -146,7 +146,8 @@ function createFirestoreTossData(db) {
       }
       await ref.set({ devices: { [serial]: patch } }, { merge: true });
     },
-    // 250차: 1회용 연결 코드 — _tossPluginCodes/{sha(코드)} { storeId, merchantId, createdAt, expiresAtMs, usedAt? }
+    // 250차: 1회용 연결 코드 → 251차: 포스 시리얼 등록 — _tossPluginCodes/{sha('reg:가맹점:시리얼')} { storeId, merchantId, serial, createdAt, expiresAtMs, usedAt? }
+    //   (등록할 때마다 같은 문서를 덮어써서 새로 30분)
     async saveLinkCode(hash, v) {
       await db.collection('_tossPluginCodes').doc(hash).set(v);
     },

@@ -206,8 +206,8 @@ class _RoomsDialogState extends State<_RoomsDialog> {
 }
 
 /// 포스 플러그인 (100차): 이 매장 주문을 포스 플러그인으로 보낼지 + 포스 기기
-///   250차(토스 검수 권고): 신호만으로 열쇠를 주지 않음 → 여기서 [연결 코드 만들기](30분·한 번만) → 포스 설정 → 외부서비스 설정 → 고도리에
-///   그 코드를 넣은 포스에만 열쇠(바로 승인). 예전 방식(0.4.9 이하) 기기는 다시 승인할 수 없고 코드로 다시 연결해야 함
+///   250·251차(토스 검수 권고): 신호만으로 열쇠를 주지 않음 → 여기서 포스 시리얼을 [등록](30분·한 번) → 그 포스의 다음 신호(30초 안)에
+///   열쇠(바로 승인). 예전 방식(0.4.9 이하) 기기는 다시 승인할 수 없고 시리얼을 다시 등록해야 함
 class _PluginDialog extends StatefulWidget {
   final String storeId;
   final Map<String, dynamic> link;
@@ -223,11 +223,20 @@ class _PluginDialogState extends State<_PluginDialog> {
   bool _busy = false;
   String? _error;
   late Future<List<Map<String, dynamic>>> _future = OpsService.tossPlugins();
-  Map<String, dynamic>? _code; // 250차: 방금 만든 연결 코드
+  Map<String, dynamic>? _reg; // 251차: 방금 등록한 시리얼
+  final _serial = TextEditingController();
 
-  Future<void> _makeCode() => _run(() async {
-        final c = await OpsService.tossPluginCode(widget.storeId);
-        if (mounted) setState(() => _code = c);
+  @override
+  void dispose() {
+    _serial.dispose();
+    super.dispose();
+  }
+
+  Future<void> _register(String serial) => _run(() async {
+        final s = serial.trim();
+        if (s.isEmpty) throw OpsException('포스 시리얼을 넣어 주세요.');
+        final r = await OpsService.tossPluginSerial(widget.storeId, s);
+        if (mounted) setState(() => _reg = r);
       });
 
   String get _merchantId => '${widget.link['merchantId'] ?? ''}';
@@ -255,6 +264,21 @@ class _PluginDialogState extends State<_PluginDialog> {
     return '${t.month}/${t.day} ${two(t.hour)}:${two(t.minute)}';
   }
 
+  // 251차: 이 가맹점에서 마지막으로 신호를 보낸(아직 등록 안 된) 포스 — 번호를 눌러 바로 등록
+  //   ★진짜 매장 포스인지 확인하고 누르기(포스 화면 알림의 번호와 같은지)
+  Widget _seenRow(String serial, dynamic at) => Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Row(children: [
+          const Icon(Icons.info_outline, size: 18, color: Colors.orange),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text('등록 전 포스: $serial (마지막 신호 ${_time(at)}) — 포스 화면 알림의 번호와 같으면 등록하세요',
+                style: const TextStyle(fontSize: 13)),
+          ),
+          TextButton(onPressed: _busy ? null : () => _register(serial), child: const Text('이 포스 등록')),
+        ]),
+      );
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
@@ -279,27 +303,34 @@ class _PluginDialogState extends State<_PluginDialog> {
             const Text('방 ↔ 테이블: 포스 테이블 이름이 \'N번 방\'·\'방N\'처럼 방과 같으면 그 테이블, 없으면 이름 끝 숫자가 N인 테이블 (예: 기본홀03 = 3번 방)',
                 style: TextStyle(color: Colors.black54, fontSize: 13)),
             const Divider(height: 24),
+            Text('포스 기기 (가맹점 $_merchantId)', style: const TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            // 251차: 포스 시리얼 등록 — 등록한 포스만 열쇠를 받음(30분 안·한 번)
             Row(children: [
-              Expanded(child: Text('포스 기기 (가맹점 $_merchantId)', style: const TextStyle(fontWeight: FontWeight.bold))),
+              Expanded(
+                child: TextField(
+                  controller: _serial,
+                  decoration: const InputDecoration(
+                      isDense: true, labelText: '포스 시리얼 등록', hintText: '아래 \'등록 전 포스\'의 번호 또는 포스 화면 알림의 번호', border: OutlineInputBorder()),
+                  onSubmitted: (v) => _busy ? null : _register(v),
+                ),
+              ),
+              const SizedBox(width: 8),
               FilledButton.tonalIcon(
-                onPressed: _busy ? null : _makeCode,
-                icon: const Icon(Icons.key, size: 18),
-                label: const Text('연결 코드 만들기'),
+                onPressed: _busy ? null : () => _register(_serial.text),
+                icon: const Icon(Icons.how_to_reg, size: 18),
+                label: const Text('등록'),
               ),
             ]),
-            if (_code != null)
+            if (_reg != null)
               Container(
                 width: double.infinity,
                 margin: const EdgeInsets.only(top: 8, bottom: 4),
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(8)),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  SelectableText('${_code!['code']}',
-                      style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, letterSpacing: 4, fontFamily: 'monospace')),
-                  Text('${_time(_code!['expiresAt'])}까지(30분) · 한 번만 쓸 수 있어요\n'
-                      '포스: 설정 → 외부서비스 설정 → 고도리 → \'고도리 연결 코드\' 칸에 넣기 → 1분 안에 아래 목록에 \'연결됨\'',
-                      style: const TextStyle(fontSize: 13, color: Colors.black87)),
-                ]),
+                child: Text('포스 ${_reg!['serial']} 등록됨 — ${_time(_reg!['expiresAt'])}까지(30분) 그 포스가 신호를 보내면 연결돼요(보통 30초 안). '
+                    '포스가 꺼져 있으면 켜거나 다시 시작한 뒤 [새로고침].',
+                    style: const TextStyle(fontSize: 13, color: Colors.black87)),
               ),
             const SizedBox(height: 4),
             FutureBuilder<List<Map<String, dynamic>>>(
@@ -315,13 +346,19 @@ class _PluginDialogState extends State<_PluginDialog> {
                 }
                 final devices = p == null ? const <String, dynamic>{} : Map<String, dynamic>.from((p['devices'] as Map?) ?? const {});
                 if (p == null || devices.isEmpty) {
-                  return const Text('아직 연결된 포스가 없어요. [연결 코드 만들기]로 코드를 만들어 포스 설정에 넣으면 여기에 나와요(플러그인 0.4.10 이상).',
-                      style: TextStyle(color: Colors.black54));
+                  final seen = p == null ? '' : '${p['serial'] ?? ''}';
+                  return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Text('아직 연결된 포스가 없어요. 포스 시리얼을 [등록]하면 여기에 나와요(플러그인 0.4.11 이상).',
+                        style: TextStyle(color: Colors.black54)),
+                    if (seen.isNotEmpty) _seenRow(seen, p!['lastSeenAt']),
+                  ]);
                 }
                 final tables = (p['tables'] as List? ?? const []).length;
+                final seen = '${p['serial'] ?? ''}';
                 return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('마지막 신호 ${_time(p['lastSeenAt'])} · v${p['version'] ?? '?'} · 테이블 $tables개',
                       style: const TextStyle(color: Colors.black54, fontSize: 13)),
+                  if (seen.isNotEmpty && !(devices[seen] is Map && (devices[seen] as Map)['linkedBy'] == 'code')) _seenRow(seen, p['lastSeenAt']),
                   for (final e in devices.entries)
                     Builder(builder: (_) {
                       final d = Map<String, dynamic>.from((e.value as Map?) ?? const {});
@@ -332,7 +369,7 @@ class _PluginDialogState extends State<_PluginDialog> {
                         leading: Icon(!byCode ? Icons.block : approved ? Icons.verified : Icons.pause_circle,
                             color: !byCode ? Colors.grey : approved ? Colors.green : Colors.orange),
                         title: Text('포스 ${e.key}'),
-                        subtitle: Text('${!byCode ? '예전 방식 열쇠 — 더 안 씀(지우고 연결 코드로 다시)' : approved ? '연결됨' : '승인 취소됨 — 주문을 받지 않아요'}'
+                        subtitle: Text('${!byCode ? '예전 방식 열쇠 — 더 안 씀(이 시리얼을 다시 등록)' : approved ? '연결됨' : '승인 취소됨 — 주문을 받지 않아요'}'
                             ' · 처음 ${_time(d['firstSeenAt'])} · 마지막 ${_time(d['lastSeenAt'])}'
                             '${d['version'] == null ? '' : ' · v${d['version']}'}'),
                         trailing: Wrap(spacing: 4, children: [

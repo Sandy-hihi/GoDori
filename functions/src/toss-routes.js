@@ -34,7 +34,7 @@
 //   GET  /api/ops/toss/plugins    (운영자) 포스 플러그인 신호 목록 + 어느 매장과 연결된 가맹점인지 (96차)
 //   POST /api/ops/toss/config     (운영자) { storeId, printOrderSheet?, via?: 'plugin' | 'api' } (100차 via — 실제 포스에 주문을 넣는 길)
 //   POST /api/ops/toss/plugin-device (100차, 운영자) { merchantId, serial, approved: true|false } 또는 { …, remove: true }
-//   POST /api/ops/toss/plugin-code (250차, 운영자) { storeId } → { code, expiresAt } 1회용 연결 코드(30분) — 포스 설정에 넣으면 그 기기에 열쇠
+//   POST /api/ops/toss/plugin-serial (251차, 운영자) { storeId, serial } 포스 시리얼 미리 등록(30분·한 번) — 그 시리얼 포스가 신호를 보내면 열쇠
 //   GET  /api/ops/toss/rooms?storeId=   (102차, 운영자) 결제 대기 주문이 남은 방 목록
 //   POST /api/ops/toss/room-clear { storeId, room }  (102차, 운영자) 그 방 결제 대기·주문 내역 비우기(정산 표시 없이 — 패드는 그대로)
 //   GET  /api/ops/toss/fake-orders?storeId=   (운영자) 가짜 포스에 들어온 주문
@@ -61,12 +61,13 @@ const PLUGIN_IDLE_MS = 30000; // 플러그인으로 보내지 않는 매장·승
 //   ★토스 개발자센터 '고도리 보드게임 패드(포스)' ACL에 DSN의 수집 호스트(https://oNNN.ingest.<지역>.sentry.io)를 넣어야 보내짐.
 const PLUGIN_SENTRY_DSN = 'https://279a87198a09029dfb4403ea7577f1f7@o4512527062138880.ingest.us.sentry.io/4512527090974720'; // 217차 (Sentry 프로젝트 godori-pad-pos, 미국 지역)
 const HELLO_UNLINKED_MAX = 60; // 120차: 연결 안 된 가맹점 hello — 전체 10분 60번
-// 250차: 기기 열쇠는 운영자 페이지에서 만든 1회용 연결 코드로만 발급(토스 검수 권고 — 가맹점 ID·시리얼만으로 열쇠를 주지 않음)
-//   120차의 '승인 전 기기 최대 수'는 승인 전 기기 자체가 없어져서 뺌
-const LINK_CODE_TTL_MS = 30 * 60 * 1000; // 연결 코드 유효 시간
-const LINK_CODE_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'; // 헷갈리는 0·O·1·I 뺌
-const LINK_CODE_LEN = 8;
-const cleanLinkCode = (v) => String(v || '').replace(/[\s-]/g, '').toUpperCase().slice(0, 20);
+// 250차: 기기 열쇠는 운영자 승인 없이 안 줌(토스 검수 권고 — 가맹점 ID·시리얼만으로 열쇠를 주지 않음)
+//   251차: 250차의 '포스 설정 화면에 연결 코드 넣기'는 웹 워커 플러그인에 설정 화면(외부서비스 설정)이 없어서 못 씀 →
+//   토스 권고의 첫째 안 '매장별로 미리 등록한 단말 시리얼에만 발급'으로: 운영자가 그 가맹점의 포스 시리얼을 등록하면
+//   30분 안에 그 시리얼이 보낸 첫 신호에 한 번만 열쇠. 등록 안 된 시리얼은 기기도 안 만듦(승인 화면에 안 올라옴)
+//   120차의 '승인 전 기기 최대 수'는 승인 전 기기 자체가 없어져서 뺌. 기기 표시 linkedBy 'code'는 250차 이름 그대로(= 운영자가 등록)
+const DEVICE_REG_TTL_MS = 30 * 60 * 1000; // 시리얼 등록 유효 시간
+const regKey = (merchantId, serial) => sha(`reg:${merchantId}:${serial}`);
 const SOLD_OUT_SYNC_MS = 60 * 1000; // 113차: 포스 품절 → 고도리 메뉴 posSoldOut 확인 간격
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 
@@ -780,16 +781,12 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     if (info.serial && canKeepToken) {
       const auth = await pluginDevice({ merchantId, serial: info.serial, token: body.token });
       const at = new Date(now()).toISOString();
-      const linkCode = cleanLinkCode(body.linkCode);
       if (auth.ok) {
         approved = auth.approved;
         await data.setPluginDevice(merchantId, info.serial, { lastSeenAt: at, version: info.version });
-      } else if (linkCode) {
-        // 연결 코드 맞춰 보기는 가맹점마다 10분 10번까지
-        ctx.rate(`toss-plugin-code:${merchantId}`, 10, 10 * 60 * 1000, '연결 코드 확인');
-        const r = /^[A-Z0-9]{6,20}$/.test(linkCode)
-          ? await data.takeLinkCode(sha(linkCode), merchantId, now())
-          : { ok: false, why: 'NONE' };
+      } else {
+        // 251차: 운영자가 이 가맹점에 이 시리얼을 등록해 뒀으면(30분 안·한 번) 열쇠
+        const r = await data.takeLinkCode(regKey(merchantId, info.serial), merchantId, now());
         if (r.ok) {
           deviceToken = crypto.randomBytes(24).toString('hex');
           await data.setPluginDevice(merchantId, info.serial, {
@@ -798,25 +795,20 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
           });
           approved = true;
           authCache.clear();
-          console.log(`[토스 플러그인] 가맹점 ${merchantId} 포스 ${info.serial} 연결 코드로 연결 (매장 ${r.storeId})`);
+          console.log(`[토스 플러그인] 가맹점 ${merchantId} 포스 ${info.serial} 등록된 시리얼로 연결 (매장 ${r.storeId})`);
         } else {
           needCode = true;
-          deviceProblem = {
-            USED: '이미 쓴 연결 코드예요 — 운영자 페이지에서 새 코드를 만들어 주세요.',
-            EXPIRED: '연결 코드 시간(30분)이 지났어요 — 새 코드를 만들어 주세요.',
-            MERCHANT: '다른 매장(가맹점)용 연결 코드예요.',
-          }[r.why] || '연결 코드가 맞지 않아요 — 운영자 페이지에서 만든 8자리를 다시 확인해 주세요.';
+          deviceProblem = r.why === 'EXPIRED'
+            ? `포스 ${info.serial} 등록 시간(30분)이 지났어요 — 운영자 페이지 [포스 플러그인]에서 다시 등록해 주세요.`
+            : auth.dev
+              ? `예전 방식 열쇠라 더 쓰지 않아요 — 운영자 페이지 [포스 플러그인]에서 포스 ${info.serial}을(를) 다시 등록해 주세요.`
+              : `등록 전인 포스예요(시리얼 ${info.serial}) — 운영자 페이지 [포스 플러그인]에서 이 시리얼을 등록해 주세요.`;
         }
-      } else {
-        needCode = true;
-        deviceProblem = auth.dev
-          ? '예전 방식 열쇠라 더 쓰지 않아요 — 운영자 페이지에서 연결 코드를 만들어 포스 설정 → 외부서비스 설정 → 고도리에 넣어 주세요.'
-          : '연결 코드가 필요해요 — 운영자 페이지에서 연결 코드를 만들어 포스 설정 → 외부서비스 설정 → 고도리에 넣어 주세요.';
       }
     }
     console.log(`[토스 플러그인] 가맹점 ${merchantId}(${info.merchantName}) 매장 ${linkedStore || '-'} 포스 ${info.serial || '-'} v${info.version || '?'}`
       + ` 홀 ${halls.length} · 테이블 ${tables.length}${info.tableError ? ` · 테이블 오류: ${info.tableError}` : ''}`
-      + ` · 기기 ${deviceToken ? '연결 코드로 새 열쇠' : approved ? '승인됨' : needCode ? `연결 코드 필요(${deviceProblem.slice(0, 20)})` : '승인 취소됨'}`
+      + ` · 기기 ${deviceToken ? '등록된 시리얼로 새 열쇠' : approved ? '승인됨' : needCode ? '등록 필요' : '승인 취소됨'}`
       + ` · 보내기 ${link && link.cfg.via === 'plugin' ? '플러그인' : '안 함'}`
       + `${groups.size ? ` · 단체손님 묶음 ${[...groups].map(([g, ts]) => `${g}: ${ts.join(', ')}`).join(' / ')}` : ''}`
       + `${errors.length ? ` · 오류: ${errors.join(' | ')}` : ''}${reason ? ` (${reason})` : ''}`);
@@ -1057,19 +1049,22 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         })),
       };
     }
-    // 250차: 1회용 연결 코드 만들기 { storeId } → { code, expiresAt } — 그 매장이 진짜 포스(가맹점)와 연결돼 있어야 함
-    if (path === '/api/ops/toss/plugin-code' && req.method === 'POST') {
+    // 251차: 포스 시리얼 미리 등록 { storeId, serial } — 그 매장이 진짜 포스(가맹점)와 연결돼 있어야 함.
+    //   30분 안에 그 시리얼 포스가 신호를 보내면 한 번만 열쇠(이미 있는 기기는 지워서 다음 신호에 새 열쇠)
+    if (path === '/api/ops/toss/plugin-serial' && req.method === 'POST') {
       const storeId = cleanStoreId(body.storeId);
+      const serial = cleanText(body.serial, 40);
+      if (!serial || !/^[A-Za-z0-9._-]{1,40}$/.test(serial)) throw httpError(400, 'INVALID_SERIAL', '포스 시리얼 번호를 확인해 주세요.');
       const cfg = (await data.getConfig(storeId)) || {};
       if (cfg.mode !== 'live' || !cfg.merchantId) throw httpError(409, 'NOT_LINKED', "먼저 '포스 연결'에서 진짜 포스(가맹점)와 연결해 주세요.");
-      let code = '';
-      for (let i = 0; i < LINK_CODE_LEN; i++) code += LINK_CODE_CHARS[crypto.randomInt(LINK_CODE_CHARS.length)];
-      const expiresAtMs = now() + LINK_CODE_TTL_MS;
-      await data.saveLinkCode(sha(code), {
-        storeId, merchantId: String(cfg.merchantId), createdAt: new Date(now()).toISOString(), expiresAtMs,
-      });
-      console.log(`[토스 플러그인] ${storeId} 연결 코드 만듦 (가맹점 ${cfg.merchantId}, 30분)`);
-      return { code, expiresAt: new Date(expiresAtMs).toISOString(), merchantId: String(cfg.merchantId), merchantName: cfg.merchantName || '' };
+      const merchantId = String(cfg.merchantId);
+      const expiresAtMs = now() + DEVICE_REG_TTL_MS;
+      await data.saveLinkCode(regKey(merchantId, serial), { storeId, merchantId, serial, createdAt: new Date(now()).toISOString(), expiresAtMs });
+      const devices = await data.getPluginDevices(merchantId);
+      if (devices[serial]) await data.setPluginDevice(merchantId, serial, null);
+      authCache.clear();
+      console.log(`[토스 플러그인] ${storeId} 포스 시리얼 ${serial} 등록 (가맹점 ${merchantId}, 30분)`);
+      return { ok: true, serial, merchantId, expiresAt: new Date(expiresAtMs).toISOString() };
     }
     if (path === '/api/ops/toss/plugin-device' && req.method === 'POST') {
       const merchantId = String(body.merchantId == null ? '' : body.merchantId);
@@ -1081,7 +1076,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       else if (typeof body.approved === 'boolean') {
         // 250차: 연결 코드로 연결하지 않은 기기(예전 방식 열쇠)는 다시 승인할 수 없음
         if (body.approved && devices[serial].linkedBy !== 'code') {
-          throw httpError(409, 'NEED_CODE', '예전 방식으로 등록된 기기예요 — 지우고 연결 코드로 다시 연결해 주세요.');
+          throw httpError(409, 'NEED_CODE', '예전 방식으로 등록된 기기예요 — 이 시리얼을 다시 등록해 주세요.');
         }
         await data.setPluginDevice(merchantId, serial, { approved: body.approved });
       }
