@@ -54,7 +54,8 @@
     <ol>
       <li>안드로이드는 위 버튼으로 받아서 위 태블릿 앱과 같은 방법(이 출처 허용 → 설치)으로 깔아요.</li>
       <li>아이폰은 '웹으로 열기' → Safari 공유 버튼 → <b>홈 화면에 추가</b>하면 앱처럼 쓸 수 있어요.</li>
-      <li>로그인: 매장 아이디 + <b>master</b>(사장님) 또는 <b>partner</b>(직원) + 비밀번호.</li>
+      <li>로그인: 매장 아이디 + <b>master</b>(사장님) 또는 <b>내 아이디</b>(직원 — 사장님이 관리자 웹 [직원]에서 만들어 줌) + 비밀번호.</li>
+      <li>안드로이드 앱은 새 버전이 나오면 앱 홈 화면 위에 <b>[업데이트 설치]</b>가 떠요.</li>
     </ol>
     <p class="note">사장님 휴대폰 알림(재고 부족·주차 답)은 안드로이드 앱에서 master로 로그인했을 때만 와요.</p>
   </section>
@@ -81,6 +82,13 @@
       }
       var n = Number(r.headers.get('content-length') || 0);
       el.textContent = n ? '약 ' + Math.round(n / 1048576) + 'MB' : '';
+      // 244차: 재고 앱 버전 (재고 앱 bat 1번이 만든 stock-version.json — 없으면 크기만)
+      fetch('stock-version.json', { cache: 'no-cache' })
+        .then(function (v) { return v.ok ? v.json() : null; })
+        .then(function (v) {
+          if (v && v.versionCode) el.textContent = '버전 ' + (v.versionName || '') + ' (' + v.versionCode + ')' + (n ? ' · 약 ' + Math.round(n / 1048576) + 'MB' : '');
+        })
+        .catch(function () {});
     })
     .catch(function () {});
 </script>

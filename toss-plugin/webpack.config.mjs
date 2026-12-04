@@ -20,4 +20,10 @@ const config = test.createWebpackConfig(
 config.plugins = (config.plugins || []).map((p) =>
     p && p.constructor && p.constructor.name === "ProvidePlugin" ? new webpack.ProvidePlugin(p.definitions) : p
 );
+// 250차: 토스 검수 권고 — 운영 배포는 production 모드(개발 모드 eval 빌드 X). 개발 서버(npm run dev)는 그대로 development
+if (process.env.npm_lifecycle_event !== "dev") {
+    config.mode = "production";
+    config.devtool = false;
+    // (terser가 dist/main.js.LICENSE.txt를 따로 만들지만 내용이 Sentry 표시 한 줄뿐이라 zip에서는 뺌 — package.json zip)
+}
 export default config;

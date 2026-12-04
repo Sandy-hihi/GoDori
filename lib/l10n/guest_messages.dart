@@ -1025,6 +1025,21 @@ const guestMessages = <String, List<String>> {
     "店员推荐",
     "スタッフのおすすめ"
   ],
+  "사장님 추천": [
+    "Owner's picks",
+    "店长推荐",
+    "店長のおすすめ"
+  ],
+  "알바 추천": [
+    "Crew picks",
+    "店员推荐",
+    "スタッフのおすすめ"
+  ],
+  "사장님·알바가 고른 게임": [
+    "Picked by our owner & crew",
+    "店长和店员精选",
+    "店長とスタッフが選んだゲーム"
+  ],
   "필터 초기화": [
     "Clear filters",
     "重置筛选",

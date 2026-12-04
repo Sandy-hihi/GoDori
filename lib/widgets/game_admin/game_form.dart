@@ -97,6 +97,10 @@ class GameForm {
   final description = TextEditingController(); // 159차: 자세한 설명 (손님 게임 상세 화면)
   final howTo = TextEditingController(); // 162차: 간단 규칙 (한 줄에 하나, 3줄)
   final goodFor = TextEditingController(); // 162차: 이런 분께 추천 (한 줄)
+  // 248차: 알바 추천 — 사장님 추천(isRecommended·pickNote)과 따로. 이름·한마디는 비워도 됨('알바 추천'으로만 보임)
+  bool staffPick = false;
+  final staffPickName = TextEditingController();
+  final staffPickNote = TextEditingController();
   String _descriptionBefore = ''; // 불러온 설명 묶음 — 바뀌었으면 저장 뒤 번역
 
   Set<String> genres = {};
@@ -132,7 +136,7 @@ class GameForm {
   String? get difficulty => autoDifficulty ?? manualDifficulty;
 
   void clear() {
-    for (final c in [geekId, name, minPlayers, maxPlayers, recommended, weight, rank, time, tags, videoUrl, pickNote, englishName, description, howTo, goodFor]) {
+    for (final c in [geekId, name, minPlayers, maxPlayers, recommended, weight, rank, time, tags, videoUrl, pickNote, englishName, description, howTo, goodFor, staffPickName, staffPickNote]) {
       c.clear();
     }
     _descriptionBefore = _descKey();
@@ -189,6 +193,9 @@ class GameForm {
     tags.text = (d['tags'] ?? '').toString();
     videoUrl.text = (d['videoUrl'] ?? '').toString();
     pickNote.text = (d['pickNote'] ?? '').toString();
+    staffPick = d['staffPick'] == true; // 248차
+    staffPickName.text = (d['staffPickName'] ?? '').toString();
+    staffPickNote.text = (d['staffPickNote'] ?? '').toString();
     genres = gameGenres(d).toSet();
     final diff = (d['difficulty'] ?? '').toString();
     manualDifficulty = difficultyLabels.contains(diff) ? diff : null;
@@ -257,6 +264,9 @@ class GameForm {
       'tags': tags.text.trim(),
       'videoUrl': videoUrl.text.trim(),
       'pickNote': pickNote.text.trim(),
+      'staffPick': staffPick, // 248차: 알바 추천
+      'staffPickName': staffPickName.text.trim(),
+      'staffPickNote': staffPickNote.text.trim(),
       'expansion': expansion,
       'description': desc,
       'howTo': _howToText(), // 162차: 간단 규칙 3줄
@@ -296,7 +306,7 @@ class GameForm {
   }
 
   void dispose() {
-    for (final c in [geekId, name, minPlayers, maxPlayers, recommended, weight, rank, time, tags, videoUrl, pickNote, englishName, description, howTo, goodFor]) {
+    for (final c in [geekId, name, minPlayers, maxPlayers, recommended, weight, rank, time, tags, videoUrl, pickNote, englishName, description, howTo, goodFor, staffPickName, staffPickNote]) {
       c.dispose();
     }
   }
@@ -394,6 +404,80 @@ class GameFormFields extends StatefulWidget {
 
 class _GameFormFieldsState extends State<GameFormFields> {
   GameForm get f => widget.form;
+
+  // 248차: 알바 이름 고르기 칩 — 업무 분배·직원 명단의 이름(settings/staff names, 한 번만 읽음)
+  late final Future<List<String>> _staffNames = () async {
+    try {
+      final d = (await StoreScope.col('settings').doc('staff').get()).data();
+      final names = d?['names'];
+      return names is List ? [for (final n in names) if (n is String && n.trim().isNotEmpty) n.trim()] : <String>[];
+    } catch (_) {
+      return <String>[];
+    }
+  }();
+
+  /// 248차: 알바 추천 칸 — 켜면 이름(선택)·한마디(선택)
+  Widget _staffPickBox() {
+    const teal = Color(0xFF0F8B8D);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      decoration: BoxDecoration(
+        color: f.staffPick ? teal.withValues(alpha: 0.06) : Colors.grey.shade50,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: f.staffPick ? teal.withValues(alpha: 0.5) : Colors.grey.shade300),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: f.staffPick,
+          activeTrackColor: teal,
+          onChanged: (v) => setState(() => f.staffPick = v),
+          title: const Text('알바 추천 게임', style: TextStyle(fontWeight: FontWeight.bold)),
+          subtitle: const Text('손님 게임 목록 [알바 추천] 칸에 나와요. 사장님 추천(별)과 따로예요.',
+              style: TextStyle(fontSize: 12.5)),
+        ),
+        if (f.staffPick) ...[
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(
+              width: 150,
+              child: TextField(
+                controller: f.staffPickName,
+                maxLength: 8,
+                onChanged: (_) => setState(() {}),
+                decoration: adminInput('알바 이름 (선택)', hint: '비우면 \'알바 추천\''),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: TextField(
+                controller: f.staffPickNote,
+                maxLength: 40,
+                decoration: adminInput('한마디 (선택, 40자)', hint: '예: 3판만 해도 전략이 보여요'),
+              ),
+            ),
+          ]),
+          FutureBuilder<List<String>>(
+            future: _staffNames,
+            builder: (context, snap) {
+              final names = snap.data ?? const <String>[];
+              if (names.isEmpty) return const SizedBox.shrink();
+              return Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final n in names)
+                  ChoiceChip(
+                    label: Text(n),
+                    visualDensity: VisualDensity.compact,
+                    selected: f.staffPickName.text.trim() == n,
+                    selectedColor: teal.withValues(alpha: 0.15),
+                    onSelected: (on) => setState(() => f.staffPickName.text = on ? n : ''),
+                  ),
+              ]);
+            },
+          ),
+        ],
+      ]),
+    );
+  }
 
   Widget _imageBox({
     required String label,
@@ -556,7 +640,8 @@ class _GameFormFieldsState extends State<GameFormFields> {
           decoration: adminInput('유튜브 룰 영상 링크 (선택)', hint: '매장에서 만든 영상이 있으면 그 영상이 먼저 나와요'),
         ),
         const SizedBox(height: 12),
-        TextField(controller: f.pickNote, maxLength: 60, decoration: adminInput('매장 추천 한마디 (선택, 매장 추천 게임에만 쓰여요)')),
+        TextField(controller: f.pickNote, maxLength: 60, decoration: adminInput('사장님 추천 한마디 (선택, 매장(사장님) 추천 게임에만 쓰여요)')),
+        _staffPickBox(), // 248차
         // 159차: 손님 게임 상세 화면의 '게임 소개' — 비워 두면 목록의 [영어 이름·설명 채우기]가 AI로 써 줘요
         TextField(
           controller: f.description,

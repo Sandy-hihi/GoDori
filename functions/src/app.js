@@ -25,6 +25,8 @@
 //   POST /api/order/create        (손님 패드) 주문 만들기 — 가격·이름은 서버가 메뉴 문서로 계산 (147차) — src/orders.js
 //   POST /api/auth/stock-login    { storeId, password } -> { token, role }  재고 앱 로그인 (148차 — 재고관리를 신청한 매장만)
 //                                 패드 비밀번호 → 직원 { stock: true, store } / 관리자 웹 비밀번호 → 사장님 { admin: true, stock: true, store }
+//                                 247차: 직원은 개인 아이디 { storeId, user: 아이디, password } → { stock: true, store, staff: 아이디 } (partner 없앰)
+//   POST /api/staff/save          (관리자 웹·사장님 재고 앱) 직원 명단·개인 아이디 (247차) — src/staff.js
 //
 // 로그인 흐름 (Firebase Authentication, 47차부터 매장별)
 //   1) 패드: 매장 아이디 + 패드 비밀번호 + 방 번호(관리자는 0 → PIN 한 번 더) / 관리자 웹: 매장 아이디 + 비밀번호
@@ -35,6 +37,7 @@
 // /api/bgg/* 와 영상 올리기·지우기는 그 매장 관리자만, /api/video/play-url 은 그 매장 패드·관리자.
 
 const crypto = require('crypto');
+const { STAFF_ID_RE, saveStaff, checkStaffPassword } = require('./staff'); // 247차: 직원 개인 아이디
 const { STORE_ID_RE, MAX_ROOMS, RESERVED_IDS, STATUSES, cleanStoreId, hashSecret, checkSecret, secretOf, plainHashField, safeEqual, statusError, seoulDateKey, OWNER_FEATURES, cleanFeatures, featureOn } = require('./stores');
 
 const MIN = 60 * 1000;
@@ -347,25 +350,32 @@ function createHandler({
     const storeId = cleanStoreId(body.storeId);
     const password = textField(body.password, '비밀번호');
     const user = typeof body.user === 'string' ? body.user.trim().toLowerCase() : '';
-    if (user && !['master', 'partner'].includes(user)) {
-      throw httpError(400, 'BAD_USER', '아이디는 master(사장님) 또는 partner(직원)예요.');
+    // 247차: 직원 공용 아이디 partner는 없앰 — 직원마다 개인 아이디(사장님이 관리자 웹 직원 명단에서 만듦)
+    if (user === 'partner') {
+      throw httpError(400, 'PARTNER_GONE', '직원 공용 아이디(partner)는 없어졌어요. 사장님께 개인 아이디를 받아 주세요.');
+    }
+    if (user && user !== 'master' && !STAFF_ID_RE.test(user)) {
+      throw httpError(400, 'BAD_USER', '아이디는 master(사장님) 또는 사장님이 만들어 준 개인 아이디예요.');
     }
     const ip = clientIp(req.headers);
     await checkLock(ip, storeId);
     const account = await stores.getAccount(storeId);
     let web = false;
-    let pad = false;
-    if (account && user === 'master') web = checkSecret(password, secretOf(account, 'master')) === true;
-    else if (account && user === 'partner') pad = checkSecret(password, secretOf(account, 'partner')) === true;
-    else if (account) {
-      web = checkSecret(password, secretOf(account, 'web')) === true;
-      pad = !web && checkSecret(password, secretOf(account, 'pad')) === true;
+    let staff = null; // 247차: { key, name, hash, active } — 맞은 직원 아이디
+    if (account && user && user !== 'master') {
+      const a = (account.staffAccounts || {})[user];
+      if (a && typeof a.hash === 'string' && checkSecret(password, { hash: a.hash }) === true) staff = a;
+    } else if (account) {
+      // master, 또는 아이디 없이 보낸 예전 앱 = 사장님 비밀번호만 (예전의 '패드 비밀번호 = 직원'은 없앰)
+      web = checkSecret(password, secretOf(account, user === 'master' ? 'master' : 'web')) === true;
     }
-    if (!web && !pad) throw await fail(ip, 'WRONG_PASSWORD', '아이디 또는 비밀번호가 올바르지 않습니다.', storeId);
-    // 앱 전용 비밀번호가 없어 관리자 웹·패드 비밀번호로 맞았을 때만 그 칸을 해시로 (145차)
-    const ownHash = web ? account.stockMasterHash : account.stockPartnerHash;
-    if (!user || typeof ownHash !== 'string' || !ownHash.startsWith('scrypt$')) {
-      await upgradePlain(storeId, account, web ? 'web' : 'pad', password);
+    if (!web && !staff) throw await fail(ip, 'WRONG_PASSWORD', '아이디 또는 비밀번호가 올바르지 않습니다.', storeId);
+    // 앱 전용 비밀번호가 없어 관리자 웹 비밀번호로 맞았을 때만 그 칸을 해시로 (145차)
+    if (web && (!user || typeof account.stockMasterHash !== 'string' || !account.stockMasterHash.startsWith('scrypt$'))) {
+      await upgradePlain(storeId, account, 'web', password);
+    }
+    if (staff && staff.active === false) {
+      throw httpError(403, 'STAFF_OFF', '사용이 멈춘 아이디예요. 사장님께 물어봐 주세요.');
     }
     const blocked = statusError(account.status);
     if (blocked) throw blocked;
@@ -381,8 +391,8 @@ function createHandler({
     return web
       ? { role: 'owner', store: storeId, storeName: account.name,
           token: await createToken(`stock-owner.${storeId}`, { admin: true, stock: true, store: storeId }) }
-      : { role: 'staff', store: storeId, storeName: account.name,
-          token: await createToken(`stock.${storeId}`, { stock: true, store: storeId }) };
+      : { role: 'staff', store: storeId, storeName: account.name, user, name: staff.name,
+          token: await createToken(`stock-staff.${storeId}.${user}`, { stock: true, store: storeId, staff: user }) };
   }
 
   // ── 233차: 재고 앱 비밀번호 바꾸기 { current, next } — 로그인한 사람의 아이디(master·partner) 비밀번호만 ──
@@ -395,6 +405,8 @@ function createHandler({
     const storeId = decoded.store;
     const master = decoded.admin === true && decoded.uid === `stock-owner.${storeId}`;
     const body = req.body || {};
+    // 247차: 직원 개인 아이디는 자기 비밀번호만 (staffAccounts) — 예전 partner 로그인은 다시 로그인
+    if (!master) return staffPassword(req, decoded, body);
     const current = textField(body.current, '지금 비밀번호');
     const next = String(body.next == null ? '' : body.next).trim();
     const [min, max] = master ? [6, 100] : [4, 50];
@@ -411,6 +423,36 @@ function createHandler({
     await stores.setSecrets(storeId, { [master ? 'stockMasterHash' : 'stockPartnerHash']: hashSecret(next) });
     console.log(`[재고 앱 비밀번호] ${storeId} ${master ? 'master' : 'partner'} 바꿈`);
     return { ok: true, user: master ? 'master' : 'partner' };
+  }
+
+  // 247차: 직원 개인 아이디 비밀번호 바꾸기 — 잊어버리면 사장님이 관리자 웹 직원 명단에서 초기화
+  async function staffPassword(req, decoded, body) {
+    const storeId = decoded.store;
+    const id = typeof decoded.staff === 'string' ? decoded.staff : '';
+    if (!id || decoded.uid !== `stock-staff.${storeId}.${id}`) {
+      throw httpError(403, 'RELOGIN', '직원 아이디가 바뀌었어요. 사장님께 받은 개인 아이디로 다시 로그인해 주세요.');
+    }
+    const current = textField(body.current, '지금 비밀번호');
+    const next = checkStaffPassword(body.next, httpError);
+    const ip = clientIp(req.headers);
+    await checkLock(ip, storeId);
+    const account = await stores.getAccount(storeId);
+    const accounts = { ...((account && account.staffAccounts) || {}) };
+    const mine = accounts[id];
+    if (!mine || mine.active === false) throw httpError(403, 'STAFF_OFF', '사용이 멈춘 아이디예요. 사장님께 물어봐 주세요.');
+    if (checkSecret(current, { hash: mine.hash }) !== true) {
+      throw await fail(ip, 'WRONG_PASSWORD', '지금 비밀번호가 맞지 않아요.', storeId);
+    }
+    await resetLock(ip, storeId);
+    accounts[id] = { ...mine, hash: hashSecret(next) };
+    await stores.saveStaff(storeId, await staffPublic(storeId), accounts);
+    console.log(`[재고 앱 비밀번호] ${storeId} 직원 ${id} 바꿈`);
+    return { ok: true, user: id };
+  }
+  // 공개 명단은 그대로 다시 씀 (비밀번호만 바꿀 때)
+  async function staffPublic(storeId) {
+    const d = (await stores.getStaffDoc(storeId)) || {};
+    return { members: Array.isArray(d.members) ? d.members : [], names: Array.isArray(d.names) ? d.names : [] };
   }
 
   // ── 가입 (48차) ──
@@ -795,6 +837,14 @@ function createHandler({
       if (path === '/api/auth/login' && req.method === 'POST') return reply(200, await webLogin(req));
       if (path === '/api/auth/stock-login' && req.method === 'POST') return reply(200, await stockLogin(req)); // 148차
       if (path === '/api/auth/stock-password' && req.method === 'POST') return reply(200, await stockPassword(req)); // 233차
+      if (path === '/api/staff/save' && req.method === 'POST') { // 247차: 직원 명단·개인 아이디
+        const user = await requireAdmin(req);
+        rate(`staff:${user.store}`, 30, MIN, '직원 명단');
+        return reply(200, await saveStaff({
+          stores, user, body: req.body || {}, httpError, hashSecret,
+          revokeStaff: (s, ids) => revokeStoreTokens(s, { pads: false, adminPad: false, adminWeb: false, staffIds: ids }),
+        }));
+      }
       if (path === '/api/store/passwords' && req.method === 'POST') return reply(200, await setPasswords(req));
       if (path === '/api/admin/migrate-legacy' && req.method === 'POST') return reply(200, await migrateLegacy(req));
       if (path === '/api/stores/check-id' && req.method === 'GET') return reply(200, await checkId(req));
@@ -816,7 +866,8 @@ function createHandler({
       if (path === '/api/stock/qty' || path === '/api/stock/report') {
         if (!stockLive) throw httpError(503, 'NO_STOCK_LIVE', '재고 수량 기능이 서버에 연결되지 않았어요.');
         const features = async (s) => ((await stores.getAccount(s)) || {}).features || null;
-        return reply(200, await stockLive.route(req, path, { requireStoreUser, rate, features }));
+        const account = async (s) => stores.getAccount(s); // 247차: 직원 아이디가 아직 쓰는 중인지·이름 (같은 문서 한 번만 읽음)
+        return reply(200, await stockLive.route(req, path, { requireStoreUser, rate, features, account }));
       }
       // 233차: 사장님 휴대폰 알림 등록 + 주차 답하기 (src/owner-push.js)
       if (path.startsWith('/api/owner/') || path.startsWith('/api/parking/')) {

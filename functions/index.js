@@ -234,6 +234,7 @@ function getHandle() {
       if (only.adminPad) uids.push(`admin-pad.${storeId}`);
       if (only.pads) for (let i = 1; i <= 30; i++) uids.push(`pad.${storeId}.${i}`);
       if (only.pads) uids.push(`stock.${storeId}`); // 148차: 재고 앱 직원 로그인(패드 비밀번호)
+      if (Array.isArray(only.staffIds)) for (const id of only.staffIds) uids.push(`stock-staff.${storeId}.${id}`); // 247차: 직원 개인 아이디
       await Promise.all(uids.map((uid) => auth.revokeRefreshTokens(uid).catch(() => {})));
     },
     // 132차: 매장을 통째로 지울 때 파일도 — Firebase Storage stores/{매장}/ 아래 사진 전부 + 그 매장 룰 영상(R2)

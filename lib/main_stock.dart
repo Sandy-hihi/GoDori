@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'services/app_update_service.dart';
 import 'stock/stock_app.dart';
 import 'stock/stock_firebase.dart';
 
@@ -13,5 +14,7 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // 233차: 안드로이드는 재고 앱 자신의 Firebase 앱 ID(있으면) — 휴대폰 알림(FCM)에 필요 (lib/stock/stock_firebase.dart)
   await Firebase.initializeApp(options: stockFirebaseOptions());
+  // 244차: 안드로이드 재고 앱 새 버전 확인 (홈 화면 [업데이트 설치] 칸) — 웹·아이폰은 아무것도 안 함
+  AppUpdateService.instance.start(stockApp: true);
   runApp(const StockApp());
 }

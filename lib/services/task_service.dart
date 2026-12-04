@@ -9,7 +9,7 @@ import 'package:boardpad/utils/csv_export.dart';
 /// - stores/{매장}/taskShifts/{id} = 알바 타임 하나 + 그 타임의 할 일 목록
 ///     { name, days: [1..7](월=1·일=7), start: 'HH:mm', end: 'HH:mm', order, tasks: [ {id, title, memo, kind, ...} ], updatedAt }
 ///   (타임은 몇 개뿐이라 문서 하나에 할 일까지 — 패드가 읽는 문서 수가 적게)
-/// - settings/staff = { names: [...] } 알바 이름 (완료할 때 고름)
+/// - settings/staff = { names: [...] } 쓰는 직원 이름 (완료할 때 고름) — 247차부터 서버가 members와 같이 씀(staff_service.dart)
 /// - stores/{매장}/taskLogs/{자동 ID} = 완료 기록
 ///     { date: 'YYYY-MM-DD'(업무 날짜 — 자정 넘는 마감은 전날), shiftId, shiftName, taskId, title, kind,
 ///       value?, unit?, note?, items?: [ {name, qty, expires} ], doneBy, doneAt, status: 'done'|'cancelled', cancelledAt? }
@@ -337,8 +337,7 @@ class TaskService {
           if (n is String && n.trim().isNotEmpty) n.trim(),
       ]);
 
-  static Future<void> saveStaff(List<String> names) =>
-      _staff.set({'names': names.take(maxStaff).toList(), 'updatedAt': FieldValue.serverTimestamp()});
+  // 247차: 직원 명단 저장은 서버만 (StaffService — 재고 앱 개인 아이디와 같이). 여기선 쓰는 직원 이름(names)만 읽음
 
   /// 그 업무 날짜의 기록 (date 같음 조건 하나 — 색인 필요 없음)
   static Stream<List<TaskLog>> watchLogs(String date) => _logs

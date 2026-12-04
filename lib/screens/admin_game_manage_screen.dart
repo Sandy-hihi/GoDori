@@ -1389,6 +1389,10 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                     children: [
                       Flexible(child: Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis)),
                       if (picked) _badge('매장 추천', Colors.amber.shade700),
+                      // 248차: 알바 추천 (이름이 있으면 같이)
+                      if (g['staffPick'] == true)
+                        _badge((g['staffPickName'] ?? '').toString().trim().isEmpty ? '알바 추천' : '알바 추천 · ${g['staffPickName']}',
+                            const Color(0xFF0F8B8D)),
                       if (isNewGame(g)) _badge('NEW', Colors.redAccent),
                       if (g['expansion'] == true) _badge('확장판', Colors.blueGrey),
                       if (!available) _badge('숨김', Colors.grey),

@@ -93,7 +93,7 @@ test('폰 앱 로그인: 사장님은 주차만 켠 매장도 됨, 직원은 재
   const owner = await login('web-pass', '1.1.1.1');
   assert.equal(owner.status, 200);
   assert.equal(owner.body.role, 'owner');
+  // 247차: 패드 비밀번호로는 직원 로그인이 안 됨(개인 아이디만)
   const staff = await login('pad-pass', '1.1.1.2');
-  assert.equal(staff.status, 403);
-  assert.equal(staff.body.error, 'STOCK_OFF');
+  assert.equal(staff.status, 401);
 });

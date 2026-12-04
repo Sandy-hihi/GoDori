@@ -26,6 +26,10 @@ import 'package:boardpad/widgets/pad_idle_home.dart';
 /// 1분마다 PadIdleHome.updateWindowOpen()을 물어 손님이 없는 빈 시간이면 안드로이드 설치 화면을 띄움(30분에 한 번까지).
 /// 안드로이드 11 태블릿이라 '설치'는 직원이 한 번 눌러야 함. 1분 안에 아무도 안 누르면 고도리를 다시 앞으로(bringToFront).
 /// 이 자동 창은 '이 출처 허용' 설정 화면을 열지 않음(손님 화면에 설정이 뜨지 않게) — 허용 전이면 버튼으로만.
+///
+/// 244차: 고도리 재고 앱(lib/main_stock.dart, 휴대폰)도 같이 씀 — start(stockApp: true).
+///   /app/stock-version.json(재고 앱 bat 1번이 만들고 배포.bat이 올림)을 보고, 홈 화면 [업데이트 설치] 칸으로만 설치.
+///   휴대폰이라 켤 때 자동 설치 화면·빈 시간 자동 창·미리 받기(모바일 데이터 45MB)는 안 함.
 class AppUpdateService {
   AppUpdateService._();
   static final AppUpdateService instance = AppUpdateService._();
@@ -66,13 +70,23 @@ class AppUpdateService {
   String? _prefetched; // 240차: 미리 받아 둔 APK의 sha256
   bool _launched = false; // 240차: 마지막 _install이 설치 화면까지 띄웠는지
 
-  /// main.dart에서 앱이 켜질 때 한 번
-  void start() {
+  /// 244차: 재고 앱이면 true (stock-version.json · 버튼으로만 설치)
+  bool stockApp = false;
+
+  /// 244차: 화면에 보이는 앱 이름 ('고도리 앱' / '고도리 재고 앱')
+  String get appName => stockApp ? '고도리 재고 앱' : '고도리 앱';
+
+  /// 새 버전 정보 주소
+  Uri get versionUrl => stockApp ? home.resolve('/app/stock-version.json') : appVersionUrl(home);
+
+  /// main.dart에서 앱이 켜질 때 한 번 (244차: 재고 앱은 main_stock.dart에서 stockApp: true)
+  void start({bool stockApp = false}) {
     if (!supported || _started) return;
     _started = true;
-    unawaited(_startChecks());
+    this.stockApp = stockApp;
+    unawaited(stockApp ? check() : _startChecks());
     _timer = Timer.periodic(_checkEvery, (_) => check());
-    _autoTimer = Timer.periodic(autoEvery, (_) => unawaited(_autoTick()));
+    if (!stockApp) _autoTimer = Timer.periodic(autoEvery, (_) => unawaited(_autoTick()));
     // 238차: 앱이 다시 앞에 올 때(설정 화면에서 돌아옴·화면 다시 켜짐) — 허용을 켰으면 설치를 이어 가고, 새 버전도 확인
     _hook = _ResumeHook(_onResume);
     WidgetsBinding.instance.addObserver(_hook!);
@@ -146,12 +160,12 @@ class AppUpdateService {
     try {
       final v = await loadInstalled();
       final res = await http
-          .get(appVersionUrl(home), headers: const {'Cache-Control': 'no-cache'})
+          .get(versionUrl, headers: const {'Cache-Control': 'no-cache'})
           .timeout(const Duration(seconds: 15));
       if (res.statusCode != 200) return false;
       final release = parseAppRelease(res.body, home);
       available.value = shouldOfferUpdate(release, v?.code) ? release : null;
-      if (available.value != null) unawaited(_prefetch(available.value!)); // 240차
+      if (available.value != null && !stockApp) unawaited(_prefetch(available.value!)); // 240차 (244차: 재고 앱은 안 함)
       return true;
     } catch (e) {
       debugPrint('AppUpdateService: 확인 $e'); // 못 보면 1시간 뒤 다시

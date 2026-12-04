@@ -238,8 +238,10 @@ class _GameListScreenState extends State<GameListScreen> {
       // isAvailable 필터는 Firestore 쿼리에서 서버 사이드로 처리됨
       final bool isRecommended = game['isRecommended'] == true;
       // 134차: 'NEW' = 새로 들어온 게임 (NEW 배지와 같은 기준)
+      // 248차: '추천' = 사장님 추천(isRecommended), '알바' = 알바 추천(staffPick)
       final bool matchesTab = selectedTab == '전체' ||
           (selectedTab == '추천' && isRecommended) ||
+          (selectedTab == '알바' && game['staffPick'] == true) ||
           (selectedTab == 'NEW' && isNewGame(game));
       final bool matchesGenre = selectedGenre == '전체' || gameGenres(game).contains(selectedGenre); // 장르 여러 개 지원
       final bool matchesSearch = '${game['title'] ?? ''} ${guestField(context, game, 'title')}'.toLowerCase().contains(query);
@@ -461,7 +463,8 @@ class _GameListScreenState extends State<GameListScreen> {
                         children: [
                           section('보기', Icons.apps_rounded, [
                             chip('전체', selectedTab == '전체', () => change(() => selectedTab = '전체')),
-                            chip('직원 추천', selectedTab == '추천', () => change(() => selectedTab = '추천')),
+                            chip('사장님 추천', selectedTab == '추천', () => change(() => selectedTab = '추천')), // 248차
+                            chip('알바 추천', selectedTab == '알바', () => change(() => selectedTab = '알바')),
                             // 134차: 홈 '새로 들어온 게임'으로 들어왔을 때만
                             if (selectedTab == 'NEW') chip('신규', true, () {}),
                           ]),
@@ -532,7 +535,8 @@ class _GameListScreenState extends State<GameListScreen> {
           _resetPage();
         });
     return [
-      if (selectedTab == '추천') c('직원 추천', () => off(() => selectedTab = '전체')),
+      if (selectedTab == '추천') c('사장님 추천', () => off(() => selectedTab = '전체')),
+      if (selectedTab == '알바') c('알바 추천', () => off(() => selectedTab = '전체')), // 248차
       if (selectedTab == 'NEW') c('신규', () => off(() => selectedTab = '전체')),
       if (selectedPlayers != null) c(selectedPlayers!, () => off(() => selectedPlayers = null)),
       if (selectedTime != null) c(selectedTime!, () => off(() => selectedTime = null)),
@@ -705,6 +709,10 @@ class _GameListScreenState extends State<GameListScreen> {
     final hdUrl = hdRaw.startsWith('https://') && (game['imageHdBase'] ?? '').toString() == (imageUrl ?? '') ? hdRaw : null;
     final difficulty = (game['difficulty'] ?? '').toString();
     final note = guestField(context, game, 'pickNote').trim();
+    // 248차: 알바 추천 (이름·한마디는 있을 때만 — 번역 안 함, pickNote와 같음)
+    final staffPick = game['staffPick'] == true;
+    final staffName = (game['staffPickName'] ?? '').toString().trim();
+    final staffNote = (game['staffPickNote'] ?? '').toString().trim();
     final desc = guestField(context, game, 'description').trim();
     // 162차: 간단 규칙 3줄 · 이런 분께 추천 (AI가 쓰거나 사장님이 고친 것)
     final howTo = guestField(context, game, 'howTo').split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
@@ -840,6 +848,34 @@ class _GameListScreenState extends State<GameListScreen> {
                                         Expanded(
                                           child: Text(note,
                                               style: const TextStyle(fontSize: 16, height: 1.45, color: kInk)),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                // 248차: 알바 추천 한 줄 (한마디가 있을 때만 — 화면이 번잡하지 않게)
+                                if (staffPick && staffNote.isNotEmpty)
+                                  Container(
+                                    margin: const EdgeInsets.only(bottom: 12),
+                                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                                    decoration: BoxDecoration(
+                                      color: kStaffPick.withValues(alpha: 0.08),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Row(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        const Icon(Icons.emoji_people_rounded, size: 20, color: kStaffPick),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              StaffPickLabel(name: staffName,
+                                                  style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: kStaffPick)),
+                                              const SizedBox(height: 2),
+                                              Text(staffNote, style: const TextStyle(fontSize: 15, height: 1.45, color: kInk)),
+                                            ],
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -1020,6 +1056,25 @@ class _GameListScreenState extends State<GameListScreen> {
   }
 }
 
+/// 248차: 알바 추천 색 (사장님 추천 주황과 구분)
+const kStaffPick = Color(0xFF0F8B8D);
+
+/// 248차: '알바 추천' (번역) + ' · 이름' (이름은 그대로)
+class StaffPickLabel extends StatelessWidget {
+  final String name;
+  final TextStyle style;
+  const StaffPickLabel({super.key, required this.name, required this.style});
+
+  @override
+  Widget build(BuildContext context) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          GuestText('알바 추천', style: style),
+          if (name.isNotEmpty) Text(' · $name', style: style),
+        ],
+      );
+}
+
 /// 추천·NEW·확장판 배지 줄 (없으면 빈 칸)
 class _GameBadges extends StatelessWidget {
   final Map<String, dynamic> game;
@@ -1028,7 +1083,8 @@ class _GameBadges extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final badges = <Widget>[
-      if (game['isRecommended'] == true) _badge('직원 추천', kOrange, Icons.star_rounded),
+      if (game['isRecommended'] == true) _badge('사장님 추천', kOrange, Icons.star_rounded), // 248차: 직원 추천 → 사장님 추천
+      if (game['staffPick'] == true) _staffBadge((game['staffPickName'] ?? '').toString().trim()), // 248차
       if (isNewGame(game)) _badge('NEW', kBlue, null),
       if (game['expansion'] == true) _badge('확장판', kPurple, null),
     ];
@@ -1036,6 +1092,22 @@ class _GameBadges extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Wrap(spacing: 6, children: badges),
+    );
+  }
+
+  /// 248차: '알바 추천' 또는 '알바 추천 · 민수' (이름은 번역 안 함)
+  static Widget _staffBadge(String name) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: kStaffPick, borderRadius: BorderRadius.circular(8)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.emoji_people_rounded, size: 12, color: Colors.white),
+          const SizedBox(width: 2),
+          StaffPickLabel(name: name, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white)),
+        ],
+      ),
     );
   }
 
@@ -1083,7 +1155,9 @@ class _GameRow extends StatelessWidget {
     // 해시태그 줄: 매장이 적은 해시태그가 있으면 그것, 없으면 장르를 #으로
     final tagLine = tags.isNotEmpty ? tags : genres.map((g) => '#${GenreNames.of(context, g)}').join('  ');
     // 159차: 간단한 설명 = 매장 추천 한마디, 없으면 자세한 설명 앞부분 (2줄)
-    final shortLine = note.isNotEmpty ? note : desc;
+    // 248차: 사장님 한마디가 없으면 알바 한마디 (한 줄만 — 번잡하지 않게)
+    final staffNote = game['staffPick'] == true ? (game['staffPickNote'] ?? '').toString().trim() : '';
+    final shortLine = note.isNotEmpty ? note : (staffNote.isNotEmpty ? staffNote : desc);
 
     return HomeCard(
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),

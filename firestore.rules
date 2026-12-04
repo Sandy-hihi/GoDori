@@ -145,8 +145,9 @@ service cloud.firestore {
       // ── 재고관리 (148차) — 신청한 매장만(stores/{매장}.features.stock — 운영자 페이지에서 켬) ──
       //   재고 앱 직원 토큰 { stock: true, store } = 매장 아이디 + 패드 비밀번호 (서버 /api/auth/stock-login)
       //   재고 앱 사장님 = 관리자 웹 비밀번호 → { admin: true, stock: true, store } (isAdmin 그대로)
+      // 247차: 예전 직원 공용 로그인(partner, uid stock.{매장})은 막음 — 직원은 개인 아이디(uid stock-staff.{매장}.{아이디})
       function isStock() {
-        return member() && request.auth.token.stock == true && active();
+        return member() && request.auth.token.stock == true && request.auth.uid != 'stock.' + storeId && active();
       }
       function stockOn() {
         return get(/databases/$(database)/documents/stores/$(storeId)).data.get('features', {}).get('stock', false) == true;
@@ -328,7 +329,7 @@ service cloud.firestore {
         allow read: if member();
         // 관리자 페이지가 수정하는 문서만, 그 매장 관리자만 쓰기 허용.
         allow write: if isAdmin()
-                     && docId in ['genres', 'categories', 'events', 'notices', 'appRefresh', 'homeLayout', 'optionLibrary', 'soldOutSchedule', 'translationOverrides', 'padDevice', 'padNotice', 'padNoticePresets', 'staff']; // staff = 업무 분배 알바 이름(237차) // padNotice = 패드 팝업 공지(206차), padNoticePresets = 공지 문구 목록(214차), optionLibrary = 옵션 목록(106차), soldOutSchedule = 자동 품절 시간(112차), translationOverrides = 번역 고침표(120차), padDevice = 태블릿 자동 실행(142차)
+                     && docId in ['genres', 'categories', 'events', 'notices', 'appRefresh', 'homeLayout', 'optionLibrary', 'soldOutSchedule', 'translationOverrides', 'padDevice', 'padNotice', 'padNoticePresets']; // staff(직원 명단)는 247차부터 서버만 씀(/api/staff/save — 비밀번호와 같이) // padNotice = 패드 팝업 공지(206차), padNoticePresets = 공지 문구 목록(214차), optionLibrary = 옵션 목록(106차), soldOutSchedule = 자동 품절 시간(112차), translationOverrides = 번역 고침표(120차), padDevice = 태블릿 자동 실행(142차)
         // 방 개수 (관리자 웹 '매장 설정'): 1 ~ 30 사이 숫자만
         // 224차: 방 이름 — format(기본 표시 세 가지), names·namesEn(방 번호 → 이름, 30개까지. 글자 수는 앱이 10·20자로 자름).
         //   이름은 화면 표시만 — 방 번호 검사(roomOk)·서버는 지금처럼 count만 읽음

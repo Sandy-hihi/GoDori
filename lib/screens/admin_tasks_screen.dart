@@ -11,15 +11,17 @@ import 'package:boardpad/utils/csv_export.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
+import 'package:boardpad/widgets/staff_manage_panel.dart';
 
 /// 237차 관리자 웹 '업무 분배' (claude/매장패드-업그레이드-계획.md 3단계)
 ///   [현황] 날짜를 골라 타임별 할 일 완료/남음·누가·몇 시·입력한 것
 ///   [타임·할 일] 알바 타임(주말 오픈·평일 마감 등)과 그 타임의 할 일, 할 일마다 완료 유형(그냥·확인 문구·숫자·유통기한)
-///   [알바 이름] 매장 패드에서 [완료] 때 고르는 이름
+///   [직원] 매장 패드에서 [완료] 때 고르는 이름 + 재고 앱 개인 아이디 (247차, StaffManagePanel)
 ///   [기록] 기간을 골라 CSV
 /// 운영자 허용 && 사장님 사용(StoreFeatures.tasksOn)일 때만 사이드바에 보임
 /// 241차: 화면 모양 개선 — 공통 머리·알약 탭(admin_page.dart), 현황에 날짜 칸·요약 4칸·타임별 진행 막대·끝낸 일 초록 줄(한 사람 동그라미),
 ///   타임·할 일에 요일·시간·완료 유형 색 표시, 알바 이름 동그라미
+/// 245차: 최대 폭(960) 없앰 — 넓은 화면(본문 1240 이상)은 오른쪽에 '한눈에 보기'(지금 타임·오늘 타임별 진행·오늘 한 사람·최근 완료)
 class AdminTasksScreen extends StatefulWidget {
   const AdminTasksScreen({super.key});
 
@@ -49,6 +51,11 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
     return DateTime.utc(k.year, k.month, k.day);
   }
 
+  // 245차: 오른쪽 '한눈에 보기' — 지금 타임의 업무 날짜 기록 (현황 탭과 날짜가 다를 수 있어 따로)
+  String? _sideDate;
+  Stream<List<TaskLog>>? _sideLogs;
+  Timer? _clock; // 지금 타임이 바뀌는 것 — 1분마다 다시 그림
+
   @override
   void initState() {
     super.initState();
@@ -57,6 +64,9 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
       setState(() => _on = f.tasksOn);
       if (f.tasksOn) _start();
     }));
+    _clock = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() {});
+    });
   }
 
   void _start() {
@@ -77,6 +87,7 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
     for (final s in _subs) {
       s.cancel();
     }
+    _clock?.cancel();
     super.dispose();
   }
 
@@ -99,6 +110,200 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
       _logs = TaskService.watchLogs(date);
     }
     return _logs!;
+  }
+
+  Stream<List<TaskLog>> _sideLogsFor(String date) {
+    // 현황 탭이 같은 날짜를 보고 있으면 그 구독을 같이 씀
+    if (_logDate == date && _logs != null) return _logs!;
+    if (_sideDate != date || _sideLogs == null) {
+      _sideDate = date;
+      _sideLogs = TaskService.watchLogs(date);
+    }
+    return _sideLogs!;
+  }
+
+  // ───────────── 245차: 오른쪽 한눈에 보기 ─────────────
+
+  Widget _sidePanel() {
+    final shifts = _shifts;
+    if (shifts == null) return const SizedBox.shrink();
+    final cur = TaskService.currentShift(shifts, DateTime.now());
+    final day = cur?.$2 ?? _todayKst();
+    final date = dateKey(day);
+    return StreamBuilder<List<TaskLog>>(
+      stream: _sideLogsFor(date),
+      builder: (context, snap) {
+        final logs = snap.data ?? const <TaskLog>[];
+        final todays = shifts.where((s) => s.days.contains(day.weekday)).toList();
+        final done = logs.where((l) => l.done).toList()
+          ..sort((a, b) => (b.doneAt ?? DateTime(2000)).compareTo(a.doneAt ?? DateTime(2000)));
+        final people = <String, int>{};
+        for (final l in done) {
+          final n = l.doneBy.isEmpty ? '이름 없음' : l.doneBy;
+          people[n] = (people[n] ?? 0) + 1;
+        }
+        final ranked = people.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+        final dayText = '${day.month}월 ${day.day}일 (${TaskShift.dayNames[day.weekday - 1]})';
+        const muted = TextStyle(color: kAdminMuted);
+        return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+          _nowCard(cur?.$1, logs),
+          AdminPanel(
+            icon: Icons.today_rounded,
+            title: '$dayText 타임',
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+            child: todays.isEmpty
+                ? const Text('이 요일에 정해진 타임이 없어요.', style: muted)
+                : Column(children: [for (final s in todays) _miniProgress(s, logs, s.id == cur?.$1.id)]),
+          ),
+          AdminPanel(
+            icon: Icons.people_alt_outlined,
+            title: '이날 한 사람',
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+            child: ranked.isEmpty
+                ? const Text('아직 완료한 사람이 없어요.', style: muted)
+                : Column(children: [
+                    for (final e in ranked.take(8))
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(children: [
+                          CircleAvatar(
+                            radius: 13,
+                            backgroundColor: kAdminAccent,
+                            child: Text(e.key.characters.first,
+                                style: const TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.bold)),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(child: Text(e.key, style: const TextStyle(fontWeight: FontWeight.w600))),
+                          Text('${e.value}개', style: const TextStyle(fontWeight: FontWeight.w800, color: kAdminOk)),
+                        ]),
+                      ),
+                  ]),
+          ),
+          AdminPanel(
+            icon: Icons.history_rounded,
+            title: '최근 완료',
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+            child: done.isEmpty
+                ? const Text('아직 완료한 일이 없어요.', style: muted)
+                : Column(children: [
+                    for (final l in done.take(6))
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          SizedBox(
+                            width: 46,
+                            child: Text(_hm(l.doneAt),
+                                style: const TextStyle(fontWeight: FontWeight.w800, color: kAdminAccent)),
+                          ),
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(l.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontWeight: FontWeight.w600)),
+                              Text('${l.doneBy.isEmpty ? '이름 없음' : l.doneBy} · ${l.shiftName}',
+                                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 12, color: kAdminMuted)),
+                            ]),
+                          ),
+                        ]),
+                      ),
+                  ]),
+          ),
+        ]);
+      },
+    );
+  }
+
+  /// 245차: 지금 타임 — 진행·남은 일
+  Widget _nowCard(TaskShift? s, List<TaskLog> logs) {
+    if (s == null) {
+      return const AdminPanel(
+        icon: Icons.schedule_rounded,
+        title: '지금 타임',
+        padding: EdgeInsets.fromLTRB(20, 18, 20, 16),
+        child: Text('지금은 정해진 타임이 없어요.', style: TextStyle(color: kAdminMuted)),
+      );
+    }
+    final done = TaskService.latestDone(logs, s.id);
+    final left = s.tasks.where((t) => !done.containsKey(t.id)).toList();
+    final count = s.tasks.length - left.length;
+    final all = s.tasks.isNotEmpty && left.isEmpty;
+    return AdminPanel(
+      icon: Icons.play_circle_outline_rounded,
+      title: '지금 타임 · ${s.name}',
+      subtitle: '${s.start}~${s.end}',
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+      borderColor: kAdminInfo.withValues(alpha: 0.35),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Text('$count / ${s.tasks.length}',
+              style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800, color: kAdminAccent)),
+          const SizedBox(width: 8),
+          const Text('완료', style: TextStyle(color: kAdminMuted)),
+          const Spacer(),
+          if (all) const AdminBadge('모두 끝', color: kAdminOk, icon: Icons.check_circle_rounded, solid: true),
+        ]),
+        const SizedBox(height: 8),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: LinearProgressIndicator(
+            value: s.tasks.isEmpty ? 0 : count / s.tasks.length,
+            minHeight: 8,
+            backgroundColor: const Color(0xFFEDEFF3),
+            color: all ? kAdminOk : kAdminInfo,
+          ),
+        ),
+        if (left.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          const Text('남은 일', style: TextStyle(fontSize: 12.5, color: kAdminMuted, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 4),
+          for (final t in left.take(5))
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(children: [
+                const Icon(Icons.radio_button_unchecked_rounded, size: 16, color: kAdminWarn),
+                const SizedBox(width: 8),
+                Expanded(child: Text(t.title, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              ]),
+            ),
+          if (left.length > 5)
+            Text('외 ${left.length - 5}개', style: const TextStyle(fontSize: 12.5, color: kAdminMuted)),
+        ],
+      ]),
+    );
+  }
+
+  /// 245차: 타임 한 줄 진행 막대 (지금 타임은 굵게)
+  Widget _miniProgress(TaskShift s, List<TaskLog> logs, bool now) {
+    final done = TaskService.latestDone(logs, s.id);
+    final count = s.tasks.where((t) => done.containsKey(t.id)).length;
+    final all = s.tasks.isNotEmpty && count == s.tasks.length;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(
+            child: Text('${s.name}${now ? ' · 지금' : ''}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontWeight: now ? FontWeight.w800 : FontWeight.w600, color: kAdminAccent)),
+          ),
+          Text('${s.start}~${s.end}', style: const TextStyle(fontSize: 12, color: kAdminMuted)),
+          const SizedBox(width: 8),
+          Text('$count/${s.tasks.length}',
+              style: TextStyle(fontWeight: FontWeight.w800, color: all ? kAdminOk : kAdminAccent)),
+        ]),
+        const SizedBox(height: 5),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(4),
+          child: LinearProgressIndicator(
+            value: s.tasks.isEmpty ? 0 : count / s.tasks.length,
+            minHeight: 6,
+            backgroundColor: const Color(0xFFEDEFF3),
+            color: all ? kAdminOk : kAdminInfo,
+          ),
+        ),
+      ]),
+    );
   }
 
   static String _hm(DateTime? t) => t == null
@@ -525,69 +730,9 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
     await _guard(() => TaskService.saveShift(s.copyWith(tasks: list)), '저장했어요.');
   }
 
-  // ───────────── 알바 이름 ─────────────
+  // ───────────── 직원 (247차: 재고 앱 개인 아이디와 같은 명단) ─────────────
 
-  final _newName = TextEditingController();
-
-  Widget _staffTab() {
-    final staff = _staff;
-    if (staff == null) return const Center(child: CircularProgressIndicator());
-    Future<void> add() async {
-      final n = _newName.text.trim();
-      if (n.isEmpty) return;
-      if (staff.contains(n)) return _toast('이미 있는 이름이에요.');
-      _newName.clear();
-      await _guard(() => TaskService.saveStaff([...staff, n]), '');
-    }
-
-    return ListView(padding: const EdgeInsets.only(top: 16), children: [
-      AdminPanel(
-        icon: Icons.badge_outlined,
-        title: '알바 이름 ${staff.length}명',
-        subtitle: '매장 패드에서 [완료]를 누를 때 이 이름 중에서 골라요. 누가 했는지 기록에 남아요.',
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Expanded(
-              child: TextField(
-                controller: _newName,
-                maxLength: 20,
-                onSubmitted: (_) => add(),
-                decoration: const InputDecoration(labelText: '이름 추가', border: OutlineInputBorder(), isDense: true),
-              ),
-            ),
-            const SizedBox(width: 10),
-            FilledButton(
-              onPressed: staff.length >= TaskService.maxStaff ? null : add,
-              style: FilledButton.styleFrom(backgroundColor: kAdminAccent),
-              child: const Text('추가'),
-            ),
-          ]),
-          const SizedBox(height: 8),
-          if (staff.isEmpty)
-            const AdminEmpty(
-              icon: Icons.badge_outlined,
-              title: '아직 이름이 없어요',
-              message: '이름이 없으면 매장 패드에서 [완료]를 누를 때 직접 써요.',
-            )
-          else
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final n in staff)
-                InputChip(
-                  // 241차: 이름 첫 글자 동그라미
-                  avatar: CircleAvatar(
-                    backgroundColor: kAdminAccent,
-                    child: Text(n.characters.first, style: const TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold)),
-                  ),
-                  label: Text(n, style: const TextStyle(fontWeight: FontWeight.w600)),
-                  backgroundColor: Colors.white,
-                  side: const BorderSide(color: kAdminBorder),
-                  onDeleted: () => _guard(() => TaskService.saveStaff([...staff]..remove(n)), ''),
-                ),
-            ]),
-        ]),
-      ),
-    ]);
-  }
+  Widget _staffTab() => const StaffManagePanel();
 
   // ───────────── 기록 CSV ─────────────
 
@@ -699,11 +844,10 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
           Expanded(
             child: Padding(
               padding: adminPagePadding(context, bottom: false),
-              child: Align(
-                alignment: Alignment.topLeft,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 960),
-                  child: Column(
+              // 245차: 최대 폭 없앰 — 넓으면 오른쪽에 한눈에 보기
+              child: LayoutBuilder(builder: (context, box) {
+                final side = box.maxWidth >= 1240 && _on == true;
+                final main = Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const AdminPageHeader(
@@ -721,7 +865,7 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
                           tabs: [
                             const AdminTab(Icons.space_dashboard_outlined, '현황'),
                             AdminTab(Icons.schedule_rounded, '타임·할 일', count: _shifts?.length),
-                            AdminTab(Icons.badge_outlined, '알바 이름', count: _staff?.length),
+                            AdminTab(Icons.badge_outlined, '직원', count: _staff?.length), // 247차: 알바 이름 → 직원 (재고 앱 아이디 같이)
                             const AdminTab(Icons.download_rounded, '기록'),
                           ],
                           selected: _tab,
@@ -737,9 +881,14 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
                         ),
                       ],
                     ],
-                  ),
-                ),
-              ),
+                  );
+                if (!side) return main;
+                return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Expanded(child: main),
+                  const SizedBox(width: 20),
+                  SizedBox(width: 340, child: _sidePanel()),
+                ]);
+              }),
             ),
           ),
         ],

@@ -6,10 +6,10 @@ const { createStockLiveRoutes, createMemoryStockLive, seoulDay } = require('../s
 
 const httpError = (status, code, message) => Object.assign(new Error(message), { status, code });
 const PAD = { uid: 'admin-pad.p6', admin: true, store: 'p6' };
-const STAFF = { uid: 'stock.p6', stock: true, store: 'p6' };
+const STAFF = { uid: 'stock-staff.p6.minsu', stock: true, store: 'p6', staff: 'minsu' }; // 247차: 직원 개인 아이디
 const GUEST = { uid: 'pad.p6.3', pad: true, store: 'p6' };
 
-function make({ features = { stock: true }, items } = {}) {
+function make({ features = { stock: true }, items, account = null } = {}) {
   const data = createMemoryStockLive({
     p6: items || {
       cola: { name: '콜라', unit: '캔', minQty: 24, alertOn: true, qty: 30 },
@@ -21,7 +21,8 @@ function make({ features = { stock: true }, items } = {}) {
   let t = Date.UTC(2026, 11, 3, 3, 0); // 한국 12-03 12:00
   const r = createStockLiveRoutes({ data, notify: async (s, m) => { sent.push(m); return 1; }, httpError, now: () => t });
   const call = (user, path, body) => r.route({ method: 'POST', body }, path, {
-    requireStoreUser: async () => user, rate: () => {}, features: async () => features,
+    requireStoreUser: async () => ({ ...user }), rate: () => {}, features: async () => features,
+    ...(account ? { account: async () => ({ ...account, features }) } : {}),
   });
   return { data, sent, call, later: (ms) => { t += ms; } };
 }
@@ -89,4 +90,26 @@ test('재고관리를 안 쓰는 매장·손님 패드는 막힘', async () => {
   await assert.rejects(make({ features: { stock: true, useStock: false } }).call(PAD, '/api/stock/qty', { changes: [{ itemId: 'cola', value: 1 }] }), /쓰지 않는/);
   await assert.rejects(make({ features: {} }).call(PAD, '/api/stock/report', { text: 'x' }), /쓰지 않는/);
   await assert.rejects(make().call(GUEST, '/api/stock/qty', { changes: [{ itemId: 'cola', value: 1 }] }), /바꿀 수 없는/);
+});
+
+test('247차: 직원 개인 아이디 — 기록 이름은 명단 이름, 멈춘 아이디·예전 partner 로그인은 막힘', async () => {
+  const account = { staffAccounts: { minsu: { key: 'k1', name: '민수', hash: 'x', active: true }, jiho: { key: 'k2', name: '지호', hash: 'x', active: false } } };
+  const { data, call, sent } = make({ account });
+  // 다른 이름을 보내도 로그인한 직원 이름으로 남음
+  await call(STAFF, '/api/stock/qty', { changes: [{ itemId: 'sleeve', mode: 'set', value: 10 }], by: '사장님' });
+  assert.equal(data.st.logs.at(-1).by, '민수');
+  await call(STAFF, '/api/stock/report', { text: '빨대' });
+  assert.match(sent.at(-1).body, /민수/);
+  // 그만둔(멈춘) 직원
+  const JIHO = { uid: 'stock-staff.p6.jiho', stock: true, store: 'p6', staff: 'jiho' };
+  await assert.rejects(call(JIHO, '/api/stock/qty', { changes: [{ itemId: 'sleeve', mode: 'set', value: 1 }] }), /사용이 멈춘/);
+  // 명단에서 빠진 아이디
+  const GONE = { uid: 'stock-staff.p6.who', stock: true, store: 'p6', staff: 'who' };
+  await assert.rejects(call(GONE, '/api/stock/qty', { changes: [{ itemId: 'sleeve', mode: 'set', value: 1 }] }), /사용이 멈춘/);
+  // 예전 공용 partner 로그인
+  const OLD = { uid: 'stock.p6', stock: true, store: 'p6' };
+  await assert.rejects(call(OLD, '/api/stock/qty', { changes: [{ itemId: 'sleeve', mode: 'set', value: 1 }] }), /다시 로그인/);
+  // 매장용 패드는 보낸 이름 그대로
+  await call(PAD, '/api/stock/qty', { changes: [{ itemId: 'sleeve', mode: 'set', value: 3 }], by: '지호' });
+  assert.equal(data.st.logs.at(-1).by, '지호');
 });

@@ -146,6 +146,24 @@ function createFirestoreTossData(db) {
       }
       await ref.set({ devices: { [serial]: patch } }, { merge: true });
     },
+    // 250차: 1회용 연결 코드 — _tossPluginCodes/{sha(코드)} { storeId, merchantId, createdAt, expiresAtMs, usedAt? }
+    async saveLinkCode(hash, v) {
+      await db.collection('_tossPluginCodes').doc(hash).set(v);
+    },
+    // 맞는 가맹점·시간 안·안 쓴 코드면 쓴 것으로 표시하고 { ok, storeId } (트랜잭션 — 두 포스가 같은 코드로 동시에 못 씀)
+    async takeLinkCode(hash, merchantId, nowMs) {
+      const ref = db.collection('_tossPluginCodes').doc(hash);
+      return db.runTransaction(async (tx) => {
+        const d = await tx.get(ref);
+        if (!d.exists) return { ok: false, why: 'NONE' };
+        const v = d.data();
+        if (v.usedAt) return { ok: false, why: 'USED' };
+        if (!(Number(v.expiresAtMs) > nowMs)) return { ok: false, why: 'EXPIRED' };
+        if (String(v.merchantId) !== String(merchantId)) return { ok: false, why: 'MERCHANT' };
+        tx.update(ref, { usedAt: new Date(nowMs).toISOString() });
+        return { ok: true, storeId: v.storeId };
+      });
+    },
     // 100차: 포스 플러그인이 가져갈 주문 (queued, 또는 가져갔는데 답이 없는 claimed)
     async listPluginOrders(storeId, limit = 20) {
       const snap = await store(storeId).collection('orders').where('tossPos.state', 'in', ['queued', 'claimed']).limit(limit).get();
@@ -515,6 +533,7 @@ function createMemoryTossData({ menus = {}, orders = {} } = {}) {
   const installs = new Map();
   const sandbox = new Map(); // merchantId -> [order]
   const plugins = new Map(); // merchantId -> 플러그인 신호 (96차)
+  const linkCodes = new Map(); // 250차: sha(연결 코드) -> { storeId, merchantId, expiresAtMs, usedAt? }
   const rooms = new Map(); // `${store}/${room}` -> { open, paidInCycle, settledAt }
   return {
     configs, ordersMap, installs, sandbox, menus, rooms, plugins,
@@ -606,6 +625,18 @@ function createMemoryTossData({ menus = {}, orders = {} } = {}) {
       if (patch == null) delete devices[serial];
       else devices[serial] = { ...(devices[serial] || {}), ...JSON.parse(JSON.stringify(patch)) };
       plugins.set(String(mid), { ...cur, devices });
+    },
+    async saveLinkCode(hash, v) {
+      linkCodes.set(hash, JSON.parse(JSON.stringify(v)));
+    },
+    async takeLinkCode(hash, mid, nowMs) {
+      const v = linkCodes.get(hash);
+      if (!v) return { ok: false, why: 'NONE' };
+      if (v.usedAt) return { ok: false, why: 'USED' };
+      if (!(Number(v.expiresAtMs) > nowMs)) return { ok: false, why: 'EXPIRED' };
+      if (String(v.merchantId) !== String(mid)) return { ok: false, why: 'MERCHANT' };
+      v.usedAt = new Date(nowMs).toISOString();
+      return { ok: true, storeId: v.storeId };
     },
     async listPluginOrders(s) {
       return [...ordersMap.entries()]

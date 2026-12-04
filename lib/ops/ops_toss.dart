@@ -205,8 +205,9 @@ class _RoomsDialogState extends State<_RoomsDialog> {
   }
 }
 
-/// 포스 플러그인 (100차): 이 매장 주문을 포스 플러그인으로 보낼지 + 포스 기기 승인
-///   플러그인 코드는 공개 저장소라 비밀값을 못 넣음 → 포스가 처음 신호를 보낼 때 서버가 기기마다 열쇠를 주고, 여기서 승인한 기기만 주문을 받음
+/// 포스 플러그인 (100차): 이 매장 주문을 포스 플러그인으로 보낼지 + 포스 기기
+///   250차(토스 검수 권고): 신호만으로 열쇠를 주지 않음 → 여기서 [연결 코드 만들기](30분·한 번만) → 포스 설정 → 외부서비스 설정 → 고도리에
+///   그 코드를 넣은 포스에만 열쇠(바로 승인). 예전 방식(0.4.9 이하) 기기는 다시 승인할 수 없고 코드로 다시 연결해야 함
 class _PluginDialog extends StatefulWidget {
   final String storeId;
   final Map<String, dynamic> link;
@@ -222,6 +223,12 @@ class _PluginDialogState extends State<_PluginDialog> {
   bool _busy = false;
   String? _error;
   late Future<List<Map<String, dynamic>>> _future = OpsService.tossPlugins();
+  Map<String, dynamic>? _code; // 250차: 방금 만든 연결 코드
+
+  Future<void> _makeCode() => _run(() async {
+        final c = await OpsService.tossPluginCode(widget.storeId);
+        if (mounted) setState(() => _code = c);
+      });
 
   String get _merchantId => '${widget.link['merchantId'] ?? ''}';
 
@@ -272,7 +279,28 @@ class _PluginDialogState extends State<_PluginDialog> {
             const Text('방 ↔ 테이블: 포스 테이블 이름이 \'N번 방\'·\'방N\'처럼 방과 같으면 그 테이블, 없으면 이름 끝 숫자가 N인 테이블 (예: 기본홀03 = 3번 방)',
                 style: TextStyle(color: Colors.black54, fontSize: 13)),
             const Divider(height: 24),
-            Text('포스 기기 (가맹점 $_merchantId)', style: const TextStyle(fontWeight: FontWeight.bold)),
+            Row(children: [
+              Expanded(child: Text('포스 기기 (가맹점 $_merchantId)', style: const TextStyle(fontWeight: FontWeight.bold))),
+              FilledButton.tonalIcon(
+                onPressed: _busy ? null : _makeCode,
+                icon: const Icon(Icons.key, size: 18),
+                label: const Text('연결 코드 만들기'),
+              ),
+            ]),
+            if (_code != null)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(top: 8, bottom: 4),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(8)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  SelectableText('${_code!['code']}',
+                      style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, letterSpacing: 4, fontFamily: 'monospace')),
+                  Text('${_time(_code!['expiresAt'])}까지(30분) · 한 번만 쓸 수 있어요\n'
+                      '포스: 설정 → 외부서비스 설정 → 고도리 → \'고도리 연결 코드\' 칸에 넣기 → 1분 안에 아래 목록에 \'연결됨\'',
+                      style: const TextStyle(fontSize: 13, color: Colors.black87)),
+                ]),
+              ),
             const SizedBox(height: 4),
             FutureBuilder<List<Map<String, dynamic>>>(
               future: _future,
@@ -287,7 +315,7 @@ class _PluginDialogState extends State<_PluginDialog> {
                 }
                 final devices = p == null ? const <String, dynamic>{} : Map<String, dynamic>.from((p['devices'] as Map?) ?? const {});
                 if (p == null || devices.isEmpty) {
-                  return const Text('아직 이 가맹점 포스에서 플러그인 신호가 없어요. 포스에서 플러그인(0.2.0 이상)이 켜지면 여기에 나와요.',
+                  return const Text('아직 연결된 포스가 없어요. [연결 코드 만들기]로 코드를 만들어 포스 설정에 넣으면 여기에 나와요(플러그인 0.4.10 이상).',
                       style: TextStyle(color: Colors.black54));
                 }
                 final tables = (p['tables'] as List? ?? const []).length;
@@ -298,17 +326,21 @@ class _PluginDialogState extends State<_PluginDialog> {
                     Builder(builder: (_) {
                       final d = Map<String, dynamic>.from((e.value as Map?) ?? const {});
                       final approved = d['approved'] == true;
+                      final byCode = d['linkedBy'] == 'code'; // 250차: 예전 방식 기기는 다시 승인 못 함
                       return ListTile(
                         contentPadding: EdgeInsets.zero,
-                        leading: Icon(approved ? Icons.verified : Icons.hourglass_empty, color: approved ? Colors.green : Colors.orange),
+                        leading: Icon(!byCode ? Icons.block : approved ? Icons.verified : Icons.pause_circle,
+                            color: !byCode ? Colors.grey : approved ? Colors.green : Colors.orange),
                         title: Text('포스 ${e.key}'),
-                        subtitle: Text('${approved ? '승인됨' : '승인 전 — 주문을 받지 않아요'} · 처음 ${_time(d['firstSeenAt'])} · 마지막 ${_time(d['lastSeenAt'])}'
+                        subtitle: Text('${!byCode ? '예전 방식 열쇠 — 더 안 씀(지우고 연결 코드로 다시)' : approved ? '연결됨' : '승인 취소됨 — 주문을 받지 않아요'}'
+                            ' · 처음 ${_time(d['firstSeenAt'])} · 마지막 ${_time(d['lastSeenAt'])}'
                             '${d['version'] == null ? '' : ' · v${d['version']}'}'),
                         trailing: Wrap(spacing: 4, children: [
-                          TextButton(
-                            onPressed: _busy ? null : () => _run(() => OpsService.tossPluginDevice(_merchantId, e.key, approved: !approved)),
-                            child: Text(approved ? '승인 취소' : '승인'),
-                          ),
+                          if (byCode)
+                            TextButton(
+                              onPressed: _busy ? null : () => _run(() => OpsService.tossPluginDevice(_merchantId, e.key, approved: !approved)),
+                              child: Text(approved ? '승인 취소' : '다시 승인'),
+                            ),
                           TextButton(
                             onPressed: _busy ? null : () => _run(() => OpsService.tossPluginDevice(_merchantId, e.key, remove: true)),
                             style: TextButton.styleFrom(foregroundColor: Colors.red),

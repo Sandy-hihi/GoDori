@@ -83,7 +83,7 @@ Widget buildGridWidget(BuildContext context, GridItem item, int? roomNumber, {bo
         iconBg: Colors.white,
         color: const Color(0xFFFFF4D6),
         label: '추천 게임',
-        sub: '직원이 고른 게임',
+        sub: '사장님·알바가 고른 게임', // 248차
         onTap: () => openHomeTarget(context, 'recommended', roomNumber),
       );
     case 'menuPick':

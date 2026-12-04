@@ -37,6 +37,10 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
   DateTimeRange? _custom;
   bool _downloading = false;
 
+  // 245차: 최근 요청 페이지 (최근 30건을 한 페이지 [_perPage]건씩 — 더 읽지 않음)
+  static const _perPage = 8;
+  int _page = 0;
+
   @override
   void initState() {
     super.initState();
@@ -291,18 +295,65 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
     return AdminPanel(
       icon: Icons.history_rounded,
       title: '최근 요청',
-      subtitle: '최근 30건이에요. 답이 오면 바로 바뀌어요.',
+      subtitle: '최근 30건이에요. 답이 오면 바로 바뀌어요. 더 지난 기록은 CSV로 받아 보세요.',
       child: list == null
           ? const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator()))
           : list.isEmpty
               ? const AdminEmpty(icon: Icons.local_parking_rounded, title: '아직 요청한 기록이 없어요')
-              : Column(children: [
-                  for (var i = 0; i < list.length; i++) ...[
-                    if (i > 0) const Divider(height: 1, color: kAdminBorder),
-                    _recentRow(list[i], now),
-                  ],
-                ]),
+              : _recentPage(list, now),
     );
+  }
+
+  /// 245차: 한 페이지 [_perPage]건 + 아래 ‹ 1 2 3 › (끝없이 길어지지 않게)
+  Widget _recentPage(List<ParkingRequest> list, DateTime now) {
+    final pages = (list.length + _perPage - 1) ~/ _perPage;
+    final page = _page.clamp(0, pages - 1);
+    final shown = list.skip(page * _perPage).take(_perPage).toList();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (var i = 0; i < shown.length; i++) ...[
+        if (i > 0) const Divider(height: 1, color: kAdminBorder),
+        _recentRow(shown[i], now),
+      ],
+      if (pages > 1) ...[
+        const Divider(height: 1, color: kAdminBorder),
+        const SizedBox(height: 10),
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          IconButton(
+            tooltip: '앞 페이지',
+            onPressed: page > 0 ? () => setState(() => _page = page - 1) : null,
+            icon: const Icon(Icons.chevron_left_rounded),
+          ),
+          for (var p = 0; p < pages; p++)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: SizedBox(
+                width: 36,
+                height: 36,
+                child: TextButton(
+                  onPressed: p == page ? null : () => setState(() => _page = p),
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    backgroundColor: p == page ? kAdminAccent : null,
+                    disabledBackgroundColor: kAdminAccent,
+                    disabledForegroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  child: Text('${p + 1}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                ),
+              ),
+            ),
+          IconButton(
+            tooltip: '다음 페이지',
+            onPressed: page < pages - 1 ? () => setState(() => _page = page + 1) : null,
+            icon: const Icon(Icons.chevron_right_rounded),
+          ),
+        ]),
+        Center(
+          child: Text('${page * _perPage + 1}~${page * _perPage + shown.length} / ${list.length}건',
+              style: const TextStyle(fontSize: 12, color: kAdminMuted)),
+        ),
+      ],
+    ]);
   }
 
   Widget _recentRow(ParkingRequest r, DateTime now) {
@@ -382,7 +433,7 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= 1280; // 사이드바 빼고 두 칸이 들어갈 때
+    final wide = MediaQuery.sizeOf(context).width >= 1280; // 사이드바 빼고 두 칸이 들어갈 때 (245차: 최대 폭 없앰 — 오른쪽이 비지 않게)
     return Scaffold(
       backgroundColor: kAdminPageBg,
       body: Row(
@@ -394,7 +445,7 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
               child: Align(
                 alignment: Alignment.topLeft,
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: wide ? 1200 : 820),
+                  constraints: BoxConstraints(maxWidth: wide ? double.infinity : 820),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [

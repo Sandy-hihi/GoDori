@@ -22,4 +22,17 @@ void main() {
     expect(isJustBooted(const Duration(minutes: 21)), isFalse);
     expect(isJustBooted(const Duration(hours: 5)), isFalse);
   });
+
+  // 244차: 재고 앱은 stock-version.json, 이름도 '고도리 재고 앱'
+  test('재고 앱은 따로 된 새 버전 정보를 봄', () {
+    final svc = AppUpdateService.instance;
+    final before = svc.stockApp;
+    svc.stockApp = false;
+    expect(svc.versionUrl.path, '/app/version.json');
+    expect(svc.appName, '고도리 앱');
+    svc.stockApp = true;
+    expect(svc.versionUrl.path, '/app/stock-version.json');
+    expect(svc.appName, '고도리 재고 앱');
+    svc.stockApp = before;
+  });
 }

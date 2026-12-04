@@ -383,6 +383,17 @@ function createFirestoreStores(db) {
       }
       await storeRef(storeId).collection('private').doc('account').set(update, { merge: true });
     },
+    // 247차: 직원 명단 (staff.js) — 공개 명단 settings/staff + 비밀번호 private/account.staffAccounts(통째로 바꿈)
+    async getStaffDoc(storeId) {
+      const d = await storeRef(storeId).collection('settings').doc('staff').get();
+      return d.exists ? d.data() : null;
+    },
+    async saveStaff(storeId, { members, names }, accounts) {
+      const batch = db.batch();
+      batch.set(storeRef(storeId).collection('settings').doc('staff'), { members, names, updatedAt: FieldValue.serverTimestamp() });
+      batch.set(priv(storeId, 'account'), { staffAccounts: accounts, updatedAt: FieldValue.serverTimestamp() }, { mergeFields: ['staffAccounts', 'updatedAt'] });
+      await batch.commit();
+    },
     // 예전 데이터(맨 위 컬렉션)를 stores/{storeId}/… 로 복사. 원본은 그대로 둠(백업)
     async migrateLegacy({ storeId, name, account }) {
       const ref = storeRef(storeId);
@@ -520,6 +531,14 @@ function createMemoryStores(initial = {}) {
         s.account[k] = v;
         delete s.account[k.replace(/Hash$/, '')];
       }
+    },
+    async getStaffDoc(id) {
+      return (stores.get(id) || {}).staffDoc || null;
+    },
+    async saveStaff(id, { members, names }, accounts) {
+      const s = stores.get(id);
+      s.staffDoc = JSON.parse(JSON.stringify({ members, names }));
+      s.account = { ...(s.account || {}), staffAccounts: JSON.parse(JSON.stringify(accounts)) };
     },
     async migrateLegacy({ storeId, name, account }) {
       if ([...stores.values()].some((s) => s.migrated)) throw httpError(409, 'ALREADY_MIGRATED', '이미 옮겼어요.');

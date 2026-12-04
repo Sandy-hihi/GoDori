@@ -82,7 +82,10 @@ void main() {
   });
 
   test('재고 앱 로그인 표시: 직원·사장님만, 패드·관리자 토큰은 아님', () {
-    expect(StockAuth.sessionFromClaims({'stock': true, 'store': 'platform6'})?.owner, isFalse);
+    // 247차: 직원은 개인 아이디(staff)가 있어야 — 예전 공용(partner) 로그인은 다시 로그인
+    expect(StockAuth.sessionFromClaims({'stock': true, 'staff': 'kim', 'store': 'platform6'})?.owner, isFalse);
+    expect(StockAuth.sessionFromClaims({'stock': true, 'staff': 'kim', 'store': 'platform6'})?.user, 'kim');
+    expect(StockAuth.sessionFromClaims({'stock': true, 'store': 'platform6'}), isNull);
     expect(StockAuth.sessionFromClaims({'stock': true, 'admin': true, 'store': 'platform6'})?.owner, isTrue);
     expect(StockAuth.sessionFromClaims({'admin': true, 'store': 'platform6'}), isNull);
     expect(StockAuth.sessionFromClaims({'pad': true, 'room': 3, 'store': 'platform6'}), isNull);

@@ -34,6 +34,7 @@
 //   GET  /api/ops/toss/plugins    (운영자) 포스 플러그인 신호 목록 + 어느 매장과 연결된 가맹점인지 (96차)
 //   POST /api/ops/toss/config     (운영자) { storeId, printOrderSheet?, via?: 'plugin' | 'api' } (100차 via — 실제 포스에 주문을 넣는 길)
 //   POST /api/ops/toss/plugin-device (100차, 운영자) { merchantId, serial, approved: true|false } 또는 { …, remove: true }
+//   POST /api/ops/toss/plugin-code (250차, 운영자) { storeId } → { code, expiresAt } 1회용 연결 코드(30분) — 포스 설정에 넣으면 그 기기에 열쇠
 //   GET  /api/ops/toss/rooms?storeId=   (102차, 운영자) 결제 대기 주문이 남은 방 목록
 //   POST /api/ops/toss/room-clear { storeId, room }  (102차, 운영자) 그 방 결제 대기·주문 내역 비우기(정산 표시 없이 — 패드는 그대로)
 //   GET  /api/ops/toss/fake-orders?storeId=   (운영자) 가짜 포스에 들어온 주문
@@ -60,12 +61,12 @@ const PLUGIN_IDLE_MS = 30000; // 플러그인으로 보내지 않는 매장·승
 //   ★토스 개발자센터 '고도리 보드게임 패드(포스)' ACL에 DSN의 수집 호스트(https://oNNN.ingest.<지역>.sentry.io)를 넣어야 보내짐.
 const PLUGIN_SENTRY_DSN = 'https://279a87198a09029dfb4403ea7577f1f7@o4512527062138880.ingest.us.sentry.io/4512527090974720'; // 217차 (Sentry 프로젝트 godori-pad-pos, 미국 지역)
 const HELLO_UNLINKED_MAX = 60; // 120차: 연결 안 된 가맹점 hello — 전체 10분 60번
-const MAX_PENDING_DEVICES = 5; // 120차: 가맹점당 승인 전 기기 최대 수
-const MAX_DEVICES = 20; // 120차: 가맹점당 기기 최대 수(승인된 것 포함)
-const tooManyDevices = (devices) => {
-  const list = Object.values(devices || {});
-  return list.length >= MAX_DEVICES || list.filter((d) => !d || d.approved !== true).length >= MAX_PENDING_DEVICES;
-};
+// 250차: 기기 열쇠는 운영자 페이지에서 만든 1회용 연결 코드로만 발급(토스 검수 권고 — 가맹점 ID·시리얼만으로 열쇠를 주지 않음)
+//   120차의 '승인 전 기기 최대 수'는 승인 전 기기 자체가 없어져서 뺌
+const LINK_CODE_TTL_MS = 30 * 60 * 1000; // 연결 코드 유효 시간
+const LINK_CODE_CHARS = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'; // 헷갈리는 0·O·1·I 뺌
+const LINK_CODE_LEN = 8;
+const cleanLinkCode = (v) => String(v || '').replace(/[\s-]/g, '').toUpperCase().slice(0, 20);
 const SOLD_OUT_SYNC_MS = 60 * 1000; // 113차: 포스 품절 → 고도리 메뉴 posSoldOut 확인 간격
 const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 
@@ -252,7 +253,8 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     if (!/^\d{1,19}$/.test(merchantId) || !serial) throw httpError(400, 'INVALID_PLUGIN', '가맹점·포스 기기 정보가 없어요.');
     const token = String(body.token || '').slice(0, 100);
     const dev = (await data.getPluginDevices(merchantId))[serial] || null;
-    const ok = !!(dev && token && dev.tokenHash === sha(token));
+    // 250차: 연결 코드로 만든 기기만(linkedBy 'code') — 예전 방식(hello만으로 받은) 열쇠는 더 받지 않음 = 기존 열쇠 폐기
+    const ok = !!(dev && token && dev.linkedBy === 'code' && dev.tokenHash === sha(token));
     return { merchantId, serial, dev, ok, approved: ok && dev.approved === true };
   }
   async function pluginAuth(body) {
@@ -767,40 +769,60 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         console.log(`[토스 플러그인] 단체손님 표시 저장 실패: ${e && e.message}`);
       }
     }
-    // 100차: 기기 등록 — 처음 보는 포스(또는 승인 전에 열쇠를 잃은 포스)에 새 열쇠를 줌. 운영자가 승인해야 주문을 받음
+    // 100차: 기기 등록 → 250차: 운영자가 만든 1회용 연결 코드(포스 설정 화면에 입력)를 가져온 기기에만 새 열쇠(바로 승인됨)
     let deviceToken;
     let approved = false;
     let deviceProblem = '';
+    let needCode = false;
     // 열쇠를 저장하지 못하는 예전 플러그인(0.1.x)의 신호로는 기기를 등록하지 않음 (100차 시험: 0.1.2 신호로 만든 기기를
     // 승인했더니 0.2.0은 열쇠가 없어 '승인됐는데 열쇠가 안 맞음'에 걸림)
     const canKeepToken = /^(\d+)\.(\d+)/.test(info.version) && !/^0\.[01]\./.test(info.version);
     if (info.serial && canKeepToken) {
       const auth = await pluginDevice({ merchantId, serial: info.serial, token: body.token });
       const at = new Date(now()).toISOString();
+      const linkCode = cleanLinkCode(body.linkCode);
       if (auth.ok) {
         approved = auth.approved;
         await data.setPluginDevice(merchantId, info.serial, { lastSeenAt: at, version: info.version });
-      } else if (!auth.dev && tooManyDevices(await data.getPluginDevices(merchantId))) {
-        // 120차: 처음 보는 기기인데 이 가맹점에 승인 전 기기가 이미 많음 → 새로 만들지 않음 (가짜 시리얼로 기기가 쌓이지 않게)
-        deviceProblem = `승인 전 기기가 너무 많아요(최대 ${MAX_PENDING_DEVICES}대) — 운영자 페이지 [포스 플러그인]에서 안 쓰는 기기를 지워 주세요.`;
-        console.warn(`[토스 플러그인] 가맹점 ${merchantId} 새 기기 ${info.serial} 거절 — 승인 전 기기가 너무 많음`);
-      } else if (!auth.dev || auth.dev.approved !== true) {
-        deviceToken = crypto.randomBytes(24).toString('hex');
-        await data.setPluginDevice(merchantId, info.serial, {
-          tokenHash: sha(deviceToken), approved: false, firstSeenAt: (auth.dev && auth.dev.firstSeenAt) || at, lastSeenAt: at, version: info.version,
-        });
+      } else if (linkCode) {
+        // 연결 코드 맞춰 보기는 가맹점마다 10분 10번까지
+        ctx.rate(`toss-plugin-code:${merchantId}`, 10, 10 * 60 * 1000, '연결 코드 확인');
+        const r = /^[A-Z0-9]{6,20}$/.test(linkCode)
+          ? await data.takeLinkCode(sha(linkCode), merchantId, now())
+          : { ok: false, why: 'NONE' };
+        if (r.ok) {
+          deviceToken = crypto.randomBytes(24).toString('hex');
+          await data.setPluginDevice(merchantId, info.serial, {
+            tokenHash: sha(deviceToken), approved: true, linkedBy: 'code', linkedStore: r.storeId, linkedAt: at,
+            firstSeenAt: (auth.dev && auth.dev.firstSeenAt) || at, lastSeenAt: at, version: info.version,
+          });
+          approved = true;
+          authCache.clear();
+          console.log(`[토스 플러그인] 가맹점 ${merchantId} 포스 ${info.serial} 연결 코드로 연결 (매장 ${r.storeId})`);
+        } else {
+          needCode = true;
+          deviceProblem = {
+            USED: '이미 쓴 연결 코드예요 — 운영자 페이지에서 새 코드를 만들어 주세요.',
+            EXPIRED: '연결 코드 시간(30분)이 지났어요 — 새 코드를 만들어 주세요.',
+            MERCHANT: '다른 매장(가맹점)용 연결 코드예요.',
+          }[r.why] || '연결 코드가 맞지 않아요 — 운영자 페이지에서 만든 8자리를 다시 확인해 주세요.';
+        }
       } else {
-        deviceProblem = '승인된 기기인데 열쇠가 맞지 않아요 — 운영자 페이지에서 이 기기를 지우고 다시 승인해 주세요.';
+        needCode = true;
+        deviceProblem = auth.dev
+          ? '예전 방식 열쇠라 더 쓰지 않아요 — 운영자 페이지에서 연결 코드를 만들어 포스 설정 → 외부서비스 설정 → 고도리에 넣어 주세요.'
+          : '연결 코드가 필요해요 — 운영자 페이지에서 연결 코드를 만들어 포스 설정 → 외부서비스 설정 → 고도리에 넣어 주세요.';
       }
     }
     console.log(`[토스 플러그인] 가맹점 ${merchantId}(${info.merchantName}) 매장 ${linkedStore || '-'} 포스 ${info.serial || '-'} v${info.version || '?'}`
       + ` 홀 ${halls.length} · 테이블 ${tables.length}${info.tableError ? ` · 테이블 오류: ${info.tableError}` : ''}`
-      + ` · 기기 ${approved ? '승인됨' : deviceToken ? '새 열쇠(승인 전)' : deviceProblem ? '열쇠 안 맞음' : '승인 전'}`
+      + ` · 기기 ${deviceToken ? '연결 코드로 새 열쇠' : approved ? '승인됨' : needCode ? `연결 코드 필요(${deviceProblem.slice(0, 20)})` : '승인 취소됨'}`
       + ` · 보내기 ${link && link.cfg.via === 'plugin' ? '플러그인' : '안 함'}`
       + `${groups.size ? ` · 단체손님 묶음 ${[...groups].map(([g, ts]) => `${g}: ${ts.join(', ')}`).join(' / ')}` : ''}`
       + `${errors.length ? ` · 오류: ${errors.join(' | ')}` : ''}${reason ? ` (${reason})` : ''}`);
     return {
       ok: true, linkedStore, at: new Date(now()).toISOString(), approved, ...(deviceToken ? { deviceToken } : {}),
+      ...(needCode ? { needCode: true } : {}),
       ...(deviceProblem ? { deviceProblem } : {}), via: link && link.cfg.via === 'plugin' ? 'plugin' : 'api',
       pollMs: approved && link && link.cfg.via === 'plugin' ? PLUGIN_POLL_MS : PLUGIN_IDLE_MS,
       ...(approved && PLUGIN_SENTRY_DSN ? { sentryDsn: PLUGIN_SENTRY_DSN } : {}), // 204차
@@ -1035,6 +1057,20 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         })),
       };
     }
+    // 250차: 1회용 연결 코드 만들기 { storeId } → { code, expiresAt } — 그 매장이 진짜 포스(가맹점)와 연결돼 있어야 함
+    if (path === '/api/ops/toss/plugin-code' && req.method === 'POST') {
+      const storeId = cleanStoreId(body.storeId);
+      const cfg = (await data.getConfig(storeId)) || {};
+      if (cfg.mode !== 'live' || !cfg.merchantId) throw httpError(409, 'NOT_LINKED', "먼저 '포스 연결'에서 진짜 포스(가맹점)와 연결해 주세요.");
+      let code = '';
+      for (let i = 0; i < LINK_CODE_LEN; i++) code += LINK_CODE_CHARS[crypto.randomInt(LINK_CODE_CHARS.length)];
+      const expiresAtMs = now() + LINK_CODE_TTL_MS;
+      await data.saveLinkCode(sha(code), {
+        storeId, merchantId: String(cfg.merchantId), createdAt: new Date(now()).toISOString(), expiresAtMs,
+      });
+      console.log(`[토스 플러그인] ${storeId} 연결 코드 만듦 (가맹점 ${cfg.merchantId}, 30분)`);
+      return { code, expiresAt: new Date(expiresAtMs).toISOString(), merchantId: String(cfg.merchantId), merchantName: cfg.merchantName || '' };
+    }
     if (path === '/api/ops/toss/plugin-device' && req.method === 'POST') {
       const merchantId = String(body.merchantId == null ? '' : body.merchantId);
       const serial = cleanText(body.serial, 40);
@@ -1042,7 +1078,13 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       const devices = await data.getPluginDevices(merchantId);
       if (!devices[serial]) throw httpError(404, 'NO_DEVICE', '신호를 보낸 적 없는 기기예요.');
       if (body.remove === true) await data.setPluginDevice(merchantId, serial, null);
-      else if (typeof body.approved === 'boolean') await data.setPluginDevice(merchantId, serial, { approved: body.approved });
+      else if (typeof body.approved === 'boolean') {
+        // 250차: 연결 코드로 연결하지 않은 기기(예전 방식 열쇠)는 다시 승인할 수 없음
+        if (body.approved && devices[serial].linkedBy !== 'code') {
+          throw httpError(409, 'NEED_CODE', '예전 방식으로 등록된 기기예요 — 지우고 연결 코드로 다시 연결해 주세요.');
+        }
+        await data.setPluginDevice(merchantId, serial, { approved: body.approved });
+      }
       else throw httpError(400, 'INVALID', 'approved(true/false) 또는 remove가 필요해요.');
       authCache.clear();
       return { ok: true };

@@ -144,6 +144,15 @@ const fakeVerify = async (t) => {
   if (t === 'ops') return { uid: 'ops', ops: true };
   throw new Error('bad');
 };
+// 250차: 기기 열쇠는 운영자가 만든 1회용 연결 코드로만 — 코드 만들기 → 그 코드를 hello에 실어 보내 열쇠 받기
+async function linkDev(call, dev, storeId = 'platform6') {
+  const c = await call('POST', '/api/ops/toss/plugin-code', { token: 'ops', body: { storeId } });
+  assert.equal(c.status, 200, JSON.stringify(c.body));
+  const h = await call('POST', '/api/toss/plugin/hello', { body: { ...dev, linkCode: c.body.code } });
+  assert.ok(h.body.deviceToken, JSON.stringify(h.body));
+  return h.body.deviceToken;
+}
+
 function make({ tossOn = true, webhookSecret = 'whsec', orders = {}, live = null } = {}) {
   const stores = createMemoryStores({ platform6: { name: '플랫폼6', account: {}, features: { tossPos: tossOn } } });
   const data = createMemoryTossData({ menus: { platform6: MENUS }, orders: { platform6: orders } });
@@ -446,30 +455,27 @@ test('포스 플러그인 2단계 (100차): 기기 승인 → 패드 주문 대�
   assert.equal((await call('POST', '/api/toss/send-order', { token: 'pad3', body: { orderId: 'a' } })).body.already, true);
   await call('POST', '/api/toss/send-order', { token: 'pad3', body: { orderId: 'b' } });
 
-  // 기기 등록: 첫 신호에 열쇠, 승인 전엔 주문 못 받음
-  const dev = { merchantId: 738910, serial: 'POS1', version: '0.2.0' };
-  // 예전 플러그인(0.1.x — 열쇠를 저장 못 함) 신호로는 기기를 등록하지 않음
-  const old = await call('POST', '/api/toss/plugin/hello', { body: { ...dev, version: '0.1.2' } });
-  assert.equal(old.body.deviceToken, undefined);
-  assert.deepEqual(await data.getPluginDevices('738910'), {});
-  const h1 = await call('POST', '/api/toss/plugin/hello', { body: { ...dev } });
-  assert.equal(h1.body.approved, false);
-  assert.ok(h1.body.deviceToken);
-  const token = h1.body.deviceToken;
-  assert.equal((await call('POST', '/api/toss/plugin/poll', { body: { ...dev, token } })).status, 403);
+  // 기기 등록(250차): 가맹점 ID·시리얼만으로는 열쇠를 안 줌 → 운영자 연결 코드를 가져와야 열쇠(바로 승인)
+  const dev = { merchantId: 738910, serial: 'POS1', version: '0.4.10' };
+  const h0 = await call('POST', '/api/toss/plugin/hello', { body: { ...dev } });
+  assert.equal(h0.body.deviceToken, undefined);
+  assert.equal(h0.body.needCode, true);
+  assert.deepEqual(await data.getPluginDevices('738910'), {}); // 기기도 안 만듦
+  assert.equal((await call('POST', '/api/toss/plugin/hello', { body: { ...dev, linkCode: 'ABCD2345' } })).body.needCode, true); // 없는 코드
+  const token = await linkDev(call, dev);
   assert.equal((await call('POST', '/api/toss/plugin/poll', { body: { ...dev, token: 'nope' } })).status, 403);
   const pl = await call('GET', '/api/ops/toss/plugins', { token: 'ops' });
-  assert.equal(pl.body.plugins[0].devices.POS1.approved, false);
+  assert.equal(pl.body.plugins[0].devices.POS1.approved, true);
+  assert.equal(pl.body.plugins[0].devices.POS1.linkedBy, 'code');
   assert.equal(pl.body.plugins[0].devices.POS1.tokenHash, undefined);
-  assert.equal((await call('POST', '/api/ops/toss/plugin-device', { token: 'ops', body: { merchantId: '738910', serial: 'POS1', approved: true } })).status, 200);
   const h2 = await call('POST', '/api/toss/plugin/hello', { body: { ...dev, token } });
   assert.equal(h2.body.approved, true);
   assert.equal(h2.body.deviceToken, undefined);
   assert.equal(h2.body.via, 'plugin');
-  // 승인된 기기는 열쇠 없이 다시 등록 못 함
+  // 연결된 기기는 열쇠 없이(시리얼만으로) 다시 열쇠를 못 받음
   const h3 = await call('POST', '/api/toss/plugin/hello', { body: { ...dev } });
   assert.equal(h3.body.deviceToken, undefined);
-  assert.ok(h3.body.deviceProblem);
+  assert.equal(h3.body.needCode, true);
 
   // 가져가기 — 다른 포스는 같은 주문을 못 받음
   const p1 = await call('POST', '/api/toss/plugin/poll', { body: { ...dev, token } });
@@ -525,11 +531,16 @@ test('포스 플러그인 2단계 (100차): 기기 승인 → 패드 주문 대�
   assert.ok(data.rooms.get('platform6/3').settledAt);
   assert.equal((await data.getOrder('platform6', 'b')).tossPos.posState, 'COMPLETED');
 
-  // 기기 지우기 → 다시 열쇠 받고 승인 전
+  // 승인 취소 → 주문 못 받음 → 다시 승인
+  await call('POST', '/api/ops/toss/plugin-device', { token: 'ops', body: { merchantId: '738910', serial: 'POS1', approved: false } });
+  assert.equal((await call('POST', '/api/toss/plugin/poll', { body: { ...dev, token } })).status, 403);
+  await call('POST', '/api/ops/toss/plugin-device', { token: 'ops', body: { merchantId: '738910', serial: 'POS1', approved: true } });
+  // 기기 지우기 → 그 열쇠는 못 씀, 코드 없이는 새 열쇠 없음
   await call('POST', '/api/ops/toss/plugin-device', { token: 'ops', body: { merchantId: '738910', serial: 'POS1', remove: true } });
+  assert.equal((await call('POST', '/api/toss/plugin/poll', { body: { ...dev, token } })).status, 403);
   const h4 = await call('POST', '/api/toss/plugin/hello', { body: { ...dev } });
-  assert.ok(h4.body.deviceToken);
-  assert.equal(h4.body.approved, false);
+  assert.equal(h4.body.deviceToken, undefined);
+  assert.equal(h4.body.needCode, true);
 });
 
 test('포스 플러그인: 결제 없이 완료(남은 금액 있음)는 결제로 안 봄, 취소도 정산 아님', async () => {
@@ -540,8 +551,7 @@ test('포스 플러그인: 결제 없이 완료(남은 금액 있음)는 결제�
   await call('POST', '/api/toss/menu-map', { token: 'admin', body: { map: { m1: cat[0].id } } });
   await call('POST', '/api/ops/toss/config', { token: 'ops', body: { storeId: 'platform6', via: 'plugin' } });
   const dev = { merchantId: '738910', serial: 'P', version: '0.2.0' };
-  const token = (await call('POST', '/api/toss/plugin/hello', { body: dev })).body.deviceToken;
-  await call('POST', '/api/ops/toss/plugin-device', { token: 'ops', body: { merchantId: '738910', serial: 'P', approved: true } });
+  const token = await linkDev(call, dev);
   await call('POST', '/api/toss/send-order', { token: 'pad3', body: { orderId: 'a' } });
   await call('POST', '/api/toss/plugin/poll', { body: { ...dev, token } });
   await call('POST', '/api/toss/plugin/ack', { body: { ...dev, token, orderId: 'a', ok: true, posOrderId: '5' } });
@@ -557,8 +567,7 @@ test('포스 플러그인: 포스 상품과 연결 안 된 메뉴가 있으면 �
   await call('POST', '/api/ops/toss/link', { token: 'ops', body: { storeId: 'platform6', mode: 'live', merchantId: '738910' } });
   await call('POST', '/api/ops/toss/config', { token: 'ops', body: { storeId: 'platform6', via: 'plugin' } });
   const dev = { merchantId: '738910', serial: 'P', version: '0.2.1' };
-  const token = (await call('POST', '/api/toss/plugin/hello', { body: dev })).body.deviceToken;
-  await call('POST', '/api/ops/toss/plugin-device', { token: 'ops', body: { merchantId: '738910', serial: 'P', approved: true } });
+  const token = await linkDev(call, dev);
   await call('POST', '/api/toss/send-order', { token: 'pad3', body: { orderId: 'a' } });
   const p = await call('POST', '/api/toss/plugin/poll', { body: { ...dev, token } });
   assert.equal(p.body.orders.length, 0);
@@ -568,13 +577,50 @@ test('포스 플러그인: 포스 상품과 연결 안 된 메뉴가 있으면 �
   assert.match(t.error, /아메리카노, 감자튀김|감자튀김/);
 });
 
+test('250차: 연결 코드 — 한 번만, 30분, 그 가맹점만, 연결 안 된 매장은 못 만듦, 예전 방식 열쇠는 폐기', async () => {
+  const live = { mode: 'live', listCatalogItems: async () => fakeCatalogFromMenus(MENUS), createOrder: async () => ({ id: '1' }) };
+  const { call, data, tick } = make({ live });
+  // 진짜 포스와 연결 전엔 코드 못 만듦, 운영자만
+  assert.equal((await call('POST', '/api/ops/toss/plugin-code', { token: 'ops', body: { storeId: 'platform6' } })).body.error, 'NOT_LINKED');
+  await call('POST', '/api/ops/toss/link', { token: 'ops', body: { storeId: 'platform6', mode: 'live', merchantId: '738910' } });
+  assert.equal((await call('POST', '/api/ops/toss/plugin-code', { token: 'admin', body: { storeId: 'platform6' } })).status, 403);
+  const c = (await call('POST', '/api/ops/toss/plugin-code', { token: 'ops', body: { storeId: 'platform6' } })).body;
+  assert.match(c.code, /^[2-9A-HJ-NP-Z]{8}$/);
+  // 다른 가맹점은 그 코드를 못 씀(코드도 안 써짐)
+  const other = await call('POST', '/api/toss/plugin/hello', { body: { merchantId: '999', serial: 'X', version: '0.4.10', linkCode: c.code } });
+  assert.equal(other.body.deviceToken, undefined);
+  assert.match(other.body.deviceProblem, /다른 매장/);
+  // 소문자·띄어쓰기도 받음, 한 번만
+  const spaced = `${c.code.slice(0, 4).toLowerCase()} ${c.code.slice(4)}`;
+  const ok = await call('POST', '/api/toss/plugin/hello', { body: { merchantId: '738910', serial: 'A', version: '0.4.10', linkCode: spaced } });
+  assert.ok(ok.body.deviceToken);
+  assert.equal(ok.body.approved, true);
+  const again = await call('POST', '/api/toss/plugin/hello', { body: { merchantId: '738910', serial: 'B', version: '0.4.10', linkCode: c.code } });
+  assert.match(again.body.deviceProblem, /이미 쓴/);
+  // 30분 지나면 못 씀
+  const c2 = (await call('POST', '/api/ops/toss/plugin-code', { token: 'ops', body: { storeId: 'platform6' } })).body;
+  tick(31 * 60 * 1000);
+  const late = await call('POST', '/api/toss/plugin/hello', { body: { merchantId: '738910', serial: 'B', version: '0.4.10', linkCode: c2.code } });
+  assert.match(late.body.deviceProblem, /지났어요/);
+  // 예전 방식(코드 없이 받은) 열쇠는 더 못 씀 → hello에 needCode, 다시 승인도 안 됨
+  await data.setPluginDevice('738910', 'OLD', { tokenHash: require('crypto').createHash('sha256').update('oldtok').digest('hex'), approved: true });
+  assert.equal((await call('POST', '/api/toss/plugin/poll', { body: { merchantId: '738910', serial: 'OLD', token: 'oldtok', version: '0.4.9' } })).status, 403);
+  const oh = await call('POST', '/api/toss/plugin/hello', { body: { merchantId: '738910', serial: 'OLD', token: 'oldtok', version: '0.4.9' } });
+  assert.equal(oh.body.needCode, true);
+  assert.match(oh.body.deviceProblem, /예전 방식/);
+  assert.equal((await call('POST', '/api/ops/toss/plugin-device', { token: 'ops', body: { merchantId: '738910', serial: 'OLD', approved: true } })).body.error, 'NEED_CODE');
+  // 코드 맞춰 보기는 가맹점마다 10분 10번
+  let last;
+  for (let i = 0; i < 11; i++) last = await call('POST', '/api/toss/plugin/hello', { body: { merchantId: '738910', serial: `Z${i}`, version: '0.4.10', linkCode: 'ZZZZ2222' } });
+  assert.equal(last.status, 429);
+});
+
 test('세트 구성품 (103차): 관리자가 세트 → 구성품 저장 → 포스 플러그인이 poll 때 받음(번호가 같으면 안 보냄)', async () => {
   const live = { mode: 'live', listCatalogItems: async () => fakeCatalogFromMenus(MENUS), createOrder: async () => ({ id: '1' }) };
   const { call } = make({ live });
   await call('POST', '/api/ops/toss/link', { token: 'ops', body: { storeId: 'platform6', mode: 'live', merchantId: '738910' } });
   const dev = { merchantId: '738910', serial: 'P', version: '0.3.0' };
-  const token = (await call('POST', '/api/toss/plugin/hello', { body: dev })).body.deviceToken;
-  await call('POST', '/api/ops/toss/plugin-device', { token: 'ops', body: { merchantId: '738910', serial: 'P', approved: true } });
+  const token = await linkDev(call, dev);
   const save = (map) => call('POST', '/api/toss/set-map', { token: 'admin', body: { map } });
   // 잘못된 값
   assert.equal((await save({ abc: [{ entry: '1', qty: 1 }] })).status, 400);
@@ -617,8 +663,7 @@ async function pluginSetup({ orders, menuMap, menus } = {}) {
   await call('POST', '/api/toss/menu-map', { token: 'admin', body: { map: menuMap || { m1: catalog[0].id, m2: catalog[1].id } } });
   await call('POST', '/api/ops/toss/config', { token: 'ops', body: { storeId: 'platform6', via: 'plugin' } });
   const dev = { merchantId: '738910', serial: 'P', version: '0.4.0' };
-  const token = (await call('POST', '/api/toss/plugin/hello', { body: dev })).body.deviceToken;
-  await call('POST', '/api/ops/toss/plugin-device', { token: 'ops', body: { merchantId: '738910', serial: 'P', approved: true } });
+  const token = await linkDev(call, dev);
   const poll = (body = {}) => call('POST', '/api/toss/plugin/poll', { body: { ...dev, token, ...body } });
   const ack = (body) => call('POST', '/api/toss/plugin/ack', { body: { ...dev, token, ...body } });
   const ev = (body) => call('POST', '/api/toss/plugin/event', { body: { ...dev, token, ...body } });
@@ -763,15 +808,11 @@ test('113차: 포스 품절 → 고도리 메뉴 posSoldOut (1분마다, 바뀐 
   assert.equal((await data.listMenus('platform6')).find((m) => m.id === 'm3').posSoldOut, false);
 });
 
-test('120차: hello 횟수 제한 — 승인 전 기기는 가맹점당 5대까지, 연결 안 된 가맹점 신호는 10분 60번', async () => {
-  const { call } = await pluginSetup(); // 738910에 승인된 기기 P 1대
+test('120차·250차: 코드 없는 기기는 아무리 많아도 기기가 안 생김, 연결 안 된 가맹점 신호는 10분 60번', async () => {
+  const { call, data } = await pluginSetup(); // 738910에 연결된 기기 P 1대
   const hello = (merchantId, serial) => call('POST', '/api/toss/plugin/hello', { body: { merchantId, serial, version: '0.4.0' } });
-  for (let i = 1; i <= 5; i++) assert.ok((await hello('738910', `S${i}`)).body.deviceToken);
-  const sixth = (await hello('738910', 'S6')).body;
-  assert.equal(sixth.deviceToken, undefined);
-  assert.match(sixth.deviceProblem, /너무 많아요/);
-  // 이미 있는 승인 전 기기는 열쇠를 다시 받을 수 있음 (열쇠를 잃은 경우)
-  assert.ok((await hello('738910', 'S1')).body.deviceToken);
+  for (let i = 1; i <= 6; i++) assert.equal((await hello('738910', `S${i}`)).body.needCode, true);
+  assert.deepEqual(Object.keys(await data.getPluginDevices('738910')), ['P']);
   // 연결 안 된 가맹점: 전체 10분 60번
   let last;
   for (let i = 0; i < 61; i++) last = await hello(String(100000 + i), 'X');
@@ -995,8 +1036,7 @@ test('216차: 같은 가맹점이 두 매장에 연결 — 플러그인은 토�
   await call('POST', '/api/toss/menu-map', { token: 'admin', body: { map: { m1: catalog[0].id, m2: catalog[1].id } } });
   assert.equal((await call('POST', '/api/toss/send-order', { token: 'pad3', body: { orderId: 'a' } })).body.tossPos.state, 'queued');
   const dev = { merchantId: 738910, serial: 'POS1', version: '0.4.9' };
-  const token = (await call('POST', '/api/toss/plugin/hello', { body: dev })).body.deviceToken;
-  await call('POST', '/api/ops/toss/plugin-device', { token: 'ops', body: { merchantId: '738910', serial: 'POS1', approved: true } });
+  const token = await linkDev(call, dev);
   const hi = await call('POST', '/api/toss/plugin/hello', { body: { ...dev, token } });
   assert.equal(hi.body.linkedStore, 'platform6');
   const p = await call('POST', '/api/toss/plugin/poll', { body: { ...dev, token } });

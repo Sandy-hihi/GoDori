@@ -29,7 +29,9 @@ function numText(n) {
 }
 
 // 누가 바꿨는지 — 이름을 안 보냈으면 토큰으로
-function whoOf(user, given) {
+//   247차: 직원 개인 아이디로 로그인했으면 보낸 이름은 무시하고 명단 이름 그대로 (다른 사람 이름으로 못 남김)
+function whoOf(user, given, staffName = '') {
+  if (staffName) return staffName.slice(0, 20);
   const by = str(given, 20);
   if (by) return by;
   const uid = String(user.uid || '');
@@ -44,7 +46,17 @@ function createStockLiveRoutes({ data, notify = async () => 0, httpError, now = 
   async function guard(req, ctx) {
     const user = await ctx.requireStoreUser(req);
     if (user.admin !== true && user.stock !== true) throw httpError(403, 'FORBIDDEN', '재고를 바꿀 수 없는 로그인이에요.');
-    const f = (await ctx.features(user.store)) || {};
+    // 247차: 예전 직원 공용 로그인(partner = uid stock.{매장})은 끊음 → 개인 아이디로 다시 로그인
+    if (user.admin !== true && user.uid === `stock.${user.store}`) {
+      throw httpError(403, 'RELOGIN', '직원 아이디가 바뀌었어요. 사장님께 받은 개인 아이디로 다시 로그인해 주세요.');
+    }
+    const acc = ctx.account ? ((await ctx.account(user.store)) || {}) : null;
+    if (acc && user.admin !== true && typeof user.staff === 'string') {
+      const me = (acc.staffAccounts || {})[user.staff];
+      if (!me || me.active === false) throw httpError(403, 'STAFF_OFF', '사용이 멈춘 아이디예요. 사장님께 물어봐 주세요.');
+      user.staffName = String(me.name || '');
+    }
+    const f = (acc ? acc.features : await ctx.features(user.store)) || {};
     const useStock = typeof f.useStock === 'boolean' ? f.useStock : true;
     if (f.stock !== true || !useStock) throw httpError(403, 'STOCK_OFF', '재고관리를 쓰지 않는 매장이에요.');
     return user;
@@ -70,7 +82,7 @@ function createStockLiveRoutes({ data, notify = async () => 0, httpError, now = 
       const source = SOURCES.includes(body.source) ? body.source : (user.admin === true ? 'pad' : 'phone');
       const reason = REASONS.includes(body.reason) ? body.reason
         : source === 'count' ? 'count' : source === 'task' ? 'task' : 'fix';
-      const by = whoOf(user, body.by);
+      const by = whoOf(user, body.by, user.staffName);
       const at = now();
       const results = await data.applyQty(user.store, changes, {
         source, reason, by, note: str(body.note, 100), countId: str(body.countId, 64), at,
@@ -105,7 +117,7 @@ function createStockLiveRoutes({ data, notify = async () => 0, httpError, now = 
         name = String(item.name || '');
       }
       if (!name && !text) throw httpError(400, 'EMPTY', '품목을 고르거나 무엇이 떨어졌는지 써 주세요.');
-      const by = whoOf(user, body.by);
+      const by = whoOf(user, body.by, user.staffName);
       const from = user.admin === true && String(user.uid || '').startsWith('admin-pad.') ? 'pad' : user.admin === true && String(user.uid || '').startsWith('admin-web.') ? 'web' : 'phone';
       const id = await data.addReport(user.store, { itemId: itemId || null, name, text, by, from, at: now(), status: 'open' });
       const what = [name, text].filter(Boolean).join(' — ');

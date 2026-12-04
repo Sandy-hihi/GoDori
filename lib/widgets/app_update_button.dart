@@ -135,7 +135,7 @@ class _AppUpdateButtonState extends State<AppUpdateButton> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('고도리 앱 ${_title(r)}', style: const TextStyle(fontWeight: FontWeight.bold)),
+          Text('${AppUpdateService.instance.appName} ${_title(r)}', style: const TextStyle(fontWeight: FontWeight.bold)), // 244차: 재고 앱이면 '고도리 재고 앱'
           if (now.isNotEmpty) Text(now, style: const TextStyle(fontSize: 12, color: Colors.black54)),
           if (r.notes.isNotEmpty) ...[
             const SizedBox(height: 6),

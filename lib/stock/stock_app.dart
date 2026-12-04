@@ -16,11 +16,14 @@ import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/stock/owner_parking_screen.dart';
 import 'package:boardpad/stock/owner_push.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
+import 'package:boardpad/widgets/app_update_button.dart';
 
 /// 고도리 재고 앱 (148차) — 직원이 휴대폰을 들고 창고를 돌며 재고 숫자를 바로 입력 (종이에 적지 않게)
 ///   실행: flutter run -t lib/main_stock.dart  /  APK: flutter build apk -t lib/main_stock.dart -P godoriApp=stock
-///   로그인: 매장 아이디 + 아이디(master = 사장님 / partner = 직원) + 비밀번호 → 서버 /api/auth/stock-login (233차)
-///          비밀번호는 앱에서 바꾸기 전까지 master = 관리자 웹 비밀번호, partner = 패드 비밀번호. 홈 ⋯ > 비밀번호 바꾸기
+///   로그인: 매장 아이디 + 아이디(master = 사장님 / 직원은 개인 아이디) + 비밀번호 → 서버 /api/auth/stock-login (233차·247차)
+///          master 비밀번호는 앱에서 바꾸기 전까지 관리자 웹 비밀번호. 홈 ⋯ > 비밀번호 바꾸기
+///          247차: 직원 공용 아이디 partner는 없앰 — 사장님이 관리자 웹 [직원]에서 직원마다 아이디·처음 비밀번호를 만듦.
+///                 재고 기록·신고의 이름은 서버가 로그인한 직원 이름으로 남김(stock-live.js whoOf)
 ///          재고관리를 신청한 매장(features.stock — 운영자가 켬)만 들어올 수 있음
 ///   항목은 관리자 웹 '재고관리'에서 사장님이 만들고, 센 숫자는 관리자 웹에서 바로(실시간) 확인
 ///   인터넷이 끊겨도 입력한 숫자는 휴대폰에 모아 두었다가 연결되면 올라감(Firestore 오프라인 저장)
@@ -57,7 +60,12 @@ class StockSession {
   final String store;
   final String storeName;
   final bool owner; // 관리자 웹 비밀번호로 들어온 사장님
-  const StockSession({required this.store, required this.storeName, required this.owner});
+  final String user; // 247차: 로그인 아이디 (master 또는 직원 개인 아이디)
+  final String name; // 247차: 직원 이름 (사장님은 '사장님') — 기록에 남는 이름
+  const StockSession({required this.store, required this.storeName, required this.owner, this.user = '', this.name = ''});
+
+  /// 재고 바꾸기·신고 화면에 넘기는 '한 사람' (서버도 직원 이름을 다시 정함)
+  String get by => owner ? '사장님' : name;
 }
 
 class StockAuthException implements Exception {
@@ -70,7 +78,8 @@ class StockAuthException implements Exception {
 class StockAuth {
   static const _kStore = 'stock.storeId';
   static const _kCounter = 'stock.counter';
-  static const _kUser = 'stock.user'; // 233차: 마지막 아이디(master·partner)
+  static const _kUser = 'stock.user'; // 233차: 마지막 아이디(master·직원 개인 아이디)
+  static const _kName = 'stock.name'; // 247차: 로그인한 직원 이름 (다시 켤 때 보여 주려고 — 서버 읽기 없이)
   static final _storeIdRe = RegExp(r'^[a-z0-9][a-z0-9-]{2,29}$');
 
   /// 토큰 표시(claims)로 재고 앱 로그인인지 (직원 { stock, store } / 사장님 { admin, stock, store })
@@ -78,7 +87,11 @@ class StockAuth {
     final store = claims?['store'];
     if (store is! String || !_storeIdRe.hasMatch(store)) return null;
     if (claims?['stock'] != true) return null;
-    return StockSession(store: store, storeName: storeName, owner: claims?['admin'] == true);
+    final owner = claims?['admin'] == true;
+    final staff = claims?['staff'];
+    // 247차: 예전 직원 공용(partner) 로그인은 개인 아이디가 없음 → 다시 로그인
+    if (!owner && (staff is! String || staff.isEmpty)) return null;
+    return StockSession(store: store, storeName: storeName, owner: owner, user: owner ? 'master' : staff as String);
   }
 
   /// 기기에 저장된 로그인 (없거나 재고 앱 로그인이 아니면 null)
@@ -95,7 +108,14 @@ class StockAuth {
       name = ((await StoreScope.doc.get()).data()?['name'] ?? '').toString();
     } catch (_) {}
     StoreScope.set(s.store, name: name);
-    return StockSession(store: s.store, storeName: name, owner: s.owner);
+    var who = s.owner ? '사장님' : s.user;
+    if (!s.owner) {
+      try {
+        final saved = (await SharedPreferences.getInstance()).getString(_kName) ?? '';
+        if (saved.isNotEmpty) who = saved;
+      } catch (_) {}
+    }
+    return StockSession(store: s.store, storeName: name, owner: s.owner, user: s.user, name: who);
   }
 
   static Future<StockSession> login(String storeId, String user, String password) async {
@@ -129,13 +149,17 @@ class StockAuth {
     }
     final name = (body['storeName'] ?? '').toString();
     final store = (body['store'] ?? storeId).toString();
+    final owner = body['role'] == 'owner';
+    final id = user.trim().toLowerCase();
+    final who = owner ? '사장님' : ((body['name'] ?? '').toString().isNotEmpty ? body['name'].toString() : id);
     StoreScope.set(store, name: name);
     try {
       final p = await SharedPreferences.getInstance();
       await p.setString(_kStore, store);
-      await p.setString(_kUser, user.trim().toLowerCase());
+      await p.setString(_kUser, id);
+      await p.setString(_kName, owner ? '' : who);
     } catch (_) {}
-    return StockSession(store: store, storeName: name, owner: body['role'] == 'owner');
+    return StockSession(store: store, storeName: name, owner: owner, user: owner ? 'master' : id, name: who);
   }
 
   static Future<String> lastUser() async {
@@ -146,7 +170,7 @@ class StockAuth {
     }
   }
 
-  /// 233차: 로그인한 아이디(master·partner)의 앱 비밀번호 바꾸기. 틀리면 [StockAuthException]
+  /// 233차: 로그인한 아이디(master·직원 개인 아이디)의 앱 비밀번호 바꾸기. 틀리면 [StockAuthException]
   static Future<void> changePassword(String current, String next) async {
     final idToken = await AdminSession.idToken();
     if (idToken == null) throw StockAuthException('로그인이 풀렸어요. 다시 로그인해 주세요.');
@@ -234,7 +258,7 @@ class StockLoginScreen extends StatefulWidget {
 
 class _StockLoginScreenState extends State<StockLoginScreen> {
   final _store = TextEditingController();
-  final _user = TextEditingController(); // 233차: master(사장님) · partner(직원)
+  final _user = TextEditingController(); // 233차: master(사장님) · 247차: 직원은 개인 아이디
   final _password = TextEditingController();
   final _userFocus = FocusNode();
   final _passwordFocus = FocusNode();
@@ -270,8 +294,12 @@ class _StockLoginScreenState extends State<StockLoginScreen> {
       setState(() => _error = '매장 아이디, 아이디, 비밀번호를 모두 입력해 주세요.');
       return;
     }
-    if (user != 'master' && user != 'partner') {
-      setState(() => _error = '아이디는 master(사장님) 또는 partner(직원)예요.');
+    if (user == 'partner') {
+      setState(() => _error = '직원 공용 아이디(partner)는 없어졌어요. 사장님께 개인 아이디를 받아 주세요.');
+      return;
+    }
+    if (user != 'master' && !RegExp(r'^[a-z0-9_]{3,20}$').hasMatch(user)) {
+      setState(() => _error = '아이디는 master(사장님) 또는 사장님이 만들어 준 개인 아이디예요. (영어 소문자·숫자)');
       return;
     }
     setState(() {
@@ -339,8 +367,8 @@ class _StockLoginScreenState extends State<StockLoginScreen> {
                           onSubmitted: (_) => _passwordFocus.requestFocus(),
                           decoration: const InputDecoration(
                             labelText: '아이디',
-                            hintText: 'master 또는 partner',
-                            helperText: 'master = 사장님 · partner = 직원',
+                            hintText: 'master 또는 내 아이디',
+                            helperText: 'master = 사장님 · 직원은 사장님이 만들어 준 개인 아이디',
                             border: OutlineInputBorder(),
                           ),
                         ),
@@ -353,7 +381,7 @@ class _StockLoginScreenState extends State<StockLoginScreen> {
                           onSubmitted: (_) => _login(),
                           decoration: InputDecoration(
                             labelText: '비밀번호',
-                            helperText: '처음엔 master = 관리자 웹 비밀번호, partner = 패드 비밀번호',
+                            helperText: 'master는 처음엔 관리자 웹 비밀번호 · 직원은 사장님이 알려 준 비밀번호',
                             border: const OutlineInputBorder(),
                             suffixIcon: IconButton(
                               icon: Icon(_show ? Icons.visibility_off_outlined : Icons.visibility_outlined),
@@ -455,7 +483,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
           title: const Text('재고 부족 신고', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
           subtitle: const Text('떨어진 품목을 사장님께 바로 알려요'),
           trailing: const Icon(Icons.chevron_right),
-          onTap: () => showStockReportDialog(context, by: widget.session.owner ? '사장님' : ''),
+          onTap: () => showStockReportDialog(context, by: widget.session.by),
         ),
       );
 
@@ -475,7 +503,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
               appBar: AppBar(title: const Text('지금 재고', style: TextStyle(fontWeight: FontWeight.bold))),
               body: Padding(
                 padding: const EdgeInsets.all(12),
-                child: StockBoard(by: widget.session.owner ? '사장님' : '', source: 'phone'),
+                child: StockBoard(by: widget.session.by, source: 'phone'),
               ),
             ),
           )),
@@ -514,7 +542,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
     Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const StockLoginScreen()), (_) => false);
   }
 
-  // 233차: 로그인한 아이디(master·partner)의 앱 비밀번호 바꾸기 — 관리자 웹·패드 비밀번호는 그대로
+  // 233차: 로그인한 아이디(master·직원 개인 아이디)의 앱 비밀번호 바꾸기 — 관리자 웹 비밀번호는 그대로
   Future<void> _changePassword() async {
     final owner = widget.session.owner;
     final current = TextEditingController();
@@ -549,7 +577,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
               if (ctx.mounted) Navigator.pop(ctx);
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                  content: Text('${owner ? 'master' : 'partner'} 비밀번호를 바꿨어요. 다음 로그인부터 새 비밀번호예요.'),
+                  content: Text('${owner ? 'master' : widget.session.user} 비밀번호를 바꿨어요. 다음 로그인부터 새 비밀번호예요.'),
                 ));
               }
             } catch (e) {
@@ -562,12 +590,12 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
 
           InputDecoration deco(String label) => InputDecoration(labelText: label, border: const OutlineInputBorder());
           return AlertDialog(
-            title: Text('${owner ? 'master' : 'partner'} 비밀번호 바꾸기', style: const TextStyle(fontWeight: FontWeight.bold)),
+            title: Text('${owner ? 'master' : widget.session.user} 비밀번호 바꾸기', style: const TextStyle(fontWeight: FontWeight.bold)),
             content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Text(
                 owner
                     ? '재고 앱 사장님(master) 비밀번호만 바뀌어요. 관리자 웹 비밀번호는 그대로예요.'
-                    : '재고 앱 직원(partner) 비밀번호가 바뀌어요 — 직원 모두 같이 써요. 패드 비밀번호는 그대로예요.',
+                    : '내 아이디(${widget.session.user}) 비밀번호만 바뀌어요. 잊어버리면 사장님이 관리자 웹 [직원]에서 초기화해 줘요.',
                 style: const TextStyle(color: Colors.black54, fontSize: 13, height: 1.4),
               ),
               const SizedBox(height: 14),
@@ -608,7 +636,8 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
   Future<void> _start() async {
     if (_starting) return;
     final items = _items ?? const <StockItem>[];
-    final name = TextEditingController(text: await StockAuth.lastCounter());
+    // 247차: 직원은 로그인한 이름으로 (사장님은 지난번에 쓴 이름)
+    final name = TextEditingController(text: widget.session.owner ? await StockAuth.lastCounter() : widget.session.name);
     if (!mounted) return;
     final ok = await showDialog<bool>(
       context: context,
@@ -665,7 +694,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
             itemBuilder: (_) => [
               PopupMenuItem(
                 enabled: false,
-                child: Text('${s.store} · ${s.owner ? 'master (사장님)' : 'partner (직원)'}', style: const TextStyle(color: Colors.black54)),
+                child: Text('${s.store} · ${s.owner ? 'master (사장님)' : '${s.name} (${s.user})'}', style: const TextStyle(color: Colors.black54)),
               ),
               const PopupMenuItem(value: 'password', child: Text('비밀번호 바꾸기')),
               const PopupMenuItem(value: 'logout', child: Text('로그아웃')),
@@ -698,6 +727,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
     // 233차: 재고관리가 꺼진 매장(사장님이 주차만 쓰는 경우)
     if (!f.stockOn) {
       return ListView(padding: const EdgeInsets.all(16), children: [
+        const AppUpdateButton.panel(), // 244차: 새 버전이 있을 때만 보임 (안드로이드 앱)
         if (parking) _parkingCard(),
         _infoCard(Icons.inventory_2_outlined, '재고관리가 꺼져 있어요',
             '관리자 웹 매장 설정 > 기능 사용에서 재고관리를 켜면 여기서 재고를 셀 수 있어요.'),
@@ -708,6 +738,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
     final open = counts.where((c) => c.isOpen).toList();
     final done = counts.where((c) => !c.isOpen).toList();
     return ListView(padding: const EdgeInsets.all(16), children: [
+      const AppUpdateButton.panel(), // 244차: 새 버전이 있을 때만 보임 (안드로이드 앱)
       if (parking) _parkingCard(),
       _reportCard(), // 239차
       _boardCard(), // 239차

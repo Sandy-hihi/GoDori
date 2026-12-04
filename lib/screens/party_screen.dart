@@ -372,9 +372,9 @@ class _PartyScreenState extends State<PartyScreen> {
             )
             .toList();
         games.sort((a, b) {
-          final priority =
-              (b['isRecommended'] == true ? 1 : 0) -
-              (a['isRecommended'] == true ? 1 : 0);
+          // 248차: 사장님 추천 > 알바 추천 > 나머지
+          int score(Map g) => (g['isRecommended'] == true ? 2 : 0) + (g['staffPick'] == true ? 1 : 0);
+          final priority = score(b) - score(a);
           return priority != 0
               ? priority
               : (a['title'] ?? '').toString().compareTo(
@@ -388,7 +388,11 @@ class _PartyScreenState extends State<PartyScreen> {
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: Icon(
-                game['isRecommended'] == true ? Icons.star : Icons.extension,
+                game['isRecommended'] == true
+                    ? Icons.star
+                    : game['staffPick'] == true
+                        ? Icons.emoji_people_rounded
+                        : Icons.extension,
                 color: kOrange,
               ),
               title: GuestText((game['title'] ?? '이름 없는 게임').toString()),

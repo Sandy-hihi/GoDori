@@ -36,6 +36,15 @@
 //   115차 0.4.2: 단체손님을 풀어도 묶음이 남던 것 — group.tableIds에 자기 테이블이 있고 2개 이상일 때만 묶음으로 봄,
 //     테이블 이벤트를 놓쳐도 1분마다 묶음을 다시 읽어(포스 안이라 무료) 바뀌었을 때만 신호. 토스 묶음 색(group.color)도 보냄
 //   125차 0.4.8: 같은 포스 주문 알림이 한꺼번에 여러 번 와도 서버엔 한 번(도는 중이면 끝난 뒤 한 번 더만)
+//   250차 0.4.10: 토스 라이브 검수 반려(12-04) 반영
+//     ① 세트 구성품 덧붙이기는 고도리가 넣은 포스 주문(godori.mine)에만 — 직원이 포스에서 직접 받은 주문엔 안 붙임
+//     ② 타이머(10분·켜진 뒤 15초)에서 주문 목록을 훑어 덧붙이던 scanOpenOrders를 뺌(타이머에서 주문을 바꾸지 않음)
+//        — 고도리 주문은 넣은 직후(place → kickSetParts)와 주문 추가·변경 이벤트에서 덧붙임
+//     ③ 기기 열쇠: hello만으로는 안 줌 → 운영자 페이지에서 만든 1회용 '연결 코드'를 포스 설정 → 외부서비스 설정 → 고도리
+//        화면에 넣어야 발급(posPluginSdk.setting). 예전 방식(0.4.9 이하) 열쇠는 서버가 더 받지 않음 → 코드로 다시 연결
+//     ④ order.add·addMenu가 오류(시한 초과 등)여도 실제로 들어갔을 수 있음 → 테이블 주문을 다시 읽어 확인,
+//        모르면 POS_UNKNOWN(서버가 다시 내려주지 않음 — 직원이 포스 확인)
+//     ⑤ webpack production 빌드, zip은 dist/ 폴더만(템플릿과 같게)
 //   204차 0.4.9: 라이브 검수 전 — Sentry 오류·로그 수집(토스 권장). DSN은 고도리 서버가 hello 답으로 줌(승인된 기기만)
 //     → DSN을 바꿔도 플러그인 재검수 없이 서버 배포만. 받은 DSN은 storage에 두고 다음에 켜질 때 바로 씀.
 //     주문 키·기기 열쇠·손님 정보는 안 보냄(beforeSend·beforeSendLog에서 godori-… 키 가림, console·http 자동 기록 끔).
@@ -55,7 +64,7 @@ import { posPluginSdk } from "@tossplace/pos-plugin-sdk";
 import * as Sentry from "@sentry/browser";
 
 const SERVER = "https://godori-pad.web.app";
-const VERSION = "0.4.9";
+const VERSION = "0.4.10";
 const PLUGIN_ID = "godori-pad-pos";
 const HELLO_EVERY_MS = 10 * 60 * 1000;
 const WAIT_MS = 30 * 1000; // 승인 전·플러그인으로 안 보내는 매장
@@ -63,7 +72,8 @@ const K_TOKEN = "godori.token";
 const K_DONE = "godori.done"; // { 고도리 주문 ID: { posOrderId, tableId, tableTitle, appended } } — 최근 200개
 const K_MINE = "godori.mine"; // 고도리 주문을 넣은 포스 주문 ID — 최근 300개
 const K_PARTS = "godori.parts"; // 103차 { 포스 주문 ID: { 구성품 상품 ID: 덧붙인 개수 } } — 최근 200개
-const K_SENTRY = "godori.sentryDsn"; // 204차: 서버가 준 Sentry DSN
+const K_SENTRY = "godori.sentryDsn";
+const SETTING_CODE = "linkCode"; // 250차: 포스 설정 화면의 연결 코드 칸 id // 204차: 서버가 준 Sentry DSN
 const K_OPEN = "godori.open"; // 113차 { 포스 주문 ID: 넣은 시각 ms } — 아직 안 끝난 고도리 포스 주문 (다시 확인용)
 const RECHECK_MS = 2 * 60 * 1000; // 113차: 열린 고도리 포스 주문 다시 확인 간격
 const OPEN_KEEP_MS = 2 * 86400 * 1000; // 이틀 넘은 건 그만 확인
@@ -211,6 +221,7 @@ const state = {
   token: "",
   approved: false,
   pollMs: WAIT_MS,
+  needCode: false, // 250차: 서버가 연결 코드를 기다림(열쇠 없음·예전 열쇠)
 };
 
 async function post(path: string, body: Obj): Promise<{ code: number; json: Obj }> {
@@ -294,8 +305,10 @@ async function hello(reason: string) {
       ...(groupOf(x) || {}), // 114차: 단체손님 (115차: 풀린 묶음은 뺌·색)
     }));
     if (!t.error) lastGroupSig = groupSigOf(t.tables);
+    const linkCode = state.token && !state.needCode ? "" : await readLinkCode(); // 250차: 열쇠가 없을 때만 코드를 보냄
     const { code, json } = await post("hello", {
       stage: "hello", reason, ...who(), merchantName: state.merchantName, halls, tables, tableError, errors,
+      ...(linkCode ? { linkCode } : {}),
     });
     if (code !== 200) {
       console.log(`[고도리] 신호(${reason}) → ${code}`, json);
@@ -305,7 +318,15 @@ async function hello(reason: string) {
     if (json.deviceToken) {
       state.token = String(json.deviceToken);
       await posPluginSdk.storage.set(K_TOKEN, state.token);
+      sLog("info", "연결 코드로 고도리와 연결됨");
     }
+    // 250차: 서버가 연결 코드를 기다리면 가진 열쇠(예전 방식)는 버림 → 설정 화면에 코드를 넣으면 다음 hello에서 연결
+    state.needCode = json.needCode === true;
+    if (state.needCode && state.token) {
+      state.token = "";
+      await posPluginSdk.storage.set(K_TOKEN, "").catch(() => undefined);
+    }
+    if (state.needCode) askForCode();
     state.approved = json.approved === true;
     state.pollMs = Number(json.pollMs) || WAIT_MS;
     if (json.deviceProblem) sLog("warn", String(json.deviceProblem));
@@ -380,9 +401,21 @@ async function place(o: Obj) {
       } as any);
     }
   } catch (e) {
-    sLog("error", `포스가 주문을 받지 않음: ${errText(e)}`, { room, appended: !!open, lines: (o.lineItems || []).length });
-    await ack({ orderId, ok: false, code: "POS_REJECTED", error: `포스가 주문을 받지 않았어요: ${errText(e)}`.slice(0, 200) });
-    return;
+    // 250차(검수 권고 ③): 시한 초과 등으로 오류가 났어도 포스에는 들어갔을 수 있음 → 다시 읽어 확인
+    const chk = await confirmPlaced(o, Number(table.id), open ? String(open.id) : "", before);
+    if (chk.placed) {
+      sLog("warn", `포스 오류였지만 주문은 들어가 있었음: ${errText(e)}`, { room, appended: !!open });
+      posOrder = chk.order;
+    } else if (chk.unknown) {
+      sLog("error", `포스에 들어갔는지 모름: ${errText(e)}`, { room, appended: !!open });
+      await ack({ orderId, ok: false, code: "POS_UNKNOWN",
+        error: `포스에 들어갔는지 확인하지 못했어요 — 포스 ${String(table.title ?? "")} 테이블을 먼저 확인하고, 없을 때만 [다시]를 눌러 주세요. (${errText(e)})`.slice(0, 200) });
+      return;
+    } else {
+      sLog("error", `포스가 주문을 받지 않음: ${errText(e)}`, { room, appended: !!open, lines: (o.lineItems || []).length });
+      await ack({ orderId, ok: false, code: "POS_REJECTED", error: `포스가 주문을 받지 않았어요: ${errText(e)}`.slice(0, 200) });
+      return;
+    }
   }
   const posOrderId = String((posOrder && posOrder.id) || (open && open.id) || "");
   let after = lineIdsOf(posOrder);
@@ -403,6 +436,26 @@ async function place(o: Obj) {
   const amount = posOrder && posOrder.chargePrice ? posOrder.chargePrice.chargePriceValue : null;
   sLog("info", `패드 주문을 포스에 넣음 — ${info.tableTitle}${info.appended ? " (덧붙임)" : ""}`, { room, posOrderId: info.posOrderId, lines: info.lineIds.length, amount });
   await ack({ orderId, ok: true, ...info, posAmount: amount, warnings: o.warnings || [] });
+}
+
+// 250차: 주문 넣기가 오류였을 때 실제로 들어갔는지 — 덧붙이기면 그 주문에 새 줄이 생겼는지, 새 주문이면 그 테이블에 같은 주문 키
+async function confirmPlaced(o: Obj, tableId: number, openId: string, before: string[]): Promise<{ placed: boolean; unknown: boolean; order: Obj | null }> {
+  await sleep(1500);
+  try {
+    if (openId) {
+      const order = (await posPluginSdk.order.getOrder(openId)) as Obj;
+      const added = lineIdsOf(order).filter((id) => !before.includes(id));
+      return added.length ? { placed: true, unknown: false, order } : { placed: false, unknown: false, order: null };
+    }
+    const { tables, error } = await readTables();
+    if (error) return { placed: false, unknown: true, order: null };
+    const t = tables.find((x) => Number(x.id) === tableId);
+    const cur = t && t.order ? (t.order as Obj) : null;
+    if (cur && String(cur.orderKey || "") === String(o.orderKey || "")) return { placed: true, unknown: false, order: cur };
+    return { placed: false, unknown: false, order: null };
+  } catch {
+    return { placed: false, unknown: true, order: null };
+  }
 }
 
 // 폴링 — 웹소켓으로 바꿀 때는 이 함수만 바꾸면 됨
@@ -500,6 +553,9 @@ function setLog(stage: string, text: string) {
 
 const num = (v: unknown) => Number(v) || 0;
 async function addSetParts(posOrderId: string) {
+  // 250차(검수 반려 ①): 고도리가 넣은(또는 고도리 주문이 합쳐진) 포스 주문에만 — 직원이 포스에서 직접 받은 주문은 건드리지 않음
+  const mine = await loadJson<string[]>(K_MINE, []);
+  if (!mine.includes(String(posOrderId))) return;
   const order = (await posPluginSdk.order.getOrder(posOrderId)) as Obj;
   const st = String(order.orderState);
   if (st !== "OPENED" && st !== "REQUESTED") return; // 결제 끝·취소된 주문엔 안 붙임
@@ -765,17 +821,39 @@ async function sendBills(tables: Obj[]) {
   }
 }
 
-// 113차: 오늘(최근 24시간) 열린 포스 주문을 훑어 세트 구성품 덧붙이기 — 포스가 꺼져 있던 동안 들어온 세트 주문
-async function scanOpenOrders() {
-  if (!sets.map.size) return;
+// 250차(검수 반려 ②): 113차 scanOpenOrders(10분·켜진 뒤 15초 타이머로 열린 주문을 훑어 덧붙이기)는 뺌.
+//   고도리 주문은 넣은 직후(place → kickSetParts)와 주문 추가·변경 이벤트에서 덧붙임.
+
+// 250차: 연결 코드 — 포스 설정 → 외부서비스 설정 → 고도리 화면(posPluginSdk.setting)
+async function readLinkCode(): Promise<string> {
   try {
-    const list = await posPluginSdk.order.getOrders({
-      start: new Date(Date.now() - 86400 * 1000).toISOString(), end: new Date().toISOString(), size: 50, orderStates: ["OPENED", "REQUESTED"] as any,
+    const v = await posPluginSdk.setting.getValues<Record<string, string>>();
+    return String((v && v[SETTING_CODE]) || "").replace(/[\s-]/g, "").toUpperCase().slice(0, 20);
+  } catch {
+    return "";
+  }
+}
+let asked = false;
+function askForCode() {
+  if (asked) return;
+  asked = true;
+  sLog("warn", "연결 코드가 필요해요 — 운영자 페이지에서 코드를 만들어 포스 설정에 넣어 주세요");
+  try {
+    posPluginSdk.toast.warn({ message: "고도리: 포스 설정 → 외부서비스 설정 → 고도리에 연결 코드를 넣어 주세요" });
+  } catch {
+    // 알림을 못 띄워도 괜찮음
+  }
+}
+async function setupSettings() {
+  try {
+    await posPluginSdk.setting.setInputs([
+      { id: SETTING_CODE, label: "고도리 연결 코드 (운영자에게 받은 8자리)", type: "text", required: false, default: "", placeholder: "예: K7Q2M9XP" },
+    ]);
+    posPluginSdk.setting.on("change", () => {
+      if (!state.token || state.needCode) hello("code");
     });
-    for (const o of asList(list)) kickSetParts(String(o.id));
   } catch (e) {
-    console.log("[고도리] 열린 주문 훑기 실패", errText(e));
-    sError(e, "scan");
+    sLog("warn", `설정 화면을 만들지 못함: ${errText(e)}`);
   }
 }
 
@@ -830,19 +908,14 @@ async function main() {
   } catch (e) {
     post("hello", { stage: "error", reason: "table-events", errors: [`table.on: ${errText(e)}`] }).catch(() => undefined);
   }
+  await setupSettings(); // 250차
   await hello("start");
-  setInterval(() => {
-    hello("timer");
-    scanOpenOrders();
-  }, HELLO_EVERY_MS);
+  setInterval(() => hello("timer"), HELLO_EVERY_MS);
   setInterval(() => {
     if (state.approved) recheck().catch(() => undefined);
   }, RECHECK_MS);
   setInterval(() => tableChanged(), 60 * 1000); // 115차: 테이블 이벤트를 놓쳐도 묶음을 1분마다 다시 봄
-  setTimeout(() => {
-    scanOpenOrders();
-    recheck().catch(() => undefined);
-  }, 15 * 1000); // 켜진 뒤 세트 구성표를 받을 시간을 두고
+  setTimeout(() => recheck().catch(() => undefined), 15 * 1000); // 켜진 뒤 놓친 결제·취소 신호 다시 확인(주문은 안 바꿈)
   loop();
 }
 
