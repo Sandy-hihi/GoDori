@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:boardpad/widgets/app_network_image.dart';
 import 'package:boardpad/utils/image_helper.dart';
 import 'package:boardpad/utils/game_meta.dart';
+import 'package:boardpad/utils/hangul_search.dart';
 import 'package:boardpad/widgets/home/home_theme.dart';
 import 'package:boardpad/widgets/pad_shell.dart';
 import 'package:boardpad/widgets/rule_video_player.dart';
@@ -244,7 +245,9 @@ class _GameListScreenState extends State<GameListScreen> {
           (selectedTab == '알바' && game['staffPick'] == true) ||
           (selectedTab == 'NEW' && isNewGame(game));
       final bool matchesGenre = selectedGenre == '전체' || gameGenres(game).contains(selectedGenre); // 장르 여러 개 지원
-      final bool matchesSearch = '${game['title'] ?? ''} ${guestField(context, game, 'title')}'.toLowerCase().contains(query);
+      // 249차: 초성 검색 (ㅅㅍㄹㄷ → 스플렌더, 초성·글자 섞어도) — 한국어 이름·지금 언어 이름 각각
+      final bool matchesSearch = hangulMatches('${game['title'] ?? ''}', query) ||
+          hangulMatches(guestField(context, game, 'title'), query);
       final bool matchesPlayers = _matchesPlayerFilter(game['players']?.toString(), selectedPlayers);
       final bool matchesTime = _matchesTimeFilter(game['time']?.toString(), selectedTime);
       final bool matchesDifficulty = selectedDifficulty == null || game['difficulty'] == selectedDifficulty;
@@ -305,7 +308,7 @@ class _GameListScreenState extends State<GameListScreen> {
         }),
         style: const TextStyle(fontSize: 16, color: kInk),
         decoration: InputDecoration(
-          hintText: guestTr(context, '게임 이름으로 검색'),
+          hintText: guestTr(context, '게임 이름·초성으로 검색'), // 249차
           hintStyle: const TextStyle(color: kMuted),
           prefixIcon: const Icon(Icons.search, color: kMuted),
           suffixIcon: searchQuery.isEmpty

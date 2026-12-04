@@ -617,16 +617,20 @@ class GuestLanguageButton extends StatelessWidget {
             child: Row(
               children: [
                 Icon(Icons.translate_rounded, size: 22, color: fg),
-                const SizedBox(width: 12),
+                const SizedBox(width: 10),
+                // 249차: 'Language'가 좁은 사이드바에서 잘리던 것 — 글자 17 → 15, 그래도 좁으면 잘리지 않고 작아짐
                 Expanded(
-                  child: Text(
-                    _buttonLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: fg),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      _buttonLabel,
+                      maxLines: 1,
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: fg),
+                    ),
                   ),
                 ),
-                Icon(Icons.unfold_more_rounded, size: 20, color: fg.withValues(alpha: 0.6)),
+                Icon(Icons.unfold_more_rounded, size: 18, color: fg.withValues(alpha: 0.6)),
               ],
             ),
           ),

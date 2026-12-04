@@ -889,6 +889,11 @@ const guestMessages = <String, List<String>> {
     "按游戏名称搜索",
     "ゲーム名で検索"
   ],
+  "게임 이름·초성으로 검색": [
+    "Search by game name",
+    "按游戏名称搜索",
+    "ゲーム名で検索"
+  ],
   "검색": [
     "Search",
     "搜索",

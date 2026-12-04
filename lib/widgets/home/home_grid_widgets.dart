@@ -521,7 +521,7 @@ class _SearchWidgetState extends State<_SearchWidget> {
             textInputAction: TextInputAction.search,
             style: const TextStyle(fontSize: 15, color: kInk),
             decoration: InputDecoration(
-              hintText: guestTr(context, '게임 이름으로 검색'),
+              hintText: guestTr(context, '게임 이름·초성으로 검색'),
               hintStyle: TextStyle(color: Color(0xFF9A958C)),
               border: InputBorder.none,
               isDense: true,
@@ -572,7 +572,7 @@ class _SearchWidgetState extends State<_SearchWidget> {
                     textInputAction: TextInputAction.search,
                     style: const TextStyle(fontSize: 15, color: kInk),
                     decoration: InputDecoration(
-                      hintText: guestTr(context, '게임 이름으로 검색'),
+                      hintText: guestTr(context, '게임 이름·초성으로 검색'),
                       hintStyle: TextStyle(color: Color(0xFF9A958C)),
                       border: InputBorder.none,
                       isDense: true,

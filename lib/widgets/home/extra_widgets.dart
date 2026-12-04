@@ -601,11 +601,14 @@ class LanguageWidget extends StatelessWidget {
                 children: [
                   Icon(Icons.translate_rounded, color: kOrange, size: 18),
                   SizedBox(width: 6),
+                  // 249차: 좁으면 '…'로 잘리지 않고 작아짐
                   Expanded(
-                    child: Text('언어 · Language · 语言 · 言語',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: kInk)),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text('언어 · Language · 语言 · 言語',
+                          maxLines: 1, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: kInk)),
+                    ),
                   ),
                 ],
               ),
