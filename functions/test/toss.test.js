@@ -972,6 +972,17 @@ test('117차: 포스 계산서 — 테이블별 합계를 방 번호로 (포스�
   assert.equal(data.rooms.get('platform6/1').posBill, null);
 });
 
+test('252차: 방 비우기는 포스 계산서 표시도 지우고, 포스에 아직 열려 있으면 다음 계산서 신호에 다시 보임', async () => {
+  const { call, data, ev } = await pluginSetup({ orders: {} });
+  const bill = [{ tableId: 2, tableTitle: '기본홀02', posOrderId: '20', total: 7500, paid: 0, unpaid: 7500 }];
+  await ev({ kind: 'bills', bills: bill });
+  assert.equal(data.rooms.get('platform6/2').posBill.unpaid, 7500);
+  assert.equal((await call('POST', '/api/toss/room-clear', { token: 'admin', body: { room: 2 } })).status, 200);
+  assert.equal(data.rooms.get('platform6/2').posBill, null);
+  await ev({ kind: 'bills', bills: bill }); // 포스엔 아직 열려 있음 → 같은 값이어도 다시
+  assert.equal(data.rooms.get('platform6/2').posBill.unpaid, 7500);
+});
+
 test('118차: 합석 때 포스가 원래 주문 취소를 먼저 보내도 — 합치기 신호가 오면 되살려 합친 방 금액이 맞음', async () => {
   const PO = { ...ORDER, lines: ORDER.lines.slice(0, 1), price: '3500' };
   const { call, data, poll, ack, ev } = await pluginSetup({ orders: { a: { ...PO, room: '#1' }, b: { ...PO, room: '#2' } } });

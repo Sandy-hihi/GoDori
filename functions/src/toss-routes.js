@@ -890,6 +890,16 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       const room = Number(body.room);
       if (!Number.isInteger(room) || room < 1 || room > 999) throw httpError(400, 'INVALID_ROOM', '방 번호를 확인해 주세요.');
       const r = await data.resetRoom(user.store, room, new Date(now()).toISOString());
+      // 252차: 포스 계산서 기억(roomBills)에서도 그 방을 뺌 → 포스 테이블에 아직 열린 주문이 있으면 다음 계산서 신호 때 다시 보임
+      try {
+        const cfg = (await data.getConfig(user.store)) || {};
+        if (Array.isArray(cfg.roomBills) && cfg.roomBills.some((b) => Number(b && b.room) === room)) {
+          await data.patchConfig(user.store, { roomBills: cfg.roomBills.filter((b) => Number(b && b.room) !== room) });
+          linkCache.clear(); // 플러그인 신호가 기억해 둔 설정(30초)도 새로
+        }
+      } catch (e) {
+        console.warn('[토스] 방 비우기 — 포스 계산서 기억 지우기 실패', user.store, room, e && e.message);
+      }
       console.log(`[토스] 관리자 방 비우기 ${user.store} ${room}번 방 — 결제 대기 ${r.open.length}건(${r.open.join(', ')}) · 진행 중 주문 완료 ${r.orders}건 · 호출 확인 ${r.calls}건`);
       return { ok: true, cleared: r.open.length, orders: r.orders, calls: r.calls };
     }
