@@ -442,6 +442,30 @@ void main() {
     });
   });
 
+  // 253차: 레디 셋 벳 더빙 나눠 하기 — 2차 대사는 모두 1차 대사로 바꿔 읽을 수 있음
+  group('레디 셋 벳 더빙 1차·2차', () {
+    const part1Kinds = {'call', 'lead', 'pass', 'level', 'bonus', 'red', 'stretch', 'surge', 'stuck', 'win', 'second', 'third'};
+    const part1Ids = {
+      'rsb.ready', 'rsb.n3', 'rsb.n2', 'rsb.n1', 'rsb.go', 'rsb.close', 'rsb.close_race', 'rsb.seven_slow', 'rsb.photo', 'rsb.hurry',
+      'rsb.half', 'rsb.pack', 'rsb.long_race',
+    };
+    bool inPart1(VoiceLine l) {
+      final p = l.id.split('.');
+      return p.length == 3 ? part1Kinds.contains(p[1]) : part1Ids.contains(l.id);
+    }
+
+    test('1차만 더빙돼 있어도 모든 대사가 더빙된 대사로', () {
+      for (final l in RaceVoice.all) {
+        final got = RaceVoice.preferDubbed(l, inPart1);
+        expect(inPart1(got), isTrue, reason: l.id);
+      }
+      // 다 더빙돼 있으면 그대로
+      expect(RaceVoice.preferDubbed(RaceVoice.horse('win2', 3), (_) => true).id, RaceVoice.horse('win2', 3).id);
+      // 아무것도 없으면 원래 대사(기기 음성)
+      expect(RaceVoice.preferDubbed(RaceVoice.horse('win2', 3), (_) => false).id, RaceVoice.horse('win2', 3).id);
+    });
+  });
+
   group('매장별 게임 진행 도구', () {
     test('자동은 매장 게임 목록에 있을 때만', () {
       final avalon = companionTools.firstWhere((t) => t.id == 'avalon');

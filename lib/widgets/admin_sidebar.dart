@@ -17,12 +17,14 @@ import 'package:boardpad/screens/admin_pad_notice_screen.dart';
 import 'package:boardpad/screens/admin_suggestion_screen.dart';
 import 'package:boardpad/screens/admin_parking_screen.dart';
 import 'package:boardpad/screens/admin_tasks_screen.dart';
+import 'package:boardpad/screens/admin_staff_screen.dart';
 
 /// currentScreen: 'menu' | 'game' | 'event' | 'notice' | 'home' | 'store' | 'rooms' | 'translate'(120차 번역 관리)
 /// 112차: 'rooms'(방 현황판)는 사이드바가 직접 엶(AdminSidebar.go) — (룰 영상 통계는 운영자 페이지로 옮김)
 /// 148차: 'stock'(재고관리) — 재고관리를 신청한 매장(features.stock)만 보임(_StockGate)
 /// 233차: 'parking'(주차 관리) — 운영자 허용 && 사장님 사용(parkingOn)만 보임(_StockGate(test:))
 /// 237차: 'tasks'(업무 분배) — tasksOn일 때만
+/// 256차: 'staff'(직원 관리) — 재고관리나 업무 분배를 쓰는 매장만(_staffOn)
 /// 예전 화면들의 onNavigate 목록을 고치지 않아도 되게. 새 화면은 onNavigate에 AdminSidebar.go를 넘김
 class AdminSidebar extends StatelessWidget {
   final String currentScreen;
@@ -30,7 +32,7 @@ class AdminSidebar extends StatelessWidget {
 
   const AdminSidebar({super.key, required this.currentScreen, required this.onNavigate});
 
-  static const _selfOpened = {'tasks', 'parking', 'rooms', 'translate', 'stock', 'orderLog', 'padNotice', 'suggest'}; // suggest = 건의함(221차) // padNotice = 패드 공지 보내기(220차 — 창 → 탭) // orderLog = 주문 기록(159차)
+  static const _selfOpened = {'staff', 'tasks', 'parking', 'rooms', 'translate', 'stock', 'orderLog', 'padNotice', 'suggest'}; // suggest = 건의함(221차) // padNotice = 패드 공지 보내기(220차 — 창 → 탭) // orderLog = 주문 기록(159차)
 
   /// 관리자 웹 화면 바꾸기 (애니메이션 없이 바꿔 끼움)
   static void go(BuildContext context, String screen) {
@@ -49,6 +51,7 @@ class AdminSidebar extends StatelessWidget {
       'suggest' => const AdminSuggestionScreen(),
       'parking' => const AdminParkingScreen(),
       'tasks' => const AdminTasksScreen(),
+      'staff' => const AdminStaffScreen(), // 256차
       _ => null,
     };
     if (target == null) return;
@@ -118,6 +121,7 @@ class AdminSidebar extends StatelessWidget {
               _buildItem(Icons.receipt_long_outlined, '주문 기록', 'orderLog'), // 159차
               _StockGate(child: _buildItem(Icons.inventory_2_outlined, '재고관리', 'stock')),
               _StockGate(test: _tasksOn, child: _buildItem(Icons.checklist_rounded, '업무 분배', 'tasks')), // 237차
+              _StockGate(test: _staffOn, child: _buildItem(Icons.badge_outlined, '직원 관리', 'staff')), // 256차
               _StockGate(test: _parkingOn, child: _buildItem(Icons.local_parking_rounded, '주차 관리', 'parking')), // 233차
               const Divider(color: Colors.white24),
               _buildItem(Icons.forum_outlined, '건의함', 'suggest'), // 221차
@@ -198,6 +202,7 @@ class AdminSidebar extends StatelessWidget {
                   item(Icons.receipt_long_outlined, '주문 기록', 'orderLog'), // 159차
                   _StockGate(child: item(Icons.inventory_2_outlined, '재고관리', 'stock')),
                   _StockGate(test: _tasksOn, child: item(Icons.checklist_rounded, '업무 분배', 'tasks')), // 237차
+                  _StockGate(test: _staffOn, child: item(Icons.badge_outlined, '직원 관리', 'staff')), // 256차
                   _StockGate(test: _parkingOn, child: item(Icons.local_parking_rounded, '주차 관리', 'parking')), // 233차
                   const Divider(color: Colors.white24, height: 1),
                   item(Icons.forum_outlined, '건의함', 'suggest'), // 221차
@@ -239,6 +244,7 @@ class AdminSidebar extends StatelessWidget {
 bool _stockOn(StoreFeatures f) => f.stockOn;
 bool _parkingOn(StoreFeatures f) => f.parkingOn; // 233차
 bool _tasksOn(StoreFeatures f) => f.tasksOn; // 237차
+bool _staffOn(StoreFeatures f) => f.stockOn || f.tasksOn; // 256차: 직원 명단은 재고 앱 로그인·업무 완료 이름에 씀
 
 class _StockGate extends StatefulWidget {
   final Widget child;

@@ -39,7 +39,7 @@ const Map<RsbColor, Tr> _colorNames = {
 class _ReadySetBetScreenState extends State<ReadySetBetScreen> {
   int _raceNo = 1;
   int _redLine = RsbRace.defaultRedLine;
-  int _speedMs = 1300;
+  int _speedMs = 2300; // 254차: 손님이 베팅할 틈이 있게 전체적으로 느리게 (예전 보통 1300)
   late RsbRace _race = RsbRace(redLine: _redLine);
   RsbCommentator _caster = RsbCommentator();
   RsbRoll? _last;
@@ -72,8 +72,12 @@ class _ReadySetBetScreenState extends State<ReadySetBetScreen> {
     });
   }
 
+  /// 253차: 더빙을 나눠 하는 동안 — 더빙 안 된 대사는 더빙된 비슷한 대사로(목소리가 섞이지 않게)
+  static VoiceLine _dub(VoiceLine l) => RaceVoice.preferDubbed(l, (v) => Voice.instance.fileOf(v) != null);
+
   /// 189차: 중계 대사 — 화면 아래 자막 + 소리(더빙 파일 또는 기기 음성)
-  void _say(VoiceLine line, int priority) {
+  void _say(VoiceLine raw, int priority) {
+    final line = _dub(raw);
     if (Voice.instance.offer(line, priority) || priority >= 3) {
       setState(() => _caption = line.text.text);
     }
@@ -82,7 +86,7 @@ class _ReadySetBetScreenState extends State<ReadySetBetScreen> {
   Future<void> _start() async {
     final id = ++_run;
     setState(() => _started = true);
-    final ready = Random().nextBool() ? RaceVoice.ready : RaceVoice.ready2; // 193차: 출발 멘트 두 가지
+    final ready = _dub(Random().nextBool() ? RaceVoice.ready : RaceVoice.ready2); // 193차: 출발 멘트 두 가지
     setState(() => _caption = ready.text.text);
     await Voice.instance.play(ready);
     for (final n in const [RaceVoice.three, RaceVoice.two, RaceVoice.one]) {
@@ -92,7 +96,7 @@ class _ReadySetBetScreenState extends State<ReadySetBetScreen> {
       await Future.delayed(const Duration(milliseconds: 850));
     }
     if (!_alive(id)) return;
-    final go = Random().nextBool() ? RaceVoice.go : RaceVoice.go2;
+    final go = _dub(Random().nextBool() ? RaceVoice.go : RaceVoice.go2);
     setState(() {
       _countdown = go.text.text;
       _caption = go.text.text;
@@ -119,14 +123,17 @@ class _ReadySetBetScreenState extends State<ReadySetBetScreen> {
       final call = _caster.after(before, _race, r);
       setState(() => _last = r);
       if (r.finished) {
-        setState(() => _caption = call.line.text.text);
-        await Voice.instance.play(call.line, priority: call.priority);
-        final second = _caster.secondPlace(_race);
+        final win = _dub(call.line);
+        setState(() => _caption = win.text.text);
+        await Voice.instance.play(win, priority: call.priority);
+        final s2 = _caster.secondPlace(_race);
+        final second = s2 == null ? null : _dub(s2);
         if (second != null && _alive(id)) {
           setState(() => _caption = second.text.text);
           await Voice.instance.play(second, priority: 5);
         }
-        final third = _caster.thirdPlace(_race); // 193차
+        final t3 = _caster.thirdPlace(_race); // 193차
+        final third = t3 == null ? null : _dub(t3);
         if (third != null && _alive(id)) {
           setState(() => _caption = third.text.text);
           await Voice.instance.play(third, priority: 5);
@@ -137,6 +144,13 @@ class _ReadySetBetScreenState extends State<ReadySetBetScreen> {
       // 중요한 중계(선두·마감)가 나오면 조금 더 기다려 대사가 들리게
       final extra = r.betsJustClosed ? 1300 : (call.priority >= 3 ? 600 : 0);
       await Future.delayed(Duration(milliseconds: _speedMs + extra));
+      // 254차: 중계 대사가 아직 나오는 중이면 끝날 때까지(최대 4초) 기다렸다가 조금 쉬고 다음 말 — 대사가 끊기지 않게
+      var waited = 0;
+      while (_alive(id) && Voice.instance.busy && waited < 4000) {
+        await Future.delayed(const Duration(milliseconds: 100));
+        waited += 100;
+      }
+      if (waited > 0 && _alive(id)) await Future.delayed(const Duration(milliseconds: 350));
     }
     if (!_alive(id)) return;
     setState(() => _running = false);
@@ -233,9 +247,9 @@ class _ReadySetBetScreenState extends State<ReadySetBetScreen> {
 
   Widget _controls() {
     final speeds = [
-      (const Tr('느리게', 'Slow', '慢', 'ゆっくり'), 1800),
-      (const Tr('보통', 'Normal', '普通', 'ふつう'), 1300),
-      (const Tr('빠르게', 'Fast', '快', '速い'), 900),
+      (const Tr('느리게', 'Slow', '慢', 'ゆっくり'), 3200),
+      (const Tr('보통', 'Normal', '普通', 'ふつう'), 2300),
+      (const Tr('빠르게', 'Fast', '快', '速い'), 1500),
     ];
     return Row(children: [
       for (final (label, ms) in speeds) ...[

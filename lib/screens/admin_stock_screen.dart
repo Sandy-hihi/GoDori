@@ -10,7 +10,6 @@ import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_dialog_width.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
-import 'package:boardpad/widgets/staff_manage_panel.dart';
 import 'package:boardpad/widgets/stock_admin_extra.dart';
 import 'package:boardpad/widgets/stock_board.dart';
 
@@ -124,7 +123,6 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
               AdminTab(Icons.inventory_2_outlined, '재고 항목', count: _items?.length),
               const AdminTab(Icons.report_outlined, '신고·유통기한'),
               const AdminTab(Icons.download_rounded, '기록'),
-              const AdminTab(Icons.badge_outlined, '직원 아이디'), // 247차
             ],
             selected: _tabOrder.indexOf(_tab),
             onChanged: (i) => setState(() => _tab = _tabOrder[i]),
@@ -141,7 +139,6 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
                       1 => _itemsTab(narrow),
                       2 => const StockBoard(admin: true), // 239차
                       3 => const StockReportsAndExpiries(), // 239차
-                      5 => const StaffManagePanel(forStock: true), // 247차: 직원 개인 아이디 (업무 분배 [직원]과 같은 명단)
                       _ => const StockCsvPanel(), // 239차
                     },
         ),
@@ -150,7 +147,7 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
   }
 
   // 241차: 탭 순서(화면에 보이는 순서 → _tab 값)와 부족 품목 수
-  static const _tabOrder = [2, 0, 1, 3, 4, 5];
+  static const _tabOrder = [2, 0, 1, 3, 4]; // 256차: 직원 아이디 탭은 '직원 관리' 화면으로
   int? get _lowCount => _items?.where((e) => e.active && e.low).length;
 
   Widget _notApplied() => const Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

@@ -11,12 +11,11 @@ import 'package:boardpad/utils/csv_export.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
-import 'package:boardpad/widgets/staff_manage_panel.dart';
 
 /// 237차 관리자 웹 '업무 분배' (claude/매장패드-업그레이드-계획.md 3단계)
 ///   [현황] 날짜를 골라 타임별 할 일 완료/남음·누가·몇 시·입력한 것
 ///   [타임·할 일] 알바 타임(주말 오픈·평일 마감 등)과 그 타임의 할 일, 할 일마다 완료 유형(그냥·확인 문구·숫자·유통기한)
-///   [직원] 매장 패드에서 [완료] 때 고르는 이름 + 재고 앱 개인 아이디 (247차, StaffManagePanel)
+///   (247차 [직원] 탭 → 256차 사이드바 '직원 관리'로 옮김 — 매장 패드 [완료] 때 고르는 이름은 거기 명단)
 ///   [기록] 기간을 골라 CSV
 /// 운영자 허용 && 사장님 사용(StoreFeatures.tasksOn)일 때만 사이드바에 보임
 /// 241차: 화면 모양 개선 — 공통 머리·알약 탭(admin_page.dart), 현황에 날짜 칸·요약 4칸·타임별 진행 막대·끝낸 일 초록 줄(한 사람 동그라미),
@@ -33,7 +32,6 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
   final List<StreamSubscription> _subs = [];
   bool? _on;
   List<TaskShift>? _shifts;
-  List<String>? _staff;
   bool _started = false;
 
   // 현황 날짜 (한국 날짜 0시를 UTC로 — DateTime.utc(y, m, d))
@@ -75,11 +73,6 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
     _subs.add(TaskService.watchShifts().listen((v) {
       if (mounted) setState(() => _shifts = v);
     }, onError: (e) => _toast('타임을 읽지 못했어요. 보안 규칙(배포 5번)을 확인해 주세요. ($e)')));
-    _subs.add(TaskService.watchStaff().listen((v) {
-      if (mounted) setState(() => _staff = v);
-    }, onError: (_) {
-      if (mounted) setState(() => _staff = const []);
-    }));
   }
 
   @override
@@ -732,7 +725,6 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
 
   // ───────────── 직원 (247차: 재고 앱 개인 아이디와 같은 명단) ─────────────
 
-  Widget _staffTab() => const StaffManagePanel();
 
   // ───────────── 기록 CSV ─────────────
 
@@ -832,7 +824,7 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
       );
 
   // 241차: 위 탭 — 밑줄 탭(TabBar) → 재고관리와 같은 알약 탭(AdminTabs)
-  int _tab = 0; // 0 현황 · 1 타임·할 일 · 2 알바 이름 · 3 기록
+  int _tab = 0; // 0 현황 · 1 타임·할 일 · 2 기록 (256차: 직원은 '직원 관리' 화면으로)
 
   @override
   Widget build(BuildContext context) {
@@ -865,7 +857,6 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
                           tabs: [
                             const AdminTab(Icons.space_dashboard_outlined, '현황'),
                             AdminTab(Icons.schedule_rounded, '타임·할 일', count: _shifts?.length),
-                            AdminTab(Icons.badge_outlined, '직원', count: _staff?.length), // 247차: 알바 이름 → 직원 (재고 앱 아이디 같이)
                             const AdminTab(Icons.download_rounded, '기록'),
                           ],
                           selected: _tab,
@@ -875,7 +866,6 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
                           child: switch (_tab) {
                             0 => _boardTab(),
                             1 => _shiftsTab(),
-                            2 => _staffTab(),
                             _ => _csvTab(),
                           },
                         ),

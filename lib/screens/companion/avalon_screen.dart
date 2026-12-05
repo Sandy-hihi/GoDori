@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:boardpad/models/companion/avalon_rules.dart';
 import 'package:boardpad/widgets/companion/companion_kit.dart';
 import 'package:boardpad/widgets/home/home_theme.dart';
@@ -251,52 +253,47 @@ class _AvalonScreenState extends State<AvalonScreen> {
   }
 
   // ── ③ 원정 기록판 ────────────────────────────────
+  // 254차: 실제 게임판 사진 + 실물 토큰으로 그림. 가로 화면이면 왼쪽 게임판 · 오른쪽 진행 버튼
   Widget _boardView() {
     final b = _board;
-    final sizes = AvalonRules.questSizes(_players);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(32, 4, 32, 24),
-      child: Column(children: [
-        // 원정 5개
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          for (var i = 0; i < 5; i++)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: _QuestCircle(
-                index: i,
-                size: sizes[i],
-                twoFails: AvalonRules.failsNeeded(_players, i) == 2,
-                result: i < b.quests.length ? b.quests[i] : null,
-                current: i == b.current && !b.over,
-              ),
-            ),
-        ]),
-        const SizedBox(height: 18),
-        // 거부 횟수
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          const TrText(Tr('원정대 거부', 'Rejected teams', '队伍被否决', '否決'),
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kBody)),
-          const SizedBox(width: 14),
-          for (var i = 0; i < 5; i++)
-            Container(
-              width: 30,
-              height: 30,
-              margin: const EdgeInsets.symmetric(horizontal: 4),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: i < b.rejects ? (i == 4 ? _evil : kAmber) : Colors.white,
-                border: Border.all(color: i == 4 ? _evil : kLine, width: 2),
-              ),
-              child: Text('${i + 1}',
-                  style: TextStyle(
-                      fontSize: 13, fontWeight: FontWeight.w900, color: i < b.rejects ? Colors.white : kMuted)),
-            ),
-        ]),
+    return LayoutBuilder(builder: (context, c) {
+      final wide = c.maxWidth > c.maxHeight * 1.25;
+      final double boardW = wide
+          ? math.min(c.maxWidth * 0.6, (c.maxHeight - 70) * _RealBoard.aspect)
+          : math.min(c.maxWidth - 48, c.maxHeight * 0.5 * _RealBoard.aspect);
+      final proposal = b.over
+          ? const SizedBox.shrink()
+          : TrText(
+              const Tr('{q}번째 원정 · {n}번째 원정대 제안 (5번째도 거부되면 악의 승리)',
+                      'Quest {q} · proposal {n} (a 5th rejection means evil wins)',
+                      '第{q}次任务 · 第{n}次组队提案（第5次也被否决则邪恶方获胜）',
+                      '第{q}クエスト · {n}回目の提案（5回目も否決なら悪の勝利）')
+                  .fill({'q': '${b.current + 1}', 'n': '${b.rejects + 1}'}),
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 16, fontWeight: FontWeight.w800, color: b.rejects >= 4 ? _evil : kBody),
+            );
+      final boardCol = Column(mainAxisSize: MainAxisSize.min, children: [
+        SizedBox(width: boardW, child: _RealBoard(players: _players, board: b)),
         const SizedBox(height: 10),
-        Expanded(child: Center(child: SingleChildScrollView(child: _boardAction()))),
-      ]),
-    );
+        SizedBox(width: boardW, child: proposal),
+      ]);
+      final action = Center(child: SingleChildScrollView(child: _boardAction()));
+      if (wide) {
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 4, 24, 20),
+          child: Row(children: [
+            boardCol,
+            const SizedBox(width: 24),
+            Expanded(child: action),
+          ]),
+        );
+      }
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(24, 4, 24, 20),
+        child: Column(children: [boardCol, const SizedBox(height: 12), Expanded(child: action)]),
+      );
+    });
   }
 
   Widget _boardAction() {
@@ -496,51 +493,111 @@ class _RoleChip extends StatelessWidget {
   }
 }
 
-class _QuestCircle extends StatelessWidget {
-  final int index;
-  final int size;
-  final bool twoFails;
-  final AvalonQuest? result;
-  final bool current;
-  const _QuestCircle(
-      {required this.index, required this.size, required this.twoFails, required this.result, required this.current});
+/// 254차: 실제 아발론 게임판 사진 위에 결과 마커·라운드 마커·투표 마커를 올린 원정 기록판
+/// (사진·토큰은 매장 보유 실물을 찍은 것 — 매장 안에서만 씀)
+class _RealBoard extends StatelessWidget {
+  final int players;
+  final AvalonBoard board;
+  const _RealBoard({required this.players, required this.board});
+
+  static const aspect = 1100 / 803;
+
+  /// 인원별 게임판에서 원정 원(q)·투표 칸(v) 가운데 위치 (가로·세로 비율)
+  static const _layout = <int, (List<(double, double)>, List<(double, double)>)>{
+    5: ([(0.100, 0.529), (0.285, 0.534), (0.482, 0.544), (0.673, 0.549), (0.862, 0.539)],
+        [(0.087, 0.870), (0.233, 0.870), (0.374, 0.870), (0.518, 0.865), (0.664, 0.865)]),
+    6: ([(0.113, 0.526), (0.300, 0.529), (0.500, 0.529), (0.691, 0.529), (0.882, 0.534)],
+        [(0.100, 0.855), (0.245, 0.855), (0.391, 0.855), (0.531, 0.855), (0.669, 0.855)]),
+    7: ([(0.109, 0.529), (0.300, 0.534), (0.491, 0.534), (0.682, 0.534), (0.864, 0.534)],
+        [(0.100, 0.863), (0.240, 0.863), (0.382, 0.863), (0.524, 0.863), (0.669, 0.863)]),
+    8: ([(0.105, 0.531), (0.291, 0.531), (0.482, 0.531), (0.673, 0.531), (0.864, 0.531)],
+        [(0.087, 0.863), (0.231, 0.863), (0.373, 0.863), (0.513, 0.863), (0.658, 0.863)]),
+    9: ([(0.100, 0.541), (0.300, 0.541), (0.500, 0.541), (0.687, 0.531), (0.876, 0.524)],
+        [(0.087, 0.868), (0.242, 0.868), (0.382, 0.868), (0.527, 0.868), (0.669, 0.863)]),
+    10: ([(0.105, 0.534), (0.296, 0.534), (0.487, 0.534), (0.673, 0.536), (0.864, 0.536)],
+        [(0.091, 0.848), (0.236, 0.848), (0.382, 0.848), (0.520, 0.848), (0.658, 0.848)]),
+  };
 
   @override
   Widget build(BuildContext context) {
-    final r = result;
-    final bg = r == null ? Colors.white : (r.success ? _good : _evil);
-    final fg = r == null ? kInk : Colors.white;
-    return Column(children: [
-      AnimatedContainer(
-        duration: const Duration(milliseconds: 220),
-        width: 112,
-        height: 112,
+    final p = players.clamp(5, 10).toInt();
+    final (quests, votes) = _layout[p]!;
+    final b = board;
+    return AspectRatio(
+      aspectRatio: aspect,
+      child: LayoutBuilder(builder: (context, c) {
+        final w = c.maxWidth, h = c.maxHeight;
+        Widget at(double x, double y, double size, Widget child) => Positioned(
+              left: x * w - size / 2,
+              top: y * h - size / 2,
+              width: size,
+              height: size,
+              child: child,
+            );
+        final big = w * 0.165; // 원정 원 지름
+        final small = w * 0.105; // 투표 칸 지름
+        final voteSlot = b.rejects.clamp(0, 4).toInt();
+        return Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(w * 0.035),
+            boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 18, offset: Offset(0, 6))],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(w * 0.035),
+            child: Stack(children: [
+              Positioned.fill(child: Image.asset('assets/images/avalon_board_$p.jpg', fit: BoxFit.cover)),
+              // 지금 원정 — 주황 테두리 + 라운드 마커
+              if (!b.over && b.current < 5) ...[
+                at(quests[b.current].$1, quests[b.current].$2, big * 1.08, const _Glow()),
+                at(quests[b.current].$1 + 0.068, quests[b.current].$2 + 0.082, w * 0.075,
+                    Image.asset('assets/images/avalon_round_marker.png')),
+              ],
+              // 끝난 원정 — 선(파랑)·악(빨강) 결과 마커
+              for (var i = 0; i < b.quests.length && i < 5; i++)
+                at(quests[i].$1, quests[i].$2, big, _ResultMarker(quest: b.quests[i], width: w)),
+              // 투표 마커 — 지금이 몇 번째 원정대 제안인지
+              at(votes[voteSlot].$1, votes[voteSlot].$2, small, Image.asset('assets/images/avalon_vote_marker.png')),
+            ]),
+          ),
+        );
+      }),
+    );
+  }
+}
+
+class _Glow extends StatelessWidget {
+  const _Glow();
+  @override
+  Widget build(BuildContext context) => Container(
         decoration: BoxDecoration(
           shape: BoxShape.circle,
-          color: bg,
-          border: Border.all(color: current ? kOrange : (r == null ? kLine : bg), width: current ? 5 : 2),
+          border: Border.all(color: kOrange, width: 4),
+          boxShadow: [BoxShadow(color: kOrange.withValues(alpha: 0.6), blurRadius: 16, spreadRadius: 2)],
         ),
-        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          if (r == null) ...[
-            Text('$size', style: TextStyle(fontSize: 40, fontWeight: FontWeight.w900, color: fg, height: 1)),
-            TrText(const Tr('명', 'players', '人', '人'),
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: fg.withValues(alpha: 0.7))),
-          ] else ...[
-            Icon(r.success ? Icons.check : Icons.close, color: Colors.white, size: 44),
-            if (r.fails > 0)
-              TrText(const Tr('실패 {n}', '{n} fail', '失败{n}', '失敗{n}').fill({'n': '${r.fails}'}),
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Colors.white)),
-          ],
-        ]),
-      ),
-      const SizedBox(height: 6),
-      TrText(const Tr('{q}번째', 'Quest {q}', '第{q}次', '第{q}').fill({'q': '${index + 1}'}),
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: kBody)),
-      if (twoFails)
-        const TrText(Tr('실패 2장', '2 fails', '需2张失败', '失敗2枚'),
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: _evil)),
-    ]);
-  }
+      );
+}
+
+class _ResultMarker extends StatelessWidget {
+  final AvalonQuest quest;
+  final double width;
+  const _ResultMarker({required this.quest, required this.width});
+  @override
+  Widget build(BuildContext context) => Stack(clipBehavior: Clip.none, alignment: Alignment.center, children: [
+        Positioned.fill(
+          child: Image.asset(
+              quest.success ? 'assets/images/avalon_result_good.png' : 'assets/images/avalon_result_evil.png'),
+        ),
+        if (quest.fails > 0)
+          Positioned(
+            bottom: -width * 0.012,
+            child: Container(
+              padding: EdgeInsets.symmetric(horizontal: width * 0.012, vertical: width * 0.003),
+              decoration: BoxDecoration(color: const Color(0xDD000000), borderRadius: BorderRadius.circular(99)),
+              child: TrText(const Tr('실패 {n}', '{n} fail', '失败{n}', '失敗{n}').fill({'n': '${quest.fails}'}),
+                  style: TextStyle(fontSize: width * 0.022, fontWeight: FontWeight.w900, color: Colors.white)),
+            ),
+          ),
+      ]);
 }
 
 class _EndBanner extends StatelessWidget {

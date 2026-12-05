@@ -161,3 +161,157 @@ class _AppUpdateButtonState extends State<AppUpdateButton> {
     );
   }
 }
+
+/// 255차: 재고 앱 — 지금 버전 + [업데이트 확인] 한 줄 (로그인 화면·홈 맨 아래)
+///   새 버전이 있으면 같은 화면의 [AppUpdateButton.panel]이 바로 뜨고, 없으면 '최신 버전이에요'
+///   안드로이드 앱에서만 보임(아이폰 웹은 새로 고침하면 새 버전)
+class AppVersionLine extends StatefulWidget {
+  const AppVersionLine({super.key});
+
+  @override
+  State<AppVersionLine> createState() => _AppVersionLineState();
+}
+
+class _AppVersionLineState extends State<AppVersionLine> {
+  bool _checking = false;
+  String? _msg;
+
+  @override
+  void initState() {
+    super.initState();
+    if (AppUpdateService.supported) AppUpdateService.instance.loadInstalled();
+  }
+
+  Future<void> _check() async {
+    if (_checking) return;
+    setState(() {
+      _checking = true;
+      _msg = null;
+    });
+    final ok = await AppUpdateService.instance.check();
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _msg = !ok
+          ? '확인하지 못했어요. 인터넷 연결을 확인해 주세요.'
+          : AppUpdateService.instance.available.value == null
+              ? '최신 버전이에요.'
+              : '새 버전이 있어요. 위의 [업데이트 설치]를 눌러 주세요.';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!AppUpdateService.supported) return const SizedBox.shrink();
+    return ValueListenableBuilder<AppVersionInfo?>(
+      valueListenable: AppUpdateService.instance.installed,
+      builder: (context, v, _) => Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Column(children: [
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Text(
+              v == null ? AppUpdateService.instance.appName : '${AppUpdateService.instance.appName} ${v.name} (${v.code})',
+              style: const TextStyle(fontSize: 12.5, color: Colors.black45),
+            ),
+            TextButton.icon(
+              onPressed: _checking ? null : _check,
+              icon: _checking
+                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.refresh, size: 16),
+              label: const Text('업데이트 확인'),
+            ),
+          ]),
+          if (_msg != null) Text(_msg!, style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+        ]),
+      ),
+    );
+  }
+}
+
+/// 255차: 재고 앱 ⋯ 메뉴 '앱 업데이트' — 지금 버전을 보여 주고 바로 확인, 새 버전이 있으면 창 안에서 [업데이트 설치]
+Future<void> showAppUpdateCheckDialog(BuildContext context) async {
+  final svc = AppUpdateService.instance;
+  if (!AppUpdateService.supported) {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('앱 업데이트', style: TextStyle(fontWeight: FontWeight.bold)),
+        content: const Text('웹 버전은 따로 업데이트하지 않아도 돼요. 화면을 새로 고치거나 앱을 다시 열면 새 버전이에요.'),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('확인'))],
+      ),
+    );
+    return;
+  }
+  final checking = ValueNotifier<bool>(true);
+  final failed = ValueNotifier<bool>(false);
+  var closed = false; // 창을 닫은 뒤 확인이 끝나도 지운 알림판을 건드리지 않게
+  svc.check().then((ok) {
+    if (closed) return;
+    checking.value = false;
+    failed.value = !ok;
+  });
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => ListenableBuilder(
+      listenable: Listenable.merge([checking, failed, svc.available, svc.busy, svc.status, svc.installed]),
+      builder: (ctx, _) {
+        final now = svc.installed.value;
+        final r = svc.available.value;
+        final busy = svc.busy.value;
+        final String line;
+        if (checking.value) {
+          line = '새 버전을 확인하는 중이에요…';
+        } else if (failed.value) {
+          line = '확인하지 못했어요. 인터넷 연결을 확인해 주세요.';
+        } else if (r == null) {
+          line = '최신 버전이에요.';
+        } else {
+          final mb = r.size > 0 ? ' · ${(r.size / 1048576).toStringAsFixed(0)}MB' : '';
+          line = '새 버전 ${r.versionName} (${r.versionCode})$mb';
+        }
+        return AlertDialog(
+          title: const Text('앱 업데이트', style: TextStyle(fontWeight: FontWeight.bold)),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(now == null ? svc.appName : '지금 ${svc.appName} ${now.name} (${now.code})',
+                style: const TextStyle(color: Colors.black54)),
+            const SizedBox(height: 10),
+            Row(children: [
+              if (checking.value) ...[
+                const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)),
+                const SizedBox(width: 8),
+              ],
+              Expanded(child: Text(line, style: TextStyle(fontWeight: r != null ? FontWeight.bold : FontWeight.normal))),
+            ]),
+            if (r != null && r.notes.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(r.notes, style: const TextStyle(height: 1.35)),
+            ],
+            if (r != null) ...[
+              const SizedBox(height: 10),
+              const Text("안드로이드 설치 화면에서 '설치'(또는 '업데이트')를 누르면 앱이 잠깐 꺼졌다가 다시 켜져요. 로그인은 그대로예요.",
+                  style: TextStyle(fontSize: 13, color: Colors.black54, height: 1.35)),
+            ],
+            if (svc.status.value != null) ...[
+              const SizedBox(height: 8),
+              Text(svc.status.value!, style: const TextStyle(color: Color(0xFF2E3A8C), height: 1.35)),
+            ],
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(r == null ? '닫기' : '나중에')),
+            if (r != null)
+              FilledButton.icon(
+                onPressed: busy ? null : () => svc.install(),
+                icon: busy
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.system_update_alt, size: 18),
+                label: const Text('업데이트 설치'),
+              ),
+          ],
+        );
+      },
+    ),
+  );
+  closed = true;
+  checking.dispose();
+  failed.dispose();
+}

@@ -423,6 +423,32 @@ class RaceVoice {
       say: Tr('이위 다툼은 사진 판정까지 가야겠습니다!', "Second place is a photo finish!", '第二名之争需要看摄影判定了！', '2着争いは写真判定です！'),
       voice: _v);
 
+  /// 253차: 더빙을 두 번(1차·2차)에 나눠 할 때 — 아직 더빙 안 된 대사는 더빙된 비슷한 대사로 바꿔 읽음
+  /// (1차 = 출발·마감·기본 중계, 2차 = 바꿔 말하기·특별한 상황. tools/game_voice.mjs RSB_PART1과 같게)
+  static const Map<String, String> fallbackKind = {
+    'call2': 'call', 'call3': 'call', 'first_step': 'call',
+    'first': 'lead', 'retake': 'lead', 'lead3': 'lead', 'upset': 'lead', 'runaway': 'lead',
+    'chase': 'level',
+    'bonus2': 'bonus', 'bonus3': 'bonus', 'triple': 'bonus',
+    'win2': 'win', 'blowout': 'win', 'win_close': 'win',
+  };
+  static const Map<String, String> fallbackId = {'rsb.ready2': 'rsb.ready', 'rsb.go2': 'rsb.go', 'rsb.close2': 'rsb.close'};
+
+  static final Map<String, VoiceLine> _byId = {for (final l in all) l.id: l};
+
+  /// [has]: 더빙 파일이 있는지 — 있으면 그대로, 없으면 더빙된 비슷한 대사(없으면 원래 대사 = 기기 음성)
+  static VoiceLine preferDubbed(VoiceLine line, bool Function(VoiceLine) has) {
+    if (has(line)) return line;
+    String? altId = fallbackId[line.id];
+    final parts = line.id.split('.');
+    if (altId == null && parts.length == 3) {
+      final k = fallbackKind[parts[1]];
+      if (k != null) altId = 'rsb.$k.${parts[2]}';
+    }
+    final alt = altId == null ? null : _byId[altId];
+    return alt != null && has(alt) ? alt : line;
+  }
+
   static List<VoiceLine> get all => [
         ready, three, two, one, go, close, close2, closeRace, sevenSlow, photo,
         ready2, go2, hurry, half, pack, longRace,

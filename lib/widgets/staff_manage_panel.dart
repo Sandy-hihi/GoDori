@@ -6,13 +6,11 @@ import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 
-/// 247차: 관리자 웹 '직원' — 업무 분배 [직원] 탭과 재고관리 [직원 아이디] 탭에 같은 화면
+/// 247차: 관리자 웹 직원 명단 — 256차부터 사이드바 '직원 관리' 화면(admin_staff_screen.dart)에만
 ///   직원 추가(이름 + 재고 앱 아이디·처음 비밀번호), 이름 바꾸기, 아이디·비밀번호 초기화, 그만둠/다시 쓰기, 명단에서 빼기
 ///   저장은 모두 서버(/api/staff/save)가 함 — 비밀번호는 서버만 봄
 class StaffManagePanel extends StatefulWidget {
-  /// 재고관리 화면에서 열면 true — 설명을 재고 앱 쪽으로
-  final bool forStock;
-  const StaffManagePanel({super.key, this.forStock = false});
+  const StaffManagePanel({super.key});
 
   @override
   State<StaffManagePanel> createState() => _StaffManagePanelState();
@@ -60,9 +58,7 @@ class _StaffManagePanelState extends State<StaffManagePanel> {
           AdminPanel(
             icon: Icons.badge_outlined,
             title: '직원 ${on.length}명',
-            subtitle: widget.forStock
-                ? '직원마다 재고 앱 아이디를 주면, 재고를 누가 바꿨는지 기록에 이름이 남아요.'
-                : '매장 패드에서 [완료]를 누를 때 이 이름 중에서 골라요. 재고 앱 아이디를 주면 휴대폰 재고 앱에도 각자 로그인해요.',
+            subtitle: '매장 패드 업무 [완료] 때 이 이름 중에서 골라요. 재고 앱 아이디를 주면 휴대폰 재고 앱에 각자 로그인해요.',
             trailing: FilledButton.icon(
               onPressed: _busy || all.length >= StaffService.maxStaff ? null : () => _edit(all, null),
               style: FilledButton.styleFrom(backgroundColor: kAdminAccent),

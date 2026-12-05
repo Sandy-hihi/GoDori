@@ -118,6 +118,10 @@ TAG_INSIDER=
 TAGS=on
 # 파일 형식 (mp3_44100_64 = 작은 파일, mp3_44100_128 = 더 좋은 음질)
 FORMAT=mp3_44100_64
+# 254차: 가져올 때 말 빠르기 (1 = 그대로, 1.18 = 18% 빠르게 · 높낮이는 그대로) — Vrew 더빙이 느릴 때
+TEMPO_AVALON=1
+TEMPO_CHEESE=1
+TEMPO_RACE=1.18
 `;
 function loadConfig() {
   if (!fs.existsSync(CONFIG)) fs.writeFileSync(CONFIG, '﻿' + DEFAULT_CONFIG.replace(/\n/g, '\r\n'), 'utf8');
@@ -185,6 +189,28 @@ function srtTime(ms) {
   const p = (n, w = 2) => String(n).padStart(w, '0');
   return `${p(h)}:${p(m)}:${p(s)},${p(x, 3)}`;
 }
+// 253차: 레디 셋 벳은 대사가 많아 Vrew 크레딧이 한 달에 모자람 → 1차(기본 중계)·2차(바꿔 말하기·특별 상황)로 나눠 더빙
+//   (패드는 2차가 아직 없으면 비슷한 1차 대사로 바꿔 읽음 — lib/models/companion/voice_lines.dart RaceVoice.preferDubbed와 같게)
+const RSB_PART1_KINDS = new Set(['call', 'lead', 'pass', 'level', 'bonus', 'red', 'stretch', 'surge', 'stuck', 'win', 'second', 'third']);
+const RSB_PART1_IDS = new Set(['rsb.ready', 'rsb.n3', 'rsb.n2', 'rsb.n1', 'rsb.go', 'rsb.close', 'rsb.close_race', 'rsb.seven_slow',
+  'rsb.photo', 'rsb.hurry', 'rsb.half', 'rsb.pack', 'rsb.long_race']);
+function partOfLine(line) {
+  if (line.voice !== 'race') return 0;
+  const p = line.id.split('.');
+  return (p.length === 3 ? RSB_PART1_KINDS.has(p[1]) : RSB_PART1_IDS.has(line.id)) ? 1 : 2;
+}
+// 254차: 가져올 때 말 빠르기 바꾸기 — 설정 TEMPO_RACE=1.18 처럼 (게임별), 또는 --tempo 1.18 (모두)
+let CFG = {};
+function tempoArgs(line) {
+  const v = Number(opt('--tempo') || CFG['TEMPO_' + String(line.voice || '').toUpperCase()] || 1);
+  return v >= 0.5 && v <= 2 && Math.abs(v - 1) > 0.001 ? ['-af', `atempo=${v}`] : [];
+}
+/// '레디셋벳_1차_ko.mp3' → 1 (차수가 없으면 0 = 게임 통째)
+function partOfFile(file) {
+  const m = /(\d)\s*차/.exec(path.basename(file).normalize('NFC')); // 254차: '레디셋뱃1차.mp3'처럼 밑줄 없어도
+  return m ? Number(m[1]) : 0;
+}
+
 function writeSrt(lines, langs) {
   fs.mkdirSync(SRT_DIR, { recursive: true });
   const made = [];
@@ -204,6 +230,22 @@ function writeSrt(lines, langs) {
       const f = path.join(SRT_DIR, `${SRT_NAMES[g] || g}_${lang}.srt`);
       fs.writeFileSync(f, '\uFEFF' + cues.join('\r\n'), 'utf8');
       made.push(path.basename(f));
+      // 253차: 레디 셋 벳 1차·2차 대본 (한국어만)
+      if (g === 'race' && lang === 'ko') {
+        for (const part of [1, 2]) {
+          let tp = 1000;
+          const pc = ls.filter((l) => partOfLine(l) === part).map((l, i) => {
+            const text = l.say[lang];
+            const dur = Math.max(1500, Math.round([...text.replace(/\s/g, '')].length * 130));
+            const cue = `${i + 1}\r\n${srtTime(tp)} --> ${srtTime(tp + dur)}\r\n${text}\r\n`;
+            tp += dur + 600;
+            return cue;
+          });
+          const pf = path.join(SRT_DIR, `${SRT_NAMES[g]}_${part}차_${lang}.srt`);
+          fs.writeFileSync(pf, '\uFEFF' + pc.join('\r\n'), 'utf8');
+          made.push(path.basename(pf));
+        }
+      }
     }
   }
   // 192차: Vrew는 영상보다 긴 SRT를 못 넣어서 — 게임마다 넉넉한 길이의 검은 빈 영상(ffmpeg 있을 때만, 이미 있으면 그대로)
@@ -389,7 +431,7 @@ async function importSrt(dir, srts, audios, lines, m, lang) {
       if (ff) {
         file = p.line.id + '.mp3';
         const r = spawnSync(ff, ['-y', '-loglevel', 'error', '-ss', (start / 1000).toFixed(3), '-to', (end / 1000).toFixed(3),
-          '-i', `"${src}"`, '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '64k', `"${path.join(outDir, file)}"`], { shell: true, encoding: 'utf8' });
+          '-i', `"${src}"`, ...tempoArgs(p.line), '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '64k', `"${path.join(outDir, file)}"`], { shell: true, encoding: 'utf8' });
         if (r.status !== 0) throw new Error((r.stderr || '').trim().slice(0, 200) || 'ffmpeg 실패');
       } else {
         if (!wavCache.has(src)) wavCache.set(src, readWav(src));
@@ -412,7 +454,7 @@ async function importSrt(dir, srts, audios, lines, m, lang) {
 }
 // ── 201차: Vrew에서 음성만 내보냈을 때 — 대사 사이 조용한 구간(0.7~1.1초 이상)으로 잘라 대본 순서대로 ──
 function wholeGameOf(file) {
-  const stem = path.basename(file, path.extname(file)).normalize('NFC');
+  const stem = path.basename(file, path.extname(file)).normalize('NFC').replace(/^레디셋뱃/, '레디셋벳'); // 254차: '뱃'으로 써도
   const g = Object.keys(SRT_NAMES).find((k) => stem.startsWith(SRT_NAMES[k]));
   return g || null;
 }
@@ -439,7 +481,8 @@ async function importBySilence(dir, files, lines, m, lang) {
   const plan = [];
   for (const f of files) {
     const g = wholeGameOf(f);
-    const ls = lines.filter((l) => l.voice === g);
+    const part = partOfFile(f); // 253차: '레디셋벳_1차_ko.mp3'면 1차 대사만
+    const ls = lines.filter((l) => l.voice === g && (!part || partOfLine(l) === part));
     const src = path.join(dir, f);
     let segs = null;
     for (const gap of [0.9, 0.8, 1.0, 0.7, 1.1, 0.6]) {
@@ -451,7 +494,7 @@ async function importBySilence(dir, files, lines, m, lang) {
       console.log(`  ${f}: 소리 덩어리 ${segs.length}개 — 대사 ${ls.length}개와 안 맞아서 건너뛰어요. Vrew에서 자막(srt)도 같이 내보내 주세요.`);
       continue;
     }
-    console.log(`  ${f}: ${GROUP_NAMES[g]} 대사 ${ls.length}개와 소리 덩어리 수가 같아요 → 순서대로 짝지음`);
+    console.log(`  ${f}: ${GROUP_NAMES[g]}${part ? ` ${part}차` : ''} 대사 ${ls.length}개와 소리 덩어리 수가 같아요 → 순서대로 짝지음`);
     segs.forEach(([a, b], i) => plan.push({ src, start: a, end: b, line: ls[i] }));
   }
   if (!plan.length) return;
@@ -466,7 +509,7 @@ async function importBySilence(dir, files, lines, m, lang) {
     removeOld(outDir, p.line.id);
     const file = p.line.id + '.mp3';
     const r = spawnSync(ff, ['-y', '-loglevel', 'error', '-ss', Math.max(0, p.start - 0.08).toFixed(3), '-to', (p.end + 0.12).toFixed(3),
-      '-i', `"${p.src}"`, '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '64k', `"${path.join(outDir, file)}"`], { shell: true, encoding: 'utf8' });
+      '-i', `"${p.src}"`, ...tempoArgs(p.line), '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '64k', `"${path.join(outDir, file)}"`], { shell: true, encoding: 'utf8' });
     if (r.status !== 0) { console.log(`  ${p.line.id}: ${(r.stderr || '').slice(0, 120)}`); continue; }
     m.files[lang][p.line.id] = file;
     m.texts[lang][p.line.id] = p.line.say[lang];
@@ -600,6 +643,7 @@ try {
   const ids = new Set(lines.map((l) => l.id));
   for (const lang of Object.keys(m.files)) for (const id of Object.keys(m.files[lang])) if (!ids.has(id)) delete m.files[lang][id];
   const cfg = loadConfig();
+  CFG = cfg;
   if (args.includes('--script')) writeScript(lines, m, LANGS);
   else if (args.includes('--import')) await importFolder(lines, m, opt('--lang'));
   else if (args.includes('--eleven')) await eleven(lines, m, cfg);

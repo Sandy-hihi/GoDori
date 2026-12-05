@@ -22,7 +22,7 @@ import 'package:boardpad/widgets/app_update_button.dart';
 ///   실행: flutter run -t lib/main_stock.dart  /  APK: flutter build apk -t lib/main_stock.dart -P godoriApp=stock
 ///   로그인: 매장 아이디 + 아이디(master = 사장님 / 직원은 개인 아이디) + 비밀번호 → 서버 /api/auth/stock-login (233차·247차)
 ///          master 비밀번호는 앱에서 바꾸기 전까지 관리자 웹 비밀번호. 홈 ⋯ > 비밀번호 바꾸기
-///          247차: 직원 공용 아이디 partner는 없앰 — 사장님이 관리자 웹 [직원]에서 직원마다 아이디·처음 비밀번호를 만듦.
+///          247차: 직원 공용 아이디 partner는 없앰 — 사장님이 관리자 웹 [직원 관리](256차, 처음엔 업무 분배 [직원] 탭)에서 직원마다 아이디·처음 비밀번호를 만듦.
 ///                 재고 기록·신고의 이름은 서버가 로그인한 직원 이름으로 남김(stock-live.js whoOf)
 ///          재고관리를 신청한 매장(features.stock — 운영자가 켬)만 들어올 수 있음
 ///   항목은 관리자 웹 '재고관리'에서 사장님이 만들고, 센 숫자는 관리자 웹에서 바로(실시간) 확인
@@ -408,6 +408,9 @@ class _StockLoginScreenState extends State<StockLoginScreen> {
                             child: const Text('로그인', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                           ),
                         ),
+                        // 255차: 로그인 화면에서도 새 버전 설치 (새 버전이 있을 때만 보임) + 지금 버전·[업데이트 확인]
+                        const AppUpdateButton.panel(),
+                        const AppVersionLine(),
                       ]),
                     ),
                   ),
@@ -595,7 +598,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
               Text(
                 owner
                     ? '재고 앱 사장님(master) 비밀번호만 바뀌어요. 관리자 웹 비밀번호는 그대로예요.'
-                    : '내 아이디(${widget.session.user}) 비밀번호만 바뀌어요. 잊어버리면 사장님이 관리자 웹 [직원]에서 초기화해 줘요.',
+                    : '내 아이디(${widget.session.user}) 비밀번호만 바뀌어요. 잊어버리면 사장님이 관리자 웹 [직원 관리]에서 초기화해 줘요.',
                 style: const TextStyle(color: Colors.black54, fontSize: 13, height: 1.4),
               ),
               const SizedBox(height: 14),
@@ -690,6 +693,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
             onSelected: (v) {
               if (v == 'logout') _logout();
               if (v == 'password') _changePassword();
+              if (v == 'update') showAppUpdateCheckDialog(context); // 255차
             },
             itemBuilder: (_) => [
               PopupMenuItem(
@@ -697,6 +701,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
                 child: Text('${s.store} · ${s.owner ? 'master (사장님)' : '${s.name} (${s.user})'}', style: const TextStyle(color: Colors.black54)),
               ),
               const PopupMenuItem(value: 'password', child: Text('비밀번호 바꾸기')),
+              const PopupMenuItem(value: 'update', child: Text('앱 업데이트 확인')), // 255차
               const PopupMenuItem(value: 'logout', child: Text('로그아웃')),
             ],
           ),
@@ -731,6 +736,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
         if (parking) _parkingCard(),
         _infoCard(Icons.inventory_2_outlined, '재고관리가 꺼져 있어요',
             '관리자 웹 매장 설정 > 기능 사용에서 재고관리를 켜면 여기서 재고를 셀 수 있어요.'),
+        const AppVersionLine(), // 255차
       ]);
     }
     final items = _items, counts = _counts;
@@ -783,6 +789,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
               onTap: () => _openCount(c),
             ),
           ),
+      const AppVersionLine(), // 255차: 맨 아래 지금 버전·[업데이트 확인]
     ]);
   }
 
