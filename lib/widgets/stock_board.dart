@@ -504,47 +504,73 @@ class _StockAdjustDialogState extends State<StockAdjustDialog> {
   @override
   Widget build(BuildContext context) {
     final n = _n;
+    // 257차: 휴대폰(폭 500 미만)에서 버튼 글자가 세로로 깨지고, 키보드가 뜨면 [저장]이 입력 칸을 덮던 것
+    //   → 창 여백을 줄이고(scrollable — 키보드가 떠도 밀려 올라감), 입고·출고 버튼은 아이콘 없이 짧은 글자로, 숫자 칸 자동 키보드 끔
+    final phone = MediaQuery.sizeOf(context).width < 500;
     return AlertDialog(
-      title: Text('${it.name} 수량 조정', style: const TextStyle(fontWeight: FontWeight.bold)),
+      scrollable: true,
+      insetPadding: phone ? const EdgeInsets.symmetric(horizontal: 14, vertical: 20) : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+      titlePadding: phone ? const EdgeInsets.fromLTRB(20, 20, 20, 0) : null,
+      contentPadding: phone ? const EdgeInsets.fromLTRB(20, 14, 20, 8) : null,
+      actionsPadding: phone ? const EdgeInsets.fromLTRB(16, 0, 16, 14) : null,
+      title: Text('${it.name} 수량 조정',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: phone ? 20 : null)),
       content: SizedBox(
         width: 440,
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Text('지금 ${stockNum(it.qty)}${it.qty == null ? '' : it.unit}', style: const TextStyle(color: Colors.black54)),
           const SizedBox(height: 12),
           SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'in', icon: Icon(Icons.add), label: Text('입고')),
-              ButtonSegment(value: 'out', icon: Icon(Icons.remove), label: Text('출고')),
-              ButtonSegment(value: 'set', icon: Icon(Icons.edit), label: Text('지금 수량으로')),
-            ],
+            segments: phone
+                ? const [
+                    ButtonSegment(value: 'in', label: Text('+ 입고', maxLines: 1, softWrap: false)),
+                    ButtonSegment(value: 'out', label: Text('− 출고', maxLines: 1, softWrap: false)),
+                    ButtonSegment(value: 'set', label: Text('수량 입력', maxLines: 1, softWrap: false)),
+                  ]
+                : const [
+                    ButtonSegment(value: 'in', icon: Icon(Icons.add), label: Text('입고')),
+                    ButtonSegment(value: 'out', icon: Icon(Icons.remove), label: Text('출고')),
+                    ButtonSegment(value: 'set', icon: Icon(Icons.edit), label: Text('지금 수량으로')),
+                  ],
             selected: {_mode},
             showSelectedIcon: false,
+            style: phone
+                ? const ButtonStyle(
+                    visualDensity: VisualDensity.compact,
+                    padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 4)),
+                  )
+                : null,
             onSelectionChanged: _busy ? null : (v) => _setMode(v.first),
           ),
           const SizedBox(height: 14),
           Row(children: [
             IconButton.filledTonal(
-              iconSize: 28,
+              iconSize: phone ? 24 : 28,
               onPressed: _busy ? null : () => setState(() => _value.text = _plain(((n ?? 0) - 1).clamp(0, 1000000))),
               icon: const Icon(Icons.remove),
             ),
-            const SizedBox(width: 10),
+            SizedBox(width: phone ? 6 : 10),
             Expanded(
               child: TextField(
                 controller: _value,
                 enabled: !_busy,
-                autofocus: true,
+                autofocus: !phone, // 257차: 휴대폰은 +/− 버튼을 주로 써서 키보드를 바로 띄우지 않음
                 textAlign: TextAlign.center,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
                 onChanged: (_) => setState(() {}),
-                style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
-                decoration: InputDecoration(suffixText: it.unit, border: const OutlineInputBorder()),
+                style: TextStyle(fontSize: phone ? 24 : 28, fontWeight: FontWeight.bold),
+                decoration: InputDecoration(
+                  suffixText: it.unit,
+                  border: const OutlineInputBorder(),
+                  isDense: phone,
+                  contentPadding: phone ? const EdgeInsets.symmetric(horizontal: 8, vertical: 12) : null,
+                ),
               ),
             ),
-            const SizedBox(width: 10),
+            SizedBox(width: phone ? 6 : 10),
             IconButton.filledTonal(
-              iconSize: 28,
+              iconSize: phone ? 24 : 28,
               onPressed: _busy ? null : () => setState(() => _value.text = _plain((n ?? 0) + 1)),
               icon: const Icon(Icons.add),
             ),
@@ -575,7 +601,7 @@ class _StockAdjustDialogState extends State<StockAdjustDialog> {
         TextButton(onPressed: _busy ? null : () => Navigator.pop(context), child: const Text('닫기')),
         FilledButton(
           onPressed: _busy ? null : _save,
-          style: FilledButton.styleFrom(backgroundColor: _navy, minimumSize: const Size(120, 48)),
+          style: FilledButton.styleFrom(backgroundColor: _navy, minimumSize: Size(phone ? 96 : 120, 48)),
           child: _busy
               ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
               : const Text('저장', style: TextStyle(fontWeight: FontWeight.bold)),

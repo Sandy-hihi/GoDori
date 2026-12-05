@@ -200,6 +200,7 @@ class _ExpiryAddDialogState extends State<_ExpiryAddDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
+      scrollable: true, // 257차: 휴대폰에서 키보드가 떠도 칸이 가려지지 않게
       title: const Text('유통기한 추가', style: TextStyle(fontWeight: FontWeight.bold)),
       content: SizedBox(
         width: 420,

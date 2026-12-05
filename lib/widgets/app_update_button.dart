@@ -162,71 +162,7 @@ class _AppUpdateButtonState extends State<AppUpdateButton> {
   }
 }
 
-/// 255차: 재고 앱 — 지금 버전 + [업데이트 확인] 한 줄 (로그인 화면·홈 맨 아래)
-///   새 버전이 있으면 같은 화면의 [AppUpdateButton.panel]이 바로 뜨고, 없으면 '최신 버전이에요'
-///   안드로이드 앱에서만 보임(아이폰 웹은 새로 고침하면 새 버전)
-class AppVersionLine extends StatefulWidget {
-  const AppVersionLine({super.key});
-
-  @override
-  State<AppVersionLine> createState() => _AppVersionLineState();
-}
-
-class _AppVersionLineState extends State<AppVersionLine> {
-  bool _checking = false;
-  String? _msg;
-
-  @override
-  void initState() {
-    super.initState();
-    if (AppUpdateService.supported) AppUpdateService.instance.loadInstalled();
-  }
-
-  Future<void> _check() async {
-    if (_checking) return;
-    setState(() {
-      _checking = true;
-      _msg = null;
-    });
-    final ok = await AppUpdateService.instance.check();
-    if (!mounted) return;
-    setState(() {
-      _checking = false;
-      _msg = !ok
-          ? '확인하지 못했어요. 인터넷 연결을 확인해 주세요.'
-          : AppUpdateService.instance.available.value == null
-              ? '최신 버전이에요.'
-              : '새 버전이 있어요. 위의 [업데이트 설치]를 눌러 주세요.';
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!AppUpdateService.supported) return const SizedBox.shrink();
-    return ValueListenableBuilder<AppVersionInfo?>(
-      valueListenable: AppUpdateService.instance.installed,
-      builder: (context, v, _) => Padding(
-        padding: const EdgeInsets.only(top: 12),
-        child: Column(children: [
-          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Text(
-              v == null ? AppUpdateService.instance.appName : '${AppUpdateService.instance.appName} ${v.name} (${v.code})',
-              style: const TextStyle(fontSize: 12.5, color: Colors.black45),
-            ),
-            TextButton.icon(
-              onPressed: _checking ? null : _check,
-              icon: _checking
-                  ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.refresh, size: 16),
-              label: const Text('업데이트 확인'),
-            ),
-          ]),
-          if (_msg != null) Text(_msg!, style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
-        ]),
-      ),
-    );
-  }
-}
+// 257차: 255차 AppVersionLine(늘 보이는 버전·[업데이트 확인] 줄)은 뺌 — 새 버전이 있을 때만 AppUpdateButton.panel이 뜸, 손으로 확인은 ⋯ 메뉴
 
 /// 255차: 재고 앱 ⋯ 메뉴 '앱 업데이트' — 지금 버전을 보여 주고 바로 확인, 새 버전이 있으면 창 안에서 [업데이트 설치]
 Future<void> showAppUpdateCheckDialog(BuildContext context) async {

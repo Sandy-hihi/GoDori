@@ -368,7 +368,8 @@ class _StockLoginScreenState extends State<StockLoginScreen> {
                           decoration: const InputDecoration(
                             labelText: '아이디',
                             hintText: 'master 또는 내 아이디',
-                            helperText: 'master = 사장님 · 직원은 사장님이 만들어 준 개인 아이디',
+                            helperText: '사장님은 master · 직원은 사장님이 만들어 준 내 아이디',
+                            helperMaxLines: 2, // 257차: 휴대폰에서 끝이 잘리지 않게
                             border: OutlineInputBorder(),
                           ),
                         ),
@@ -381,7 +382,8 @@ class _StockLoginScreenState extends State<StockLoginScreen> {
                           onSubmitted: (_) => _login(),
                           decoration: InputDecoration(
                             labelText: '비밀번호',
-                            helperText: 'master는 처음엔 관리자 웹 비밀번호 · 직원은 사장님이 알려 준 비밀번호',
+                            helperText: '사장님은 처음엔 관리자 웹 비밀번호 · 직원은 사장님이 알려 준 비밀번호',
+                            helperMaxLines: 2, // 257차
                             border: const OutlineInputBorder(),
                             suffixIcon: IconButton(
                               icon: Icon(_show ? Icons.visibility_off_outlined : Icons.visibility_outlined),
@@ -408,9 +410,8 @@ class _StockLoginScreenState extends State<StockLoginScreen> {
                             child: const Text('로그인', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                           ),
                         ),
-                        // 255차: 로그인 화면에서도 새 버전 설치 (새 버전이 있을 때만 보임) + 지금 버전·[업데이트 확인]
+                        // 255차: 로그인 화면에서도 새 버전 설치 (257차: 새 버전이 있을 때만 보임 — 버전 줄은 뺌)
                         const AppUpdateButton.panel(),
-                        const AppVersionLine(),
                       ]),
                     ),
                   ),
@@ -593,6 +594,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
 
           InputDecoration deco(String label) => InputDecoration(labelText: label, border: const OutlineInputBorder());
           return AlertDialog(
+            scrollable: true, // 257차: 휴대폰에서 키보드가 떠도 칸·버튼이 겹치지 않게
             title: Text('${owner ? 'master' : widget.session.user} 비밀번호 바꾸기', style: const TextStyle(fontWeight: FontWeight.bold)),
             content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Text(
@@ -736,7 +738,6 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
         if (parking) _parkingCard(),
         _infoCard(Icons.inventory_2_outlined, '재고관리가 꺼져 있어요',
             '관리자 웹 매장 설정 > 기능 사용에서 재고관리를 켜면 여기서 재고를 셀 수 있어요.'),
-        const AppVersionLine(), // 255차
       ]);
     }
     final items = _items, counts = _counts;
@@ -789,7 +790,6 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
               onTap: () => _openCount(c),
             ),
           ),
-      const AppVersionLine(), // 255차: 맨 아래 지금 버전·[업데이트 확인]
     ]);
   }
 
