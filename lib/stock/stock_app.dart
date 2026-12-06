@@ -15,6 +15,7 @@ import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/stock/owner_parking_screen.dart';
 import 'package:boardpad/stock/owner_push.dart';
+import 'package:boardpad/stock/owner_stock.dart'; // 259차: 사장님 전용 화면
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/app_update_button.dart';
 
@@ -403,8 +404,6 @@ class _StockLoginScreenState extends State<StockLoginScreen> {
                           decoration: const InputDecoration(
                             labelText: '아이디',
                             hintText: 'master 또는 내 아이디',
-                            helperText: '사장님은 master · 직원은 사장님이 만들어 준 내 아이디',
-                            helperMaxLines: 2, // 257차: 휴대폰에서 끝이 잘리지 않게
                             border: OutlineInputBorder(),
                           ),
                         ),
@@ -417,8 +416,6 @@ class _StockLoginScreenState extends State<StockLoginScreen> {
                           onSubmitted: (_) => _login(),
                           decoration: InputDecoration(
                             labelText: '비밀번호',
-                            helperText: '사장님은 처음엔 관리자 웹 비밀번호 · 직원은 사장님이 알려 준 비밀번호',
-                            helperMaxLines: 2, // 257차
                             border: const OutlineInputBorder(),
                             suffixIcon: IconButton(
                               icon: Icon(_show ? Icons.visibility_off_outlined : Icons.visibility_outlined),
@@ -782,10 +779,12 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
     return ListView(padding: const EdgeInsets.all(16), children: [
       const AppUpdateButton.panel(), // 244차: 새 버전이 있을 때만 보임 (안드로이드 앱)
       if (parking) _parkingCard(),
-      _reportCard(), // 239차
+      // 259차: 사장님은 [재고 부족 신고] 대신 요약(부족·받은 신고·유통기한 임박) + 사장님 메뉴
+      if (widget.session.owner) OwnerDashboard(items: items, features: f) else _reportCard(), // 239차
       _boardCard(), // 239차
       if (items.isEmpty)
-        _infoCard(Icons.info_outline, '셀 항목이 아직 없어요', '사장님이 관리자 웹 → 재고관리 → [재고 항목]에서 항목을 만들면 여기에 바로 나와요.')
+        _infoCard(Icons.info_outline, '셀 항목이 아직 없어요',
+            widget.session.owner ? '위 [품목 관리] → [품목 추가]로 만들면 여기에 바로 나와요.' : '사장님이 품목을 만들면 여기에 바로 나와요.')
       else ...[
         for (final c in open) _openCard(c, items.length),
         SizedBox(

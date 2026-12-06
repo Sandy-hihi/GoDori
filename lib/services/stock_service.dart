@@ -311,6 +311,7 @@ class StockService {
     bool active = true,
     String memo = '',
     int? order,
+    bool? alertOn, // 259차: 사장님 재고 앱 품목 관리에서 부족 알림도 같이 (null이면 그대로)
   }) async {
     final data = <String, dynamic>{
       'name': name.trim(),
@@ -320,6 +321,7 @@ class StockService {
       'active': active,
       'memo': memo.trim(),
       'updatedAt': FieldValue.serverTimestamp(),
+      if (alertOn != null) 'alertOn': alertOn,
     };
     if (id == null) {
       data['order'] = order ?? await _nextOrder();
