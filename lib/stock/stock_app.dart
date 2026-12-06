@@ -226,6 +226,41 @@ class StockAuth {
 }
 
 /// 앱 시작: 저장된 로그인이 있으면 바로 홈, 없으면 로그인
+/// 258차: 진행 중인 재고 조사 취소 — 확인 창 → 조사를 지움(센 숫자도 같이 없어짐, 재고 '현재 수량'은 그대로)
+///   직원·사장님 모두 진행 중인 조사만 (끝난 조사는 사장님이 관리자 웹에서 지움 — firestore.rules stock_counts delete)
+///   지웠으면 true
+Future<bool> cancelStockCount(BuildContext context, StockCount c) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('재고 조사 취소', style: TextStyle(fontWeight: FontWeight.bold)),
+      content: Text("'${c.title}'를 취소할까요?\n"
+          '지금까지 센 숫자(${c.counts.length}개)는 지워지고, 현재 재고 수량은 바뀌지 않아요.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('계속 세기')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: _red),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('조사 취소'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true) return false;
+  try {
+    await StockService.deleteCount(c.id);
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('재고 조사를 취소했어요.')));
+    }
+    return true;
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('취소하지 못했어요: $e')));
+    }
+    return false;
+  }
+}
+
 class StockGate extends StatefulWidget {
   const StockGate({super.key});
 
@@ -491,7 +526,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
         ),
       );
 
-  // 239차: 지금 재고 — 매장 패드·관리자 웹과 같은 화면(좁으면 목록 → 누르면 상세·[수량 조정])
+  // 239차: 현재 재고(258차 이름) — 매장 패드·관리자 웹과 같은 화면(좁으면 목록 → 누르면 상세·[수량 조정])
   Widget _boardCard() => Card(
         elevation: 0,
         margin: const EdgeInsets.only(bottom: 16),
@@ -499,12 +534,12 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
         child: ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           leading: const Icon(Icons.inventory_outlined, color: kAdminAccent, size: 30),
-          title: const Text('지금 재고', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-          subtitle: const Text('품목별 수량·입출고 기록, 입고·출고 바로 넣기'),
+          title: const Text('현재 재고', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)), // 258차: 지금 재고 → 현재 재고
+          subtitle: const Text('품목별 수량 확인 · 입고·출고', maxLines: 1, overflow: TextOverflow.ellipsis), // 258차: 한 줄로
           trailing: const Icon(Icons.chevron_right),
           onTap: () => Navigator.of(context).push(MaterialPageRoute(
             builder: (_) => Scaffold(
-              appBar: AppBar(title: const Text('지금 재고', style: TextStyle(fontWeight: FontWeight.bold))),
+              appBar: AppBar(title: const Text('현재 재고', style: TextStyle(fontWeight: FontWeight.bold))),
               body: Padding(
                 padding: const EdgeInsets.all(12),
                 child: StockBoard(by: widget.session.by, source: 'phone'),
@@ -828,6 +863,16 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
                       backgroundColor: Colors.white,
                     ),
                   ),
+                  // 258차: 잘못 시작했거나 그만둘 조사 취소 (센 숫자는 지워지고 재고 수량은 그대로)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => cancelStockCount(context, c),
+                      style: TextButton.styleFrom(foregroundColor: _red, padding: const EdgeInsets.only(top: 6), minimumSize: Size.zero),
+                      icon: const Icon(Icons.close, size: 18),
+                      label: const Text('조사 취소'),
+                    ),
+                  ),
                 ]),
               ),
               const SizedBox(width: 12),
@@ -871,6 +916,11 @@ class _StockCountScreenState extends State<StockCountScreen> {
   List<StockItem>? _items;
   StockCount? _count;
   bool _loaded = false;
+  // 258차: [+] 누를 때마다 '인터넷 연결을 기다리는 중'이 잠깐 떴다 사라지던 것 — 숫자는 휴대폰에 먼저 저장되고
+  //   서버에 올라가는 아주 짧은 동안도 pending이라서. 4초 넘게 못 올라갈 때만(진짜 끊겼을 때) 띄움
+  static const _pendingDelay = Duration(seconds: 4);
+  Timer? _pendingTimer;
+  bool _showPending = false;
   String? _error;
   String _filter = 'all'; // all | todo | low
   String? _category; // null = 전체
@@ -892,12 +942,27 @@ class _StockCountScreenState extends State<StockCountScreen> {
           _count = v;
           _loaded = true;
         });
+        _trackPending(v?.pending ?? false);
       }
     }, onError: fail));
   }
 
+  void _trackPending(bool pending) {
+    if (!pending) {
+      _pendingTimer?.cancel();
+      _pendingTimer = null;
+      if (_showPending) setState(() => _showPending = false);
+      return;
+    }
+    _pendingTimer ??= Timer(_pendingDelay, () {
+      _pendingTimer = null;
+      if (mounted && (_count?.pending ?? false)) setState(() => _showPending = true);
+    });
+  }
+
   @override
   void dispose() {
+    _pendingTimer?.cancel();
     for (final s in _subs) {
       s.cancel();
     }
@@ -978,7 +1043,7 @@ class _StockCountScreenState extends State<StockCountScreen> {
           Text(missing == 0 ? '항목 ${items.length}개를 모두 셌어요.' : '아직 안 센 항목이 $missing개 있어요. 빈칸으로 끝낼까요?',
               style: TextStyle(color: missing == 0 ? Colors.black87 : _red, fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
-          const Text('끝내면 센 숫자가 각 품목의 \'지금 재고\' 수량이 되고, 사장님이 관리자 웹에서 결과를 확인해요. '
+          const Text('끝내면 센 숫자가 각 품목의 \'현재 재고\' 수량이 되고, 사장님이 관리자 웹에서 결과를 확인해요. '
               '끝낸 뒤 고칠 땐 사장님이 다시 열어 줘야 해요.',
               style: TextStyle(color: Colors.black54)),
           const SizedBox(height: 12),
@@ -1022,12 +1087,12 @@ class _StockCountScreenState extends State<StockCountScreen> {
           by: c.counter,
           countId: widget.countId,
         );
-        stockMsg = ' 지금 재고 수량도 바꿨어요.';
+        stockMsg = ' 현재 재고 수량도 바꿨어요.';
       } catch (e) {
-        stockMsg = ' (지금 재고 수량은 못 바꿨어요: $e — 사장님이 관리자 웹에서 고칠 수 있어요)';
+        stockMsg = ' (현재 재고 수량은 못 바꿨어요: $e — 사장님이 관리자 웹에서 고칠 수 있어요)';
       }
     } else if (queued) {
-      stockMsg = ' 지금 재고 수량은 인터넷이 될 때 사장님이 관리자 웹에서 맞춰 주세요.';
+      stockMsg = ' 현재 재고 수량은 인터넷이 될 때 사장님이 관리자 웹에서 맞춰 주세요.';
     }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -1041,7 +1106,19 @@ class _StockCountScreenState extends State<StockCountScreen> {
   Widget build(BuildContext context) {
     final c = _count;
     return Scaffold(
-      appBar: AppBar(title: Text(c?.title ?? '재고 조사', style: const TextStyle(fontWeight: FontWeight.bold))),
+      appBar: AppBar(
+        title: Text(c?.title ?? '재고 조사', style: const TextStyle(fontWeight: FontWeight.bold)),
+        actions: [
+          if (c != null && c.isOpen) // 258차: 조사 취소
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.more_horiz),
+              onSelected: (v) async {
+                if (v == 'cancel' && await cancelStockCount(context, c) && context.mounted) Navigator.of(context).pop();
+              },
+              itemBuilder: (_) => const [PopupMenuItem(value: 'cancel', child: Text('조사 취소', style: TextStyle(color: _red)))],
+            ),
+        ],
+      ),
       body: SafeArea(child: _body()),
       bottomNavigationBar: _bottomBar(),
     );
@@ -1105,18 +1182,45 @@ class _StockCountScreenState extends State<StockCountScreen> {
     return Column(children: [
       if (!c.isOpen)
         _banner(Icons.check_circle, _green, '이 조사는 끝났어요. 숫자를 고치려면 사장님이 관리자 웹에서 [다시 열기]를 눌러야 해요.'),
-      if (c.pending)
+      if (c.pending && _showPending) // 258차: 4초 넘게 못 올라갈 때만
         _banner(Icons.sync, _orange, '인터넷 연결을 기다리는 중 — 입력한 숫자는 휴대폰에 저장돼 있어요.'),
-      SizedBox(
-        height: 52,
-        child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.fromLTRB(12, 10, 12, 4), children: [
-          _filterChip('전체 ${items.length}', _filter == 'all', () => setState(() => _filter = 'all')),
-          _filterChip('안 센 것 $todo', _filter == 'todo', () => setState(() => _filter = 'todo')),
-          _filterChip('부족 $lowCount', _filter == 'low', () => setState(() => _filter = 'low'), color: lowCount > 0 ? _red : null),
+      // 258차: 전체·안 센 것·부족 칩 + 위치 칩 줄 → 버튼 두 개([보기] [위치]), 누르면 고르는 메뉴
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+        child: Row(children: [
+          Expanded(
+            child: _menuButton<String>(
+              icon: Icons.filter_list,
+              label: switch (_filter) {
+                'todo' => '안 센 것 $todo',
+                'low' => '부족 $lowCount',
+                _ => '전체 ${items.length}',
+              },
+              active: _filter != 'all',
+              value: _filter,
+              options: [
+                ('all', '전체 ${items.length}', null),
+                ('todo', '안 센 것 $todo', null),
+                ('low', '부족 $lowCount', lowCount > 0 ? _red : null),
+              ],
+              onSelected: (v) => setState(() => _filter = v),
+            ),
+          ),
           if (categories.length > 1) ...[
             const SizedBox(width: 8),
-            _filterChip('모든 위치', _category == null, () => setState(() => _category = null)),
-            for (final cat in categories) _filterChip(cat, _category == cat, () => setState(() => _category = cat)),
+            Expanded(
+              child: _menuButton<String>(
+                icon: Icons.place_outlined,
+                label: _category ?? '모든 위치',
+                active: _category != null,
+                value: _category ?? '',
+                options: [
+                  ('', '모든 위치', null),
+                  for (final cat in categories) (cat, cat, null),
+                ],
+                onSelected: (v) => setState(() => _category = v.isEmpty ? null : v),
+              ),
+            ),
           ],
         ]),
       ),
@@ -1149,14 +1253,48 @@ class _StockCountScreenState extends State<StockCountScreen> {
         ]),
       );
 
-  Widget _filterChip(String label, bool selected, VoidCallback onTap, {Color? color}) => Padding(
-        padding: const EdgeInsets.only(right: 6),
-        child: ChoiceChip(
-          label: Text(label, style: TextStyle(color: selected ? Colors.white : color, fontWeight: FontWeight.w600)),
-          selected: selected,
-          showCheckmark: false,
-          selectedColor: kAdminAccent,
-          onSelected: (_) => onTap(),
+  // 258차: 누르면 메뉴가 뜨는 버튼 (보기·위치) — 고른 것에 체크, 기본값이 아니면 바탕 연한 파랑
+  Widget _menuButton<T>({
+    required IconData icon,
+    required String label,
+    required bool active,
+    required T value,
+    required List<(T, String, Color?)> options,
+    required ValueChanged<T> onSelected,
+  }) =>
+      PopupMenuButton<T>(
+        initialValue: value,
+        onSelected: onSelected,
+        itemBuilder: (_) => [
+          for (final o in options)
+            PopupMenuItem<T>(
+              value: o.$1,
+              child: Row(children: [
+                Icon(Icons.check, size: 18, color: o.$1 == value ? kAdminAccent : Colors.transparent),
+                const SizedBox(width: 8),
+                Text(o.$2, style: TextStyle(color: o.$3, fontWeight: o.$1 == value ? FontWeight.bold : FontWeight.normal)),
+              ]),
+            ),
+        ],
+        child: Container(
+          height: 46,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: active ? const Color(0xFFE8EDF4) : Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: active ? kAdminAccent : const Color(0xFFDDE2E8)),
+          ),
+          child: Row(children: [
+            Icon(icon, size: 20, color: kAdminAccent),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15, color: kAdminAccent)),
+            ),
+            const Icon(Icons.arrow_drop_down, color: kAdminAccent),
+          ]),
         ),
       );
 

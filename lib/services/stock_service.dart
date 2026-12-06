@@ -437,6 +437,6 @@ class StockService {
         'updatedAt': FieldValue.serverTimestamp(),
       });
 
-  /// (사장님) 조사 지우기
+  /// 조사 지우기 — 사장님(끝난 조사도), 258차부터 진행 중인 조사는 직원도(조사 취소)
   static Future<void> deleteCount(String countId) => _counts.doc(countId).delete();
 }

@@ -40,7 +40,7 @@ class _StockPadPanelState extends State<StockPadPanel> {
               Row(children: [
                 SegmentedButton<String>(
                   segments: [
-                    const ButtonSegment(value: 'stock', icon: Icon(Icons.inventory_2_outlined), label: Text('재고', style: TextStyle(fontSize: 16))),
+                    const ButtonSegment(value: 'stock', icon: Icon(Icons.inventory_2_outlined), label: Text('현재 재고', style: TextStyle(fontSize: 16))), // 258차: 재고 앱·관리자 웹과 같은 이름
                     ButtonSegment(
                       value: 'expiry',
                       icon: Icon(Icons.event_outlined, color: soon > 0 ? _red : null),

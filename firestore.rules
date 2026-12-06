@@ -179,7 +179,8 @@ service cloud.firestore {
         allow read: if stockUser();
         allow create: if stockUser() && stockCountOk();
         allow update: if stockUser() && stockCountOk() && (resource.data.status == 'open' || isAdmin());
-        allow delete: if isAdmin();
+        // 258차: 진행 중인 조사는 재고 앱 직원도 취소(지우기) — 끝난 조사는 사장님만
+        allow delete: if isAdmin() || (stockUser() && resource.data.status == 'open');
       }
       // 239차: 품목마다 입출고 기록(토스 재고관리처럼 품목 상세 표) — 서버만 씀
       match /stock_items/{itemId}/history/{hid} {

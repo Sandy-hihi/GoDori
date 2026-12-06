@@ -38,7 +38,7 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
   List<StockItem>? _items;
   List<StockCount>? _counts;
   String? _error;
-  int _tab = 2; // 0 조사 결과, 1 재고 항목, 2 지금 재고(239차 — 처음 화면), 3 신고·유통기한(239차), 4 기록(239차)
+  int _tab = 2; // 0 조사 결과, 1 재고 항목, 2 현재 재고(239차 — 처음 화면, 258차 이름 바꿈), 3 신고·유통기한(239차), 4 기록(239차)
   String? _selectedId; // 고른 조사 (없으면 가장 최근)
   String _filter = 'all'; // all | low | empty
 
@@ -118,7 +118,7 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
           alignment: Alignment.centerLeft,
           child: AdminTabs(
             tabs: [
-              AdminTab(Icons.inventory_outlined, '지금 재고', count: _lowCount, alert: (_lowCount ?? 0) > 0),
+              AdminTab(Icons.inventory_outlined, '현재 재고', count: _lowCount, alert: (_lowCount ?? 0) > 0),
               AdminTab(Icons.receipt_long_outlined, '조사 결과', count: _counts?.length),
               AdminTab(Icons.inventory_2_outlined, '재고 항목', count: _items?.length),
               const AdminTab(Icons.report_outlined, '신고·유통기한'),

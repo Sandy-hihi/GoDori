@@ -65,17 +65,38 @@ class _StockBoardState extends State<StockBoard> {
 
   Widget _list(List<StockItem> all, List<StockItem> list, bool wide) {
     final cats = {for (final e in all) e.categoryLabel}.toList()..sort();
-    Widget sortChip(String key, String label) => Padding(
-          padding: const EdgeInsets.only(right: 6),
-          child: ChoiceChip(
-            label: Text(label),
-            selected: _sort == key,
-            selectedColor: _navy,
-            labelStyle: TextStyle(color: _sort == key ? Colors.white : Colors.black87, fontWeight: FontWeight.w600),
-            showCheckmark: false,
-            onSelected: (_) => setState(() => _sort = key),
+    // 258차: 기본 순서·재고 적은 순·많은 순·부족만 칩 4개 → [정렬] 버튼 하나, 누르면 고르는 메뉴 (카테고리 옆 한 줄)
+    const sorts = {'order': '기본 순서', 'low': '재고 적은 순', 'high': '재고 많은 순', 'short': '부족한 것만'};
+    final sortButton = PopupMenuButton<String>(
+      tooltip: '정렬 방식',
+      initialValue: _sort,
+      onSelected: (v) => setState(() => _sort = v),
+      itemBuilder: (_) => [
+        for (final e in sorts.entries)
+          PopupMenuItem(
+            value: e.key,
+            child: Row(children: [
+              Icon(Icons.check, size: 18, color: _sort == e.key ? _navy : Colors.transparent),
+              const SizedBox(width: 8),
+              Text(e.value, style: TextStyle(fontWeight: _sort == e.key ? FontWeight.bold : FontWeight.normal)),
+            ]),
           ),
-        );
+      ],
+      child: Container(
+        height: 48,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: _sort == 'order' ? Colors.white : const Color(0xFFE8EDF4),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.sort, size: 20, color: _navy),
+          const SizedBox(width: 6),
+          Text(sorts[_sort] ?? '정렬', style: const TextStyle(fontWeight: FontWeight.w600, color: _navy)),
+          const Icon(Icons.arrow_drop_down, color: _navy),
+        ]),
+      ),
+    );
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       TextField(
         controller: _search,
@@ -90,31 +111,29 @@ class _StockBoardState extends State<StockBoard> {
         ),
       ),
       const SizedBox(height: 8),
-      DropdownButtonFormField<String>(
-        initialValue: _category,
-        isDense: true,
-        decoration: InputDecoration(
-          isDense: true,
-          filled: true,
-          fillColor: Colors.white,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+      Row(children: [
+        Expanded(
+          child: DropdownButtonFormField<String>(
+            initialValue: _category,
+            isDense: true,
+            isExpanded: true,
+            decoration: InputDecoration(
+              isDense: true,
+              filled: true,
+              fillColor: Colors.white,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+            ),
+            items: [
+              const DropdownMenuItem(value: '', child: Text('전체 카테고리', overflow: TextOverflow.ellipsis)),
+              for (final c in cats) DropdownMenuItem(value: c, child: Text(c, overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (v) => setState(() => _category = v ?? ''),
+          ),
         ),
-        items: [
-          const DropdownMenuItem(value: '', child: Text('전체 카테고리')),
-          for (final c in cats) DropdownMenuItem(value: c, child: Text(c)),
-        ],
-        onChanged: (v) => setState(() => _category = v ?? ''),
-      ),
-      const SizedBox(height: 8),
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(children: [
-          sortChip('order', '기본 순서'),
-          sortChip('low', '재고 적은 순'),
-          sortChip('high', '재고 많은 순'),
-          sortChip('short', '부족만'),
-        ]),
-      ),
+        const SizedBox(width: 8),
+        sortButton,
+      ]),
       const SizedBox(height: 8),
       Expanded(
         child: list.isEmpty
