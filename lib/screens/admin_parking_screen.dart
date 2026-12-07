@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/file_download.dart';
+import 'package:boardpad/services/parked_car_service.dart';
 import 'package:boardpad/services/parking_service.dart';
 import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/store_scope.dart';
@@ -17,6 +18,8 @@ import 'package:boardpad/widgets/parked_cars_panel.dart';
 /// - 답은 사장님으로 로그인한 휴대폰 앱(고도리 재고)에 알림으로 감 — 이 화면은 목록만 바뀜(소리·알림 줄 없음, 사용자 결정 233차)
 /// - 기록: 기간을 골라 CSV 내려받기
 /// 운영자 허용 && 사장님 사용(StoreFeatures.parkingOn)일 때만 사이드바에 보임
+/// 272차 화면 정리: 위 요약 한 줄(주차 중·남은 자리·오늘 들어온 차·오늘 확인 요청) → 왼쪽 넓게 '주차 현황'(칸 그림·차 카드),
+///   오른쪽 '자리 확인 요청'·'최근 확인 요청'. CSV는 머리의 [기록 내려받기] 창으로
 /// 270차: '주차 중인 차' 칸(ParkedCarsPanel) — 차량 번호·방·인원 기록, 칸 수는 매장 설정
 /// 241차: 화면 모양 개선 — 공통 머리(admin_page.dart), 오늘 요약 4칸, 넓으면 왼쪽 요청·내려받기 / 오른쪽 최근 요청, 결과에 아이콘·색
 class AdminParkingScreen extends StatefulWidget {
@@ -31,6 +34,9 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
   final List<StreamSubscription> _subs = [];
   bool? _on; // null = 아직 모름
   List<ParkingRequest>? _recent;
+  List<ParkedCar>? _cars; // 272차: 요약 줄과 '주차 현황'이 같은 구독을 씀
+  bool _carsError = false;
+  int _spaces = 0;
   bool _sending = false;
   Timer? _tick; // 'n분 전'·응답 없음 표시를 1분마다 다시 그림
 
@@ -40,7 +46,7 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
   bool _downloading = false;
 
   // 245차: 최근 요청 페이지 (최근 30건을 한 페이지 [_perPage]건씩 — 더 읽지 않음)
-  static const _perPage = 8;
+  static const _perPage = 6;
   int _page = 0;
 
   @override
@@ -62,6 +68,14 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
   void _startData() {
     if (_dataStarted) return;
     _dataStarted = true;
+    _subs.add(ParkedCarService.watchRecent().listen((list) {
+      if (mounted) setState(() => _cars = list);
+    }, onError: (e) {
+      if (mounted) setState(() => _carsError = true);
+    }));
+    _subs.add(ParkedCarService.watchSpaces().listen((n) {
+      if (mounted) setState(() => _spaces = n);
+    }, onError: (_) {}));
     _subs.add(ParkingService.watchRecent(limit: 30).listen((list) {
       if (mounted) setState(() => _recent = list);
     }, onError: (e) {
@@ -269,35 +283,75 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
       _ => r.expired(now) ? (kAdminMuted, Icons.timer_off_outlined) : (kAdminWarn, Icons.hourglass_top_rounded),
     };
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 260),
+      constraints: const BoxConstraints(maxWidth: 140), // 272차: 오른쪽 좁은 칸에서도 메모가 보이게
       child: AdminBadge(r.result(now), color: color, icon: icon),
     );
   }
 
-  /// 241차: 오늘 요약 (최근 30건 안에서 — 따로 읽지 않음)
-  Widget _todayStats() {
-    final list = _recent ?? const <ParkingRequest>[];
+  /// 272차: 위 요약 한 줄 — 주차 차량(같은 구독) + 확인 요청(최근 30건 안에서, 따로 읽지 않음)
+  Widget _topStats() {
     final now = DateTime.now();
     final today = kstDayStart(now);
-    final t = list.where((r) => r.requestedAt != null && !r.requestedAt!.isBefore(today)).toList();
-    final yes = t.where((r) => r.status == 'answered' && r.answer == 'yes').length;
-    final no = t.where((r) => r.status == 'answered' && r.answer == 'no').length;
-    final none = t.where((r) => r.expired(now)).length;
+    final cars = _cars ?? const <ParkedCar>[];
+    final parked = cars.where((c) => c.parked(now)).length;
+    final inToday = cars.where((c) => c.inAt != null && !c.inAt!.isBefore(today)).length;
+    final full = _spaces > 0 && parked >= _spaces;
+    final reqs = (_recent ?? const <ParkingRequest>[])
+        .where((r) => r.requestedAt != null && !r.requestedAt!.isBefore(today))
+        .toList();
+    final yes = reqs.where((r) => r.status == 'answered' && r.answer == 'yes').length;
+    final no = reqs.where((r) => r.status == 'answered' && r.answer == 'no').length;
+    final none = reqs.where((r) => r.expired(now)).length;
     return AdminStatRow(stats: [
-      AdminStat(icon: Icons.today_rounded, label: '오늘 요청', value: '${t.length}건'),
-      AdminStat(icon: Icons.check_circle_rounded, label: '자리 있음', value: '$yes건', color: kAdminOk),
-      AdminStat(icon: Icons.block_rounded, label: '자리 없음', value: '$no건', color: kAdminDanger),
-      AdminStat(icon: Icons.timer_off_outlined, label: '응답 없음', value: '$none건', color: kAdminMuted),
+      AdminStat(
+        icon: Icons.directions_car_rounded,
+        label: '지금 주차 중',
+        value: _cars == null ? '…' : (_spaces > 0 ? '$parked / $_spaces칸' : '$parked대'),
+        color: full ? kAdminDanger : kAdminAccent,
+        note: _spaces > 0 ? null : '칸 수는 매장 설정에서',
+      ),
+      AdminStat(
+        icon: full ? Icons.block_rounded : Icons.local_parking_rounded,
+        label: '남은 자리',
+        value: _spaces == 0 ? '-' : (full ? '만차' : '${_spaces - parked}칸'),
+        color: full ? kAdminDanger : kAdminOk,
+      ),
+      AdminStat(icon: Icons.login_rounded, label: '오늘 들어온 차', value: '$inToday대', color: kAdminInfo),
+      AdminStat(
+        icon: Icons.help_outline_rounded,
+        label: '오늘 자리 확인 요청',
+        value: '${reqs.length}건',
+        color: kAdminWarn,
+        note: reqs.isEmpty ? null : '있음 $yes · 없음 $no${none > 0 ? ' · 응답 없음 $none' : ''}',
+      ),
     ]);
   }
+
+  /// 272차: 주차 현황 (칸 그림 + 차 카드) — 매장용 패드 [주차] 탭과 같은 그림
+  Widget _carsCard() => AdminPanel(
+        icon: Icons.directions_car_rounded,
+        title: '주차 현황',
+        subtitle: '우리 매장 자리에 주차한 손님 차예요. 매장용 패드 [주차] 탭에서도 같이 보고 고칠 수 있어요.',
+        trailing: FilledButton.icon(
+          onPressed: () => showParkedCarForm(context, by: 'web'),
+          style: FilledButton.styleFrom(
+            backgroundColor: kAdminAccent,
+            minimumSize: const Size(0, 44),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          icon: const Icon(Icons.add_rounded),
+          label: const Text('차 등록', style: TextStyle(fontWeight: FontWeight.bold)),
+        ),
+        child: ParkedCarsView(cars: _cars, spaces: _spaces, error: _carsError, by: 'web', showHeader: false),
+      );
 
   Widget _recentCard() {
     final list = _recent;
     final now = DateTime.now();
     return AdminPanel(
       icon: Icons.history_rounded,
-      title: '최근 요청',
-      subtitle: '최근 30건이에요. 답이 오면 바로 바뀌어요. 더 지난 기록은 CSV로 받아 보세요.',
+      title: '최근 확인 요청',
+      subtitle: '최근 30건 · 답이 오면 바로 바뀌어요. 지난 기록은 위 [기록 내려받기]로.',
       child: list == null
           ? const Padding(padding: EdgeInsets.all(20), child: Center(child: CircularProgressIndicator()))
           : list.isEmpty
@@ -394,50 +448,69 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
     );
   }
 
-  /// 270차: 주차 중인 차 (차량 번호·방·인원) — 매장용 패드 [주차] 탭과 같은 칸
-  Widget _carsCard() => const AdminPanel(
-        icon: Icons.directions_car_rounded,
-        title: '주차 중인 차',
-        subtitle: '우리 매장 자리에 주차한 손님 차를 적어 두세요. 매장용 패드 [주차] 탭에서도 같이 보고 고칠 수 있어요.',
-        child: ParkedCarsPanel(by: 'web'),
-      );
+  /// 272차: CSV 내려받기 — 머리의 [기록 내려받기] 버튼 창 (예전엔 큰 카드)
+  Future<void> _openCsv() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
+        final (from, to) = _range;
+        final last = to.subtract(const Duration(milliseconds: 1));
+        String day(DateTime t) => csvDateTime(t).substring(0, 10);
+        Future<void> pick(String key) async {
+          if (key == 'custom') {
+            await _pickRange();
+          } else {
+            setState(() => _preset = key);
+          }
+          setD(() {});
+        }
 
-  Widget _csvCard() {
-    final (from, to) = _range;
-    final last = to.subtract(const Duration(milliseconds: 1));
-    String day(DateTime t) => csvDateTime(t).substring(0, 10);
-    Widget chip(String key, String label) => ChoiceChip(
-          label: Text(label),
-          selected: _preset == key,
-          selectedColor: kAdminAccentSoft,
-          onSelected: (_) => key == 'custom' ? _pickRange() : setState(() => _preset = key),
-        );
-    return AdminPanel(
-      icon: Icons.download_rounded,
-      title: '기록 내려받기 (CSV)',
-      subtitle: '주차 자리 확인 요청 기록이에요. 엑셀·구글 시트에서 열 수 있어요. (차량 번호는 개인정보라 넣지 않아요)',
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          chip('today', '오늘'),
-          chip('7d', '최근 7일'),
-          chip('30d', '최근 30일'),
-          chip('custom', _preset == 'custom' && _custom != null ? '${day(from)} ~ ${day(last)}' : '기간 고르기'),
-        ]),
-        const SizedBox(height: 14),
-        Row(children: [
-          const Icon(Icons.date_range_rounded, size: 18, color: kAdminMuted),
-          const SizedBox(width: 6),
-          Expanded(child: Text('${day(from)} ~ ${day(last)}', style: const TextStyle(color: kAdminMuted))),
-          FilledButton.icon(
-            onPressed: _downloading ? null : _download,
-            style: FilledButton.styleFrom(backgroundColor: kAdminAccent, minimumSize: const Size(160, 46)),
-            icon: _downloading
-                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : const Icon(Icons.download_rounded),
-            label: const Text('CSV 내려받기'),
+        Widget chip(String key, String label) => ChoiceChip(
+              label: Text(label),
+              selected: _preset == key,
+              selectedColor: kAdminAccentSoft,
+              onSelected: (_) => pick(key),
+            );
+        return AlertDialog(
+          title: const Text('확인 요청 기록 내려받기', style: TextStyle(fontWeight: FontWeight.bold)),
+          content: SizedBox(
+            width: 440,
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('엑셀·구글 시트에서 열 수 있는 CSV예요. 요청 시각·메모·결과·답한 시각·걸린 시간이 들어가요. '
+                  '차량 번호는 개인정보라 넣지 않아요.',
+                  style: TextStyle(color: kAdminMuted, fontSize: 13, height: 1.45)),
+              const SizedBox(height: 16),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                chip('today', '오늘'),
+                chip('7d', '최근 7일'),
+                chip('30d', '최근 30일'),
+                chip('custom', _preset == 'custom' && _custom != null ? '${day(from)} ~ ${day(last)}' : '기간 고르기'),
+              ]),
+              const SizedBox(height: 12),
+              Row(children: [
+                const Icon(Icons.date_range_rounded, size: 18, color: kAdminMuted),
+                const SizedBox(width: 6),
+                Text('${day(from)} ~ ${day(last)}', style: const TextStyle(color: kAdminMuted)),
+              ]),
+            ]),
           ),
-        ]),
-      ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('닫기')),
+            FilledButton.icon(
+              onPressed: _downloading
+                  ? null
+                  : () async {
+                      setD(() {});
+                      await _download();
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
+              style: FilledButton.styleFrom(backgroundColor: kAdminAccent),
+              icon: const Icon(Icons.download_rounded),
+              label: const Text('CSV 내려받기'),
+            ),
+          ],
+        );
+      }),
     );
   }
 
@@ -459,10 +532,19 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const AdminPageHeader(
+                      AdminPageHeader(
                         icon: Icons.local_parking_rounded,
                         title: '주차 관리',
-                        subtitle: '우리 매장 자리에 주차한 차를 기록하고, 알바에게 주차 자리가 있는지 물어봐요. 답은 사장님으로 로그인한 휴대폰 앱(고도리 재고)에 알림으로 와요.',
+                        subtitle: '주차한 손님 차를 기록하고, 알바에게 주차 자리가 있는지 물어봐요.',
+                        actions: [
+                          if (_on == true)
+                            OutlinedButton.icon(
+                              onPressed: _downloading ? null : _openCsv,
+                              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
+                              icon: const Icon(Icons.download_rounded, size: 18),
+                              label: const Text('기록 내려받기'),
+                            ),
+                        ],
                       ),
                       const SizedBox(height: 22),
                       if (_on == null)
@@ -474,18 +556,17 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
                           message: '신청한 매장은 매장 설정 > 기능 사용에서 켤 수 있어요. 아직 신청하지 않았다면 고도리 운영자에게 신청해 주세요.',
                         )
                       else ...[
-                        _todayStats(),
+                        _topStats(),
                         if (wide)
                           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Expanded(flex: 5, child: Column(children: [_carsCard(), _requestCard(), _csvCard()])),
+                            Expanded(flex: 3, child: _carsCard()),
                             const SizedBox(width: 16),
-                            Expanded(flex: 6, child: _recentCard()),
+                            Expanded(flex: 2, child: Column(children: [_requestCard(), _recentCard()])),
                           ])
                         else ...[
                           _carsCard(),
                           _requestCard(),
                           _recentCard(),
-                          _csvCard(),
                         ],
                       ],
                     ],

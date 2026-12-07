@@ -73,8 +73,12 @@ class CompanionSettings {
   }
 
   /// 관리자 웹: 도구 게임들이 매장에 있는지 BGG 번호로만 찾음 (문서 몇 개만 읽음)
+  /// 273차: 매장 게임의 geekId는 숫자로도 글자로도 저장돼 있음(정액권 앱 연동 p6-sync는 글자 '41114')
+  ///   → 둘 다 찾음 (예전엔 숫자로만 찾아서 게임이 있어도 '매장 게임 목록에 없음'으로 보였음)
   static Future<Set<int>> adminPresentGeekIds() async {
-    final ids = {for (final t in companionTools) ...t.geekIds}.toList();
+    final ids = <Object>[
+      for (final g in {for (final t in companionTools) ...t.geekIds}) ...[g, '$g'],
+    ];
     final found = <int>{};
     // whereIn은 한 번에 30개까지
     for (var i = 0; i < ids.length; i += 30) {

@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:boardpad/services/parked_car_service.dart';
+import 'package:boardpad/widgets/parked_cars_panel.dart';
 
 void main() {
   final at = DateTime.utc(2026, 12, 7, 6, 0); // 한국 15:00
@@ -75,5 +76,19 @@ void main() {
     final out = car({'plate': '1234', 'out': true, 'outAt': Timestamp.fromDate(soon), 'expireAt': Timestamp.fromDate(soon.add(const Duration(days: 7)))});
     expect(out.leftAt(after)!.isAtSameMomentAs(soon), isTrue);
     expect(out.gone(after), isTrue);
+  });
+
+  test('272차 주차 시간 글자 · 주차 중 정렬', () {
+    final t0 = DateTime(2026, 12, 7, 15);
+    expect(parkedDuration(null, t0), '방금');
+    expect(parkedDuration(t0, t0.add(const Duration(seconds: 59))), '방금');
+    expect(parkedDuration(t0, t0.add(const Duration(minutes: 25))), '25분');
+    expect(parkedDuration(t0, t0.add(const Duration(hours: 2))), '2시간');
+    expect(parkedDuration(t0, t0.add(const Duration(hours: 2, minutes: 10))), '2시간 10분');
+    expect(parkedDuration(t0, t0.add(const Duration(days: 1, hours: 3))), '1일 3시간');
+    final a = ParkedCar.fromMap('a', {'plate': 'A1', 'inAt': Timestamp.fromDate(t0.add(const Duration(minutes: 30)))});
+    final b = ParkedCar.fromMap('b', {'plate': 'B1', 'inAt': Timestamp.fromDate(t0)});
+    final gone = ParkedCar.fromMap('c', {'plate': 'C1', 'out': true, 'inAt': Timestamp.fromDate(t0)});
+    expect(parkedNow([a, gone, b], t0.add(const Duration(hours: 1))).map((c) => c.id).toList(), ['b', 'a']);
   });
 }
