@@ -709,6 +709,18 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       await data.patchConfig(storeId, { roomBills: next });
       cfg.roomBills = next;
     }
+    // 271차 주차: 포스 테이블이 빈 방(퇴실) → 그 방 차 10분 뒤 자동 출차. 다시 열린 방 → 포스로 건 자동 출차 취소
+    //   주차 기록이 실패해도 포스 계산서 처리는 그대로(로그만)
+    let parkedLeft = 0;
+    try {
+      const nowMs = Date.parse(nowIso);
+      const left = rooms.filter((x) => changes[x] === null);
+      const back = rooms.filter((x) => changes[x] && !prev.some((p) => Number(p.room) === Number(x)));
+      if (left.length && data.markParkedLeft) parkedLeft = await data.markParkedLeft(storeId, left, nowMs, 'pos');
+      if (back.length && data.cancelParkedLeft) await data.cancelParkedLeft(storeId, back, nowMs);
+    } catch (e) {
+      console.error('[주차] 퇴실 자동 출차 표시 실패', storeId, e && e.message);
+    }
     // 125차: 포스 테이블이 빈 방 — 결제 대기에 주문 문서가 없는 주문(관리자 패드에서 지움 등)이 남아 있으면 빼기
     //   (주문 문서가 없으면 포스 결제·취소 신호가 와도 찾을 수 없어 방이 영영 '결제 대기'로 남음)
     let pruned = 0;
@@ -721,7 +733,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         console.error('[토스] 지워진 주문 정리 실패', storeId, r, e);
       }
     }
-    return { ok: true, rooms: rooms.length, pruned };
+    return { ok: true, rooms: rooms.length, pruned, parkedLeft };
   }
 
   async function pluginHello(body, ctx) {
@@ -899,6 +911,12 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         }
       } catch (e) {
         console.warn('[토스] 방 비우기 — 포스 계산서 기억 지우기 실패', user.store, room, e && e.message);
+      }
+      // 271차 주차: 방 비우기 = 퇴실 → 그 방 차 10분 뒤 자동 출차 (실패해도 방 비우기는 그대로)
+      try {
+        if (data.markParkedLeft) await data.markParkedLeft(user.store, [room], now(), 'clear');
+      } catch (e) {
+        console.error('[주차] 방 비우기 자동 출차 표시 실패', user.store, room, e && e.message);
       }
       console.log(`[토스] 관리자 방 비우기 ${user.store} ${room}번 방 — 결제 대기 ${r.open.length}건(${r.open.join(', ')}) · 진행 중 주문 완료 ${r.orders}건 · 호출 확인 ${r.calls}건`);
       return { ok: true, cleared: r.open.length, orders: r.orders, calls: r.calls };

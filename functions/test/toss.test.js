@@ -1056,3 +1056,46 @@ test('216차: 같은 가맹점이 두 매장에 연결 — 플러그인은 토�
   assert.deepEqual(p.body.orders.map((o) => o.orderId), ['a']);
 });
 
+
+test('271차 주차: 포스 테이블이 비면(퇴실) 그 방 차 10분 뒤 자동 출차 · 다시 열리면 취소 · 방 비우기도 퇴실', async () => {
+  const { call, data, ev, now, tick } = await pluginSetup({ orders: {} });
+  const before = now() - 60 * 60 * 1000;
+  data.parked.set('platform6/c1', { room: 2, out: false, inAtMs: before });
+  data.parked.set('platform6/c2', { room: 3, out: false, inAtMs: before });
+  data.parked.set('platform6/c3', { room: 2, out: true, inAtMs: before }); // 이미 출차
+  data.parked.set('test1/c4', { room: 2, out: false, inAtMs: before }); // 다른 매장
+  const b2 = { tableId: 2, tableTitle: '기본홀02', posOrderId: '20', total: 7500, paid: 0, unpaid: 7500 };
+  const b3 = { tableId: 3, tableTitle: '기본홀03', posOrderId: '30', total: 3500, paid: 0, unpaid: 3500 };
+  await ev({ kind: 'bills', bills: [b2, b3] });
+  assert.equal(data.parked.get('platform6/c1').autoOutAtMs, undefined);
+  // 2번 방 결제 끝 → 2번 방 차만
+  const r = (await ev({ kind: 'bills', bills: [b3] })).body;
+  assert.equal(r.parkedLeft, 1);
+  const c1 = data.parked.get('platform6/c1');
+  assert.equal(c1.autoOutBy, 'pos');
+  assert.equal(c1.autoOutAtMs, now() + 10 * 60 * 1000);
+  assert.equal(data.parked.get('platform6/c2').autoOutAtMs, undefined);
+  assert.equal(data.parked.get('platform6/c3').autoOutAtMs, undefined);
+  assert.equal(data.parked.get('test1/c4').autoOutAtMs, undefined);
+  // 1분 뒤 2번 테이블이 다시 열림(신호가 잠깐 비었음) → 취소
+  tick(60 * 1000);
+  await ev({ kind: 'bills', bills: [b2, b3] });
+  assert.equal(data.parked.get('platform6/c1').autoOutAtMs, undefined);
+  // 다시 퇴실 → 5분 뒤 다음 손님이 같은 방에 앉음 → 앞 차는 그대로 자동 출차
+  await ev({ kind: 'bills', bills: [b3] });
+  const at2 = data.parked.get('platform6/c1').autoOutAtMs;
+  assert.ok(at2);
+  tick(5 * 60 * 1000);
+  await ev({ kind: 'bills', bills: [b2, b3] });
+  assert.equal(data.parked.get('platform6/c1').autoOutAtMs, at2);
+  // 관리자 방 비우기(3번) → 'clear'로 걸림, 포스에 아직 열려 다시 보여도 취소 안 함
+  assert.equal((await call('POST', '/api/toss/room-clear', { token: 'admin', body: { room: 3 } })).status, 200);
+  assert.equal(data.parked.get('platform6/c2').autoOutBy, 'clear');
+  await ev({ kind: 'bills', bills: [b2, b3] });
+  assert.equal(data.parked.get('platform6/c2').autoOutBy, 'clear');
+  // 퇴실 뒤에 등록한 차는 안 걸림
+  data.parked.set('platform6/c5', { room: 2, out: false, inAtMs: now() + 60 * 1000 });
+  await ev({ kind: 'bills', bills: [b3] });
+  assert.equal(data.parked.get('platform6/c5').autoOutAtMs, undefined);
+  assert.ok(data.parked.get('platform6/c1').autoOutAtMs);
+});

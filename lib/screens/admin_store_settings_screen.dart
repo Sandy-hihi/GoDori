@@ -8,6 +8,7 @@ import 'package:boardpad/services/app_update_service.dart' show outdatedRooms;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:boardpad/services/order_flow_service.dart';
 import 'package:boardpad/services/pad_device_service.dart';
+import 'package:boardpad/services/parked_car_service.dart';
 import 'package:boardpad/services/room_settings_service.dart';
 import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/store_info_service.dart';
@@ -56,6 +57,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
   late final Stream<StoreFeatures> _helpFeatureStream = StoreFeaturesService.watch(); // 도움말 칸용(구독 따로)
   late final Stream<String> _phoneStream = StoreInfoService.watchPhone(); // 120차: 요약 칸용
   late final Stream<bool> _deviceStream = PadDeviceService.watchAutoLaunch(); // 142차: 요약 칸용
+  late final Stream<StoreFeatures> _parkingFeatureStream = StoreFeaturesService.watch(); // 270차: 주차 칸 수 카드(허용된 매장만)
   late final List<_Section> _sections = [
     _Section('room', _roomKey, Icons.meeting_room_outlined, '방 개수'),
     _Section('roomNames', _roomNamesKey, Icons.badge_outlined, '방 이름'),
@@ -268,6 +270,13 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
           const SizedBox(height: 24),
           StoreFeaturesCard(key: _featuresKey), // 59차: 패드 관리자 대시보드 켜기·끄기, 토스 POS 연동 상태
           const SizedBox(height: 24),
+          // 270차: 주차 칸 수 — 운영자가 주차 관리를 허용한 매장만 보임
+          StreamBuilder<StoreFeatures>(
+            stream: _parkingFeatureStream,
+            builder: (context, snap) => (snap.data?.parking ?? false)
+                ? const Padding(padding: EdgeInsets.only(bottom: 24), child: _ParkingSpacesCard())
+                : const SizedBox.shrink(),
+          ),
           _PhoneCard(key: _phoneKey), // 120차: 손님 패드에 보이는 매장 전화번호
           const SizedBox(height: 24),
           _PadDeviceCard(key: _deviceKey), // 142차: 태블릿이 켜지면 고도리 자동 실행
@@ -1251,6 +1260,112 @@ class _PhoneCardState extends State<_PhoneCard> {
               padding: const EdgeInsets.only(top: 12),
               child: Text(_error!, style: const TextStyle(color: Colors.redAccent, fontWeight: FontWeight.w600)),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 270차 주차 칸 수 카드 — settings/parking.spaces (0 = 정하지 않음).
+/// 주차 관리 화면·매장용 패드 [주차] 탭의 '주차 중 n / 칸 수'에 씀
+class _ParkingSpacesCard extends StatefulWidget {
+  const _ParkingSpacesCard();
+
+  @override
+  State<_ParkingSpacesCard> createState() => _ParkingSpacesCardState();
+}
+
+class _ParkingSpacesCardState extends State<_ParkingSpacesCard> {
+  int? _saved;
+  int _value = 0;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    ParkedCarService.loadSpaces().then((n) {
+      if (mounted) {
+        setState(() {
+          _saved = n;
+          _value = n;
+        });
+      }
+    });
+  }
+
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    try {
+      await ParkedCarService.saveSpaces(_value);
+      if (!mounted) return;
+      setState(() => _saved = _value);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(_value == 0 ? '주차 칸 수를 정하지 않음으로 저장했어요.' : '저장했어요. 주차 칸은 $_value칸이에요.'),
+      ));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('저장하지 못했어요. Firestore 규칙(배포.bat 5번)을 확인해 주세요. ($e)')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Widget _step(IconData icon, VoidCallback? onPressed) => IconButton.outlined(
+        onPressed: _saving || _saved == null ? null : onPressed,
+        icon: Icon(icon),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final dirty = _saved != null && _value != _saved;
+    return Container(
+      width: double.infinity,
+      constraints: const BoxConstraints(maxWidth: 960),
+      padding: const EdgeInsets.all(28),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('주차 칸 수', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          const Text(
+            '우리 매장이 쓸 수 있는 주차 자리 수예요. 주차 관리 화면과 매장용 패드 [주차] 탭에 \'주차 중 2 / 3칸\'처럼 보여요. '
+            '0이면 칸 수 없이 대수만 보여요.',
+            style: TextStyle(color: Colors.black54),
+          ),
+          const SizedBox(height: 20),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            runSpacing: 12,
+            children: [
+              _step(Icons.remove_rounded, _value > 0 ? () => setState(() => _value--) : null),
+              SizedBox(
+                width: 110,
+                child: Text(
+                  _saved == null ? '…' : (_value == 0 ? '정하지 않음' : '$_value칸'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                ),
+              ),
+              _step(Icons.add_rounded,
+                  _value < ParkedCarService.maxSpaces ? () => setState(() => _value++) : null),
+              FilledButton.icon(
+                onPressed: (!dirty || _saving) ? null : _save,
+                icon: const Icon(Icons.save_outlined),
+                label: const Text('저장', style: TextStyle(fontWeight: FontWeight.bold)),
+                style: FilledButton.styleFrom(backgroundColor: _navy, minimumSize: const Size(110, 48)),
+              ),
+              if (dirty && !_saving)
+                TextButton(
+                  onPressed: () => setState(() => _value = _saved!),
+                  child: Text('원래대로 (${_saved == 0 ? '정하지 않음' : '$_saved칸'})'),
+                ),
+            ],
+          ),
         ],
       ),
     );

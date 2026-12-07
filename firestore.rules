@@ -3,7 +3,7 @@ rules_version = '2';
 // ─────────────────────────────────────────────────────────────
 // 고도리(GoDori) Firestore 보안 규칙 (3단계: 매장별 데이터, 47차)
 //
-// 데이터는 매장마다 따로: stores/{매장ID}/games, menus, orders, staff_calls, settings, videoStats, videoStatsDaily, stock_items·stock_counts(148차 재고관리), parking(233차 주차 관리)
+// 데이터는 매장마다 따로: stores/{매장ID}/games, menus, orders, staff_calls, settings, videoStats, videoStatsDaily, stock_items·stock_counts(148차 재고관리), parking(233차 주차 관리)·parkedCars(270차 주차 차량)
 //
 // 누가 무엇을 할 수 있나 (로그인은 전부 서버 함수 /api/auth/* 가 확인한 뒤 발급한 토큰)
 //   - 손님 패드: 매장 아이디 + 패드 비밀번호 + 방 번호 → 토큰 { pad: true, store, room }
@@ -232,6 +232,37 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // ── 270차 주차 차량 기록 — 주차 관리와 같은 허용(parkingOn). 관리자 웹·매장용 패드(방 0) 둘 다 관리자 토큰 ──
+      //   차량 번호는 개인정보라 expireAt이 지나면 Firestore TTL이 지움(출차 7일 뒤·출차 안 하면 30일 뒤 — 앱이 정함, 규칙은 31일 넘지 않게만)
+      //   잘못 넣은 기록은 지울 수 있음
+      //   271차: 방 퇴실 때 서버가 autoOutAt(퇴실 + 10분)·autoOutBy를 씀 → 앱은 그 시각이 지나면 출차로 보여 줌
+      function parkedCarFieldsOk(d) {
+        return d.plate is string && d.plate.size() >= 2 && d.plate.size() <= 12
+            && d.room is int && d.room >= 0 && d.room <= 30
+            && d.people is int && d.people >= 0 && d.people <= 99
+            && d.note is string && d.note.size() <= 50
+            && d.out is bool
+            && d.expireAt is timestamp && d.expireAt > request.time && d.expireAt <= request.time + duration.value(31, 'd');
+      }
+      match /parkedCars/{carId} {
+        allow read: if isAdmin() && parkingOn();
+        allow create: if isAdmin() && parkingOn()
+                      && request.resource.data.keys().hasOnly(['plate', 'room', 'people', 'note', 'inAt', 'out', 'by', 'expireAt'])
+                      && parkedCarFieldsOk(request.resource.data)
+                      && request.resource.data.out == false
+                      && request.resource.data.inAt == request.time
+                      && request.resource.data.by in ['web', 'pad'];
+        allow update: if isAdmin() && parkingOn()
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['plate', 'room', 'people', 'note', 'out', 'outAt', 'expireAt', 'autoOutAt', 'autoOutBy'])
+                      // 271차: 퇴실 자동 출차(autoOutAt·autoOutBy)는 서버만 씀 — 앱은 지우기(출차·취소)만
+                      && (!('autoOutAt' in request.resource.data) || ('autoOutAt' in resource.data && request.resource.data.autoOutAt == resource.data.autoOutAt))
+                      && (!('autoOutBy' in request.resource.data) || ('autoOutBy' in resource.data && request.resource.data.autoOutBy == resource.data.autoOutBy))
+                      && request.resource.data.inAt == resource.data.inAt
+                      && parkedCarFieldsOk(request.resource.data)
+                      && (!request.resource.data.out || request.resource.data.outAt is timestamp);
+        allow delete: if isAdmin() && parkingOn();
+      }
+
       // ── 237차 업무 분배 — 운영자가 허용한 매장만(features.tasks). 관리자 웹이 타임·할 일을 만들고, 매장용 패드(방 0)가 완료 기록 ──
       //   (둘 다 관리자 토큰. 알바 이름은 settings/staff — 아래 settings 규칙)
       function tasksOn() {
@@ -354,6 +385,14 @@ service cloud.firestore {
                      && request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasOnly(['phoneNumber', 'updatedAt'])
                      && request.resource.data.phoneNumber is string
                      && request.resource.data.phoneNumber.matches('^[0-9+() -]{0,20}$');
+        // 270차 주차 칸 수 (관리자 웹 '매장 설정' — 주차 관리를 허용받은 매장만 카드가 보임): 0(안 정함) ~ 50
+        allow write: if isAdmin()
+                     && docId == 'parking'
+                     && parkingOn()
+                     && request.resource.data.keys().hasOnly(['spaces', 'updatedAt'])
+                     && request.resource.data.spaces is int
+                     && request.resource.data.spaces >= 0
+                     && request.resource.data.spaces <= 50;
       }
     }
 

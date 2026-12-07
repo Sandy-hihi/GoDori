@@ -6,10 +6,11 @@ import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/parking_service.dart';
 import 'package:boardpad/widgets/pad_idle_home.dart';
+import 'package:boardpad/widgets/parked_cars_panel.dart';
 
 /// 233차 주차 관리 — 매장용 패드(방 0) 쪽
 /// - [ParkingWatcher]: 사장님 요청이 오면 어느 탭에 있든 소리 + 답하기 창. 답이 없으면 30초마다 소리 (요청마다 최대 4번)
-/// - [ParkingPadPanel]: [주차] 탭 — 기다리는 요청에 답하기 + 최근 기록
+/// - [ParkingPadPanel]: [주차] 탭 — 기다리는 요청에 답하기 + 주차 중인 차(270차) + 최근 기록
 /// 직원용 화면이라 한국어만
 const _navy = Color(0xFF1E2B3C);
 const _green = Color(0xFF2E9E5B);
@@ -365,8 +366,18 @@ class _ParkingPadPanelState extends State<ParkingPadPanel> {
                               ParkingAnswerForm(key: ValueKey(r.id), request: r),
                             ]),
                           ),
+                      // 270차: 주차 중인 차 — 차량 번호·방·인원 (관리자 웹과 같은 칸)
                       const SizedBox(height: 18),
-                      const Text('최근 기록', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: _navy)),
+                      const Text('주차 중인 차', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: _navy)),
+                      const SizedBox(height: 8),
+                      Container(
+                        key: const ValueKey('parkedCarsPanel'), // 위 요청 카드 수가 바뀌어도 패널(리스너)을 새로 만들지 않게
+                        padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+                        child: const ParkedCarsPanel(by: 'pad', large: true),
+                      ),
+                      const SizedBox(height: 18),
+                      const Text('최근 확인 요청', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: _navy)),
                       const SizedBox(height: 8),
                       if (!snap.hasData)
                         const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))

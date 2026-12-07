@@ -25,6 +25,13 @@
 const SENDING_TIMEOUT_MS = 60 * 1000; // 'sending'으로 남은 채 1분이 지나면 다시 보낼 수 있음
 const CLAIM_TIMEOUT_MS = 90 * 1000; // 100차: 포스 플러그인이 가져간 뒤 1분 30초 답이 없으면 다른 포스(또는 다시)가 가져갈 수 있음
 const CYCLE_MAX = 100; // 방 하나의 '주문 내역'에 남기는 최대 주문 수 (문서 크기 제한 대비)
+// 271차 주차: 퇴실 10분 뒤 자동 출차, 출차 7일 뒤 차량 번호 지움(TTL), 취소하면 30일 (lib/services/parked_car_service.dart와 같게)
+const PARK_AUTO_OUT_MS = 10 * 60 * 1000;
+const PARK_KEEP_AFTER_OUT_MS = 7 * 24 * 60 * 60 * 1000;
+const PARK_KEEP_IF_FORGOTTEN_MS = 30 * 24 * 60 * 60 * 1000;
+// 퇴실 뒤 이 시간 안에 포스 테이블이 다시 열리면 신호가 잠깐 빈 것으로 보고 자동 출차 취소. 더 뒤에 열리면 다음 손님이라 앞 차는 그대로
+const PARK_CANCEL_WITHIN_MS = 2 * 60 * 1000;
+const parkRooms = (rooms) => [...new Set((rooms || []).map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 30))].slice(0, 30);
 
 function dupKeyError() {
   const { TossError } = require('./toss');
@@ -244,6 +251,53 @@ function createFirestoreTossData(db) {
         }
         return { emptied: r.emptied, moved: r.moved, orders: moving.length, calls: callsMoved };
       });
+    },
+    // 271차 주차: 방 퇴실(포스 테이블 비움·관리자 방 비우기) → 그 방에 주차 중인 차에 'autoOutAt = 퇴실 + 10분'
+    //   (앱은 autoOutAt이 지나면 출차로 보여 줌 — 문서를 다시 쓸 필요 없음). 퇴실 전에 등록한 차만, 이미 걸린 차는 그대로
+    //   by: 'pos'(포스 테이블 비움) · 'clear'(관리자 방 비우기). 주차 기능을 안 쓰는 매장은 빈 컬렉션이라 읽기 1회뿐
+    async markParkedLeft(storeId, rooms, atMs, by) {
+      const list = parkRooms(rooms);
+      if (!list.length) return 0;
+      const snap = await store(storeId).collection('parkedCars').where('room', 'in', list).where('out', '==', false).get();
+      const batch = db.batch();
+      let n = 0;
+      for (const d of snap.docs) {
+        const v = d.data();
+        if (v.autoOutAt) continue;
+        const inMs = v.inAt && typeof v.inAt.toMillis === 'function' ? v.inAt.toMillis() : null;
+        if (inMs == null || inMs >= atMs) continue;
+        batch.update(d.ref, {
+          autoOutAt: Timestamp.fromMillis(atMs + PARK_AUTO_OUT_MS),
+          autoOutBy: by,
+          expireAt: Timestamp.fromMillis(atMs + PARK_AUTO_OUT_MS + PARK_KEEP_AFTER_OUT_MS),
+        });
+        n++;
+      }
+      if (n) await batch.commit();
+      return n;
+    },
+    // 271차: 퇴실 뒤 2분 안에 그 방 포스 테이블이 다시 열리면(플러그인 신호가 잠깐 비었던 것) 포스로 건 자동 출차를 취소
+    //   (그보다 뒤에 열리면 다음 손님 — 앞 손님 차는 그대로 자동 출차)
+    async cancelParkedLeft(storeId, rooms, nowMs) {
+      const list = parkRooms(rooms);
+      if (!list.length) return 0;
+      const snap = await store(storeId).collection('parkedCars').where('room', 'in', list).where('out', '==', false).get();
+      const batch = db.batch();
+      let n = 0;
+      for (const d of snap.docs) {
+        const v = d.data();
+        const at = v.autoOutAt && typeof v.autoOutAt.toMillis === 'function' ? v.autoOutAt.toMillis() : null;
+        if (at == null || at <= nowMs || v.autoOutBy !== 'pos') continue;
+        if (nowMs - (at - PARK_AUTO_OUT_MS) > PARK_CANCEL_WITHIN_MS) continue;
+        batch.update(d.ref, {
+          autoOutAt: FieldValue.delete(),
+          autoOutBy: FieldValue.delete(),
+          expireAt: Timestamp.fromMillis(nowMs + PARK_KEEP_IF_FORGOTTEN_MS),
+        });
+        n++;
+      }
+      if (n) await batch.commit();
+      return n;
     },
     // 117차: 포스 계산서 표시 — {방: {total, paid, unpaid, tables, at} | null}
     async setRoomBills(storeId, changes) {
@@ -537,8 +591,33 @@ function createMemoryTossData({ menus = {}, orders = {} } = {}) {
   const plugins = new Map(); // merchantId -> 플러그인 신호 (96차)
   const linkCodes = new Map(); // 250차: sha(연결 코드) -> { storeId, merchantId, expiresAtMs, usedAt? }
   const rooms = new Map(); // `${store}/${room}` -> { open, paidInCycle, settledAt }
+  const parked = new Map(); // 271차: `${store}/${id}` -> { room, out, inAtMs, autoOutAtMs, autoOutBy, expireAtMs }
   return {
-    configs, ordersMap, installs, sandbox, menus, rooms, plugins,
+    configs, ordersMap, installs, sandbox, menus, rooms, plugins, parked,
+    async markParkedLeft(s, rs, atMs, by) {
+      const list = parkRooms(rs);
+      let n = 0;
+      for (const [k, c] of parked.entries()) {
+        if (!k.startsWith(`${s}/`) || !list.includes(c.room) || c.out || c.autoOutAtMs != null) continue;
+        if (c.inAtMs == null || c.inAtMs >= atMs) continue;
+        parked.set(k, { ...c, autoOutAtMs: atMs + PARK_AUTO_OUT_MS, autoOutBy: by, expireAtMs: atMs + PARK_AUTO_OUT_MS + PARK_KEEP_AFTER_OUT_MS });
+        n++;
+      }
+      return n;
+    },
+    async cancelParkedLeft(s, rs, nowMs) {
+      const list = parkRooms(rs);
+      let n = 0;
+      for (const [k, c] of parked.entries()) {
+        if (!k.startsWith(`${s}/`) || !list.includes(c.room) || c.out) continue;
+        if (c.autoOutAtMs == null || c.autoOutAtMs <= nowMs || c.autoOutBy !== 'pos') continue;
+        if (nowMs - (c.autoOutAtMs - PARK_AUTO_OUT_MS) > PARK_CANCEL_WITHIN_MS) continue;
+        const { autoOutAtMs, autoOutBy, ...rest } = c;
+        parked.set(k, { ...rest, expireAtMs: nowMs + PARK_KEEP_IF_FORGOTTEN_MS });
+        n++;
+      }
+      return n;
+    },
     async getConfig(s) {
       return configs.has(s) ? JSON.parse(JSON.stringify(configs.get(s))) : null;
     },
@@ -805,4 +884,4 @@ function createMemoryTossData({ menus = {}, orders = {} } = {}) {
   };
 }
 
-module.exports = { createFirestoreTossData, createMemoryTossData, SENDING_TIMEOUT_MS, CLAIM_TIMEOUT_MS, cycleEntry, CYCLE_MAX, moveRoom };
+module.exports = { createFirestoreTossData, createMemoryTossData, SENDING_TIMEOUT_MS, CLAIM_TIMEOUT_MS, cycleEntry, CYCLE_MAX, moveRoom, PARK_AUTO_OUT_MS };

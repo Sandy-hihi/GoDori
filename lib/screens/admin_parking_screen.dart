@@ -10,12 +10,14 @@ import 'package:boardpad/utils/csv_export.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
+import 'package:boardpad/widgets/parked_cars_panel.dart';
 
 /// 233차 관리자 웹 '주차 관리' (claude/매장패드-업그레이드-계획.md 2단계)
 /// - [주차 자리 확인 요청] → 매장용 패드(방 0)에 소리 + 창 → 알바가 있음·없음·직접 쓰기
 /// - 답은 사장님으로 로그인한 휴대폰 앱(고도리 재고)에 알림으로 감 — 이 화면은 목록만 바뀜(소리·알림 줄 없음, 사용자 결정 233차)
 /// - 기록: 기간을 골라 CSV 내려받기
 /// 운영자 허용 && 사장님 사용(StoreFeatures.parkingOn)일 때만 사이드바에 보임
+/// 270차: '주차 중인 차' 칸(ParkedCarsPanel) — 차량 번호·방·인원 기록, 칸 수는 매장 설정
 /// 241차: 화면 모양 개선 — 공통 머리(admin_page.dart), 오늘 요약 4칸, 넓으면 왼쪽 요청·내려받기 / 오른쪽 최근 요청, 결과에 아이콘·색
 class AdminParkingScreen extends StatefulWidget {
   const AdminParkingScreen({super.key});
@@ -392,6 +394,14 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
     );
   }
 
+  /// 270차: 주차 중인 차 (차량 번호·방·인원) — 매장용 패드 [주차] 탭과 같은 칸
+  Widget _carsCard() => const AdminPanel(
+        icon: Icons.directions_car_rounded,
+        title: '주차 중인 차',
+        subtitle: '우리 매장 자리에 주차한 손님 차를 적어 두세요. 매장용 패드 [주차] 탭에서도 같이 보고 고칠 수 있어요.',
+        child: ParkedCarsPanel(by: 'web'),
+      );
+
   Widget _csvCard() {
     final (from, to) = _range;
     final last = to.subtract(const Duration(milliseconds: 1));
@@ -405,7 +415,7 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
     return AdminPanel(
       icon: Icons.download_rounded,
       title: '기록 내려받기 (CSV)',
-      subtitle: '엑셀·구글 시트에서 열 수 있어요. 요청 시각·메모·결과·답한 시각·걸린 시간이 들어가요.',
+      subtitle: '주차 자리 확인 요청 기록이에요. 엑셀·구글 시트에서 열 수 있어요. (차량 번호는 개인정보라 넣지 않아요)',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Wrap(spacing: 8, runSpacing: 8, children: [
           chip('today', '오늘'),
@@ -452,7 +462,7 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
                       const AdminPageHeader(
                         icon: Icons.local_parking_rounded,
                         title: '주차 관리',
-                        subtitle: '매장 알바에게 주차 자리가 있는지 물어봐요. 답은 사장님으로 로그인한 휴대폰 앱(고도리 재고)에 알림으로 와요.',
+                        subtitle: '우리 매장 자리에 주차한 차를 기록하고, 알바에게 주차 자리가 있는지 물어봐요. 답은 사장님으로 로그인한 휴대폰 앱(고도리 재고)에 알림으로 와요.',
                       ),
                       const SizedBox(height: 22),
                       if (_on == null)
@@ -467,11 +477,12 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
                         _todayStats(),
                         if (wide)
                           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Expanded(flex: 5, child: Column(children: [_requestCard(), _csvCard()])),
+                            Expanded(flex: 5, child: Column(children: [_carsCard(), _requestCard(), _csvCard()])),
                             const SizedBox(width: 16),
                             Expanded(flex: 6, child: _recentCard()),
                           ])
                         else ...[
+                          _carsCard(),
                           _requestCard(),
                           _recentCard(),
                           _csvCard(),

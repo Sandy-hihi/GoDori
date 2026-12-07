@@ -50,6 +50,9 @@ const LOG_FILE = path.join(OUT_DIR, '룰 영상 업로드 기록.json');
 const REPORT_FILE = path.join(OUT_DIR, '룰 영상 업로드 결과.txt');
 const TMP_DIR = path.join(OUT_DIR, '_룰영상_임시');
 const STATE_FILE = path.join(OUT_DIR, '룰 영상 게임 상태.json'); // 158차: 마지막 미리 보기·올리기의 게임별 상태 (메뉴 목록용)
+// 269차: 매장 게임 이름·BGG 번호 (인터넷으로 게임 목록을 읽을 때마다 저장) — 메뉴 목록 [올라감]을 웹처럼 '매장 게임 수'로 세는 데 씀
+//   (BGG 번호가 같은 매장 게임이 둘이면 영상 1개가 두 게임에 붙음 — 예: 타코 캣 고트 치즈 피자 · 타코 피카츄 …)
+const GAMES_CACHE = path.join(OUT_DIR, '룰 영상 매장 게임.json');
 
 const norm = (s) => String(s || '').normalize('NFC').toLowerCase().replace(/[\s\-_:·.,!?'"’()\[\]~&+]/g, '');
 const mb = (n) => (n / 1024 / 1024).toFixed(1) + 'MB';
@@ -109,6 +112,10 @@ async function loadGames() {
     }
     page = r.nextPageToken || '';
   } while (page);
+  try {
+    fs.writeFileSync(GAMES_CACHE, JSON.stringify({ at: new Date().toISOString(), store: STORE,
+      games: out.filter((g) => g.geekId).map((g) => ({ t: g.title, g: g.geekId })) }), 'utf8');
+  } catch {}
   return out;
 }
 
@@ -874,7 +881,38 @@ function listMode() {
     console.log('');
   };
   console.log('  ── 게임 목록 (이 컴퓨터에서 올린 기록 기준) ──');
-  show('[올라감]', groups.up);
+  // 269차: [올라감]은 웹(관리자·운영자)처럼 '영상이 붙은 매장 게임 수'로 셈 — BGG 번호가 같은 매장 게임은 영상 1개를 같이 씀
+  let cache = null;
+  try { cache = JSON.parse(fs.readFileSync(GAMES_CACHE, 'utf8')); if (cache.store !== STORE) cache = null; } catch {}
+  if (cache) {
+    const folderBgg = new Map();
+    for (const [k, v] of Object.entries(log.uploads || {})) if (v && v.folder) folderBgg.set(norm(v.folder), String(k.split(':')[0]));
+    const byBgg = new Map();
+    for (const g of cache.games || []) { const a = byBgg.get(String(g.g)) || []; a.push(g.t); byBgg.set(String(g.g), a); }
+    let total = 0;
+    const extra = [];
+    const seen = new Set(); // 같은 BGG 번호를 폴더 두 개로 올린 적이 있어도 한 번만 셈
+    for (const name of groups.up) {
+      const bgg = folderBgg.get(norm(name));
+      if (bgg && seen.has(bgg)) continue;
+      if (bgg) seen.add(bgg);
+      const titles = byBgg.get(bgg) || [];
+      total += Math.max(titles.length, 1);
+      if (titles.length > 1) {
+        const i = Math.max(0, titles.findIndex((t) => norm(t) === norm(name)));
+        for (const t of titles.filter((_, j) => j !== i)) extra.push(`${t}(${name} 영상)`);
+      }
+    }
+    console.log(`  [올라감] ${total}개${total !== groups.up.length ? `  (매장 게임 기준 · 영상은 ${groups.up.length}개)` : ''}`);
+    for (const l of wrapNames(groups.up)) console.log(l);
+    if (extra.length) {
+      console.log('    + 같은 영상을 쓰는 매장 게임:');
+      for (const l of wrapNames(extra, 74, '      ')) console.log(l);
+    }
+    console.log('');
+  } else {
+    show('[올라감]', groups.up, '  (매장 게임 수로 세려면 1번 미리 보기를 한 번 하세요)');
+  }
   if (groups.newer.length) show('[새 버전 있음 — 3번 하면 바꿈]', groups.newer);
   show('[아직 안 올림 — 올릴 수 있음]', groups.ready);
   const checkN = Object.values(groups.check).reduce((n, a) => n + a.length, 0);

@@ -98,7 +98,7 @@ class _StoreFeaturesCardState extends State<StoreFeaturesCard> {
       (f.stock, 'useStock', '재고관리', Icons.inventory_2_outlined,
           '관리자 웹 \'재고관리\' 메뉴와 직원 휴대폰 재고 앱, 매장용 패드 [재고] 탭이에요.', f.useStock),
       (f.parking, 'useParking', '주차 관리', Icons.local_parking_rounded,
-          '사장님이 \'주차 자리 확인\'을 요청하면 매장용 패드에서 알림음이 울리고, 알바가 있음·없음으로 답해요.', f.useParking),
+          '주차한 손님 차(차량 번호·방·인원)를 기록하고, 사장님이 \'주차 자리 확인\'을 요청하면 매장용 패드에서 알림음이 울리고 알바가 있음·없음으로 답해요.', f.useParking),
     ];
     final out = <Widget>[];
     for (final (allowed, key, name, icon, desc, on) in rows) {
