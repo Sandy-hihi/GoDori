@@ -18,6 +18,7 @@ import 'package:boardpad/widgets/pad_shell.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/utils/menu_order.dart';
+import 'package:boardpad/utils/menu_new.dart';
 
 class FoodOrderScreen extends StatefulWidget {
   final int? roomNumber;
@@ -42,6 +43,7 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
   // 카테고리 번역 (104차) — settings/categories.translations[언어][원래 이름]. 없으면 원래 이름
   Map _catTranslations = const {};
   String _catLabel(String c) {
+    if (c == _newSection) return '신메뉴'; // 266차: GuestText·PadPill이 4개 언어로 바꿔 줌
     GuestLocaleScope.maybeWatch(context);
     final v = (_catTranslations[GuestLanguage.instance.code] as Map?)?[c];
     return v is String && v.trim().isNotEmpty ? v : c;
@@ -76,6 +78,10 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
   double _cycleH = 0; // 목록 전체 높이 (159차부터 반복 없음)
   bool _jumping = false; // 버튼을 눌러 이동하는 중에는 스크롤 감지로 버튼을 바꾸지 않음
   final Map<String, GlobalKey> _pillKeys = {};
+
+  // 266차: 맨 위 '신메뉴' 카테고리 — 매장 카테고리 이름과 겹치지 않는 안쪽 이름
+  //   (메뉴는 원래 카테고리에도 그대로 있음. 신메뉴가 하나도 없으면 안 보임)
+  static const String _newSection = '\u0001new';
 
   static const double _sectionHeaderH = 58;
   static const double _sectionGapBottom = 28;
@@ -623,7 +629,25 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
                 ..addAll(open)
                 ..addAll(soldOut);
             }
-            _sections = [for (final c in categories) if (byCategory[c]?.isNotEmpty == true) c];
+            // 266차: 신메뉴(NEW 배지 메뉴)를 맨 위 카테고리로 한 번 더 모음 — 새로 표시한 것부터, 품절은 뒤로.
+            //   매장 카테고리 목록에 있는 메뉴만(목록에 없는 카테고리 메뉴는 원래도 안 보임)
+            final newMenus = [
+              for (final c in categories)
+                for (final m in byCategory[c] ?? const <Map<String, dynamic>>[])
+                  if (isNewMenu(m)) m,
+            ];
+            if (newMenus.isNotEmpty) {
+              int since(Map<String, dynamic> m) => newMenuSince(m)?.millisecondsSinceEpoch ?? 0;
+              newMenus.sort((a, b) {
+                final so = (_isSoldOut(a) ? 1 : 0) - (_isSoldOut(b) ? 1 : 0);
+                return so != 0 ? so : since(b).compareTo(since(a));
+              });
+              byCategory[_newSection] = newMenus;
+            }
+            _sections = [
+              if (newMenus.isNotEmpty) _newSection,
+              for (final c in categories) if (byCategory[c]?.isNotEmpty == true) c,
+            ];
             if (_selectedCategory == null || !_sections.contains(_selectedCategory)) {
               _selectedCategory = _sections.isEmpty ? null : _sections.first;
             }
@@ -762,6 +786,7 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
     final String? imageUrl = menuData['imageUrl'];
     final bool hasOptions = (menuData['optionGroups'] as List?)?.isNotEmpty == true;
     final bool soldOut = _isSoldOut(menuData);
+    final bool isNew = isNewMenu(menuData); // 266차: NEW 배지 (게임 목록 NEW와 같은 모양)
 
     // 191차: 사진을 자르지 않고 전부 보이게(contain) — 메뉴 사진은 대부분 흰 바탕이라 흰 칸에 맞춰 넣음
     final bool hasPhoto = hasValidImage(imageUrl);
@@ -791,7 +816,9 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
         children: [
           Expanded(
             child: !soldOut
-                ? photo
+                ? (isNew
+                    ? Stack(fit: StackFit.expand, children: [photo, const Positioned(left: 8, top: 8, child: _NewBadge())])
+                    : photo)
                 : Stack(
                     fit: StackFit.expand,
                     children: [
@@ -1037,6 +1064,20 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
         onTap: onTap,
         child: SizedBox(width: 34, height: 34, child: Icon(icon, size: 18, color: kInk)),
       ),
+    );
+  }
+}
+
+// 266차: 메뉴 사진 왼쪽 위 'NEW' 배지 — 게임 목록 NEW 배지와 같은 파란색·모양 (품절이면 안 붙임)
+class _NewBadge extends StatelessWidget {
+  const _NewBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: kBlue, borderRadius: BorderRadius.circular(8)),
+      child: const GuestText('NEW', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Colors.white)),
     );
   }
 }

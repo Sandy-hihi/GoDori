@@ -25,6 +25,7 @@ import 'package:boardpad/utils/menu_bulk_text.dart';
 import 'package:boardpad/services/option_library.dart';
 import 'admin_option_library_dialog.dart';
 import 'package:boardpad/utils/menu_order.dart';
+import 'package:boardpad/utils/menu_new.dart';
 import 'package:boardpad/widgets/image_size_hint.dart';
 
 class AdminMenuManageScreen extends StatefulWidget {
@@ -1054,6 +1055,10 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                                   menuData['isSoldOut'] = false;
                                   menuData['timestamp'] =
                                       FieldValue.serverTimestamp();
+                                  // 266차: 하나씩 새로 등록한 메뉴는 30일 동안 NEW + 손님 패드 맨 위 '신메뉴'
+                                  //   (목록의 NEW 버튼으로 끌 수 있음. 포스 가져오기·한꺼번에 추가는 켜지 않음)
+                                  menuData['newSince'] =
+                                      FieldValue.serverTimestamp();
                                   await menuRef.set(menuData);
                                 }
                                 TranslateSync.kick(); // 83차: 손님 패드 자동 번역 (메뉴 이름·옵션)
@@ -1531,6 +1536,24 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                                         ),
                                       ),
                                     ),
+                                    // 266차: NEW 표시 중인 메뉴 (남은 날)
+                                    if (isNewMenu(menu)) ...[
+                                      const SizedBox(width: 8),
+                                      Tooltip(
+                                        message: '손님 패드에 NEW 배지와 맨 위 \'신메뉴\'로 보여요. ${newMenuDaysLeft(menu)}일 뒤 자동으로 꺼져요.',
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF2459A8),
+                                            borderRadius: BorderRadius.circular(12),
+                                          ),
+                                          child: Text(
+                                            narrow ? 'NEW' : 'NEW · ${newMenuDaysLeft(menu)}일 남음',
+                                            style: const TextStyle(fontSize: 12, color: Colors.white, fontWeight: FontWeight.bold),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                     if (options.isNotEmpty && !narrow) ...[
                                       const SizedBox(width: 8),
                                       Container(
@@ -1614,6 +1637,31 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                                       ),
                                       const SizedBox(width: 24),
                                     ],
+                                    // 266차: NEW(신메뉴) 켜고 끄기 — 켜면 오늘부터 30일
+                                    IconButton(
+                                      tooltip: isNewMenu(menu)
+                                          ? 'NEW 끄기 (손님 패드 \'신메뉴\'에서 빠짐)'
+                                          : 'NEW 켜기 (오늘부터 30일 동안 손님 패드 맨 위 \'신메뉴\'에 보임)',
+                                      icon: Icon(
+                                        isNewMenu(menu) ? Icons.fiber_new : Icons.fiber_new_outlined,
+                                        color: isNewMenu(menu) ? const Color(0xFF2459A8) : Colors.black26,
+                                        size: 30,
+                                      ),
+                                      onPressed: () => StoreScope.col('menus')
+                                          .doc(doc.id)
+                                          .update({
+                                            'newSince': isNewMenu(menu)
+                                                ? FieldValue.delete()
+                                                : FieldValue.serverTimestamp(),
+                                          })
+                                          .catchError((Object e) {
+                                        if (context.mounted) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(content: Text('NEW 표시를 바꾸지 못했어요: $e')),
+                                          );
+                                        }
+                                      }),
+                                    ),
                                     IconButton(
                                       icon: const Icon(
                                         Icons.edit,

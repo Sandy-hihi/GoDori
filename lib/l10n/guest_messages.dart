@@ -1761,6 +1761,11 @@ const guestMessages = <String, List<String>> {
     "新品",
     "新着"
   ],
+  "신메뉴": [
+    "New items",
+    "新品菜单",
+    "新メニュー"
+  ],
   "영업시간": [
     "Opening hours",
     "营业时间",
