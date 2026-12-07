@@ -12,7 +12,8 @@ import 'package:boardpad/widgets/admin_sidebar.dart';
 /// 159차: 관리자 웹 '오늘 주문 기록' — 오늘(한국 시간 0시부터) 들어온 주문과 직원 호출을 시간순으로 (읽기 전용)
 /// 주문을 받고 상태를 바꾸는 건 지금처럼 매장 관리자 패드에서만 (DEF-017, 91차 결정). 여기는 확인용 기록.
 ///  - 읽기: 화면을 열 때·[새로 보기]·날짜를 바꿀 때 한 번씩 (실시간 구독 안 함 — 주문 수만큼 읽기)
-///  - 관리자 패드에서 '삭제'한 주문은 기록에 없음
+///  - 275차: 관리자 패드에서 '삭제'한 주문도 기록에 남음('패드에서 지움' 표시) — 패드는 목록에서만 숨김(padHiddenAt).
+///    주문 문서를 진짜 지우는 곳은 여기 [기록에서 지우기]뿐 (완료된 주문만, firestore.rules)
 class AdminOrderLogScreen extends StatefulWidget {
   const AdminOrderLogScreen({super.key});
 
@@ -84,7 +85,7 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
           (d['timestamp'] is Timestamp) ? (d['timestamp'] as Timestamp).toDate() : DateTime.fromMillisecondsSinceEpoch(0);
       final list = <_LogEntry>[
         for (final d in orders.docs) _LogEntry(at(d.data()), false, {...d.data(), '_id': d.id}),
-        for (final d in calls.docs) _LogEntry(at(d.data()), true, d.data()),
+        for (final d in calls.docs) _LogEntry(at(d.data()), true, {...d.data(), '_id': d.id}),
       ]..sort((a, b) => b.at.compareTo(a.at));
       if (!mounted) return;
       setState(() {
@@ -98,6 +99,92 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
         _error = '기록을 불러오지 못했어요: $e';
       });
     }
+  }
+
+  /// 275차: 주문 문서를 진짜 지움 (되돌릴 수 없음 — 물어보고)
+  Future<void> _deleteForever(_LogEntry e) async {
+    final id = '${e.data['_id'] ?? ''}';
+    if (id.isEmpty) return;
+    final items = (e.data['items'] as List? ?? const []).map((x) => '$x').join(', ');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('이 주문을 기록에서 지울까요?', style: TextStyle(fontWeight: FontWeight.bold)),
+        content: Text('${_hm(e.at)} ${_roomOf(e.data['room'])} · $items\n\n지우면 되돌릴 수 없어요. 매장 통계(운영자 페이지)에 센 숫자는 그대로 남아요.',
+            style: const TextStyle(height: 1.5)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('지우기'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await StoreScope.col('orders').doc(id).delete();
+      if (!mounted) return;
+      setState(() => _entries.remove(e));
+    } catch (err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('지우지 못했어요: $err')));
+    }
+  }
+
+  /// 275차: 이날 기록 모두 지우기 — 완료된 주문 + 확인한 직원 호출만 (규칙과 같음). 진행 중 주문·확인 전 호출은 남김.
+  ///   지금 화면에 불러온 목록 기준(다시 읽지 않음), 한 번에 400개씩 묶어서 지움
+  Future<void> _deleteDay() async {
+    bool canDelete(_LogEntry e) =>
+        '${e.data['_id'] ?? ''}'.isNotEmpty &&
+        (e.isCall ? e.data['isAcknowledged'] == true : '${e.data['status'] ?? ''}' == 'completed');
+    final targets = _entries.where(canDelete).toList();
+    final kept = _entries.length - targets.length;
+    final orderN = targets.where((e) => !e.isCall).length;
+    final callN = targets.length - orderN;
+    if (targets.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('지울 수 있는 기록이 없어요 (완료된 주문·확인한 호출만 지울 수 있어요).')));
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${_day.month}월 ${_day.day}일 기록을 모두 지울까요?', style: const TextStyle(fontWeight: FontWeight.bold)),
+        content: Text(
+            '주문 $orderN건 · 직원 호출 $callN건을 지워요.${kept > 0 ? '\n아직 끝나지 않은 주문·확인 전 호출 $kept건은 남겨요.' : ''}'
+            '\n\n지우면 되돌릴 수 없어요. 매장 통계(운영자 페이지)에 센 숫자는 그대로 남아요.',
+            style: const TextStyle(height: 1.5)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('모두 지우기'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _loading = true);
+    var done = 0;
+    try {
+      for (var i = 0; i < targets.length; i += 400) {
+        final batch = FirebaseFirestore.instance.batch();
+        final chunk = targets.skip(i).take(400).toList();
+        for (final e in chunk) {
+          batch.delete(StoreScope.col(e.isCall ? 'staff_calls' : 'orders').doc('${e.data['_id']}'));
+        }
+        await batch.commit();
+        done += chunk.length;
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('기록 $done건을 지웠어요.')));
+    } catch (err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('지우다가 멈췄어요($done건 지움): $err')));
+    }
+    if (mounted) _load();
   }
 
   void _moveDay(int delta) {
@@ -149,8 +236,9 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
                     runSpacing: 8,
                     children: [
                       const Text('주문 기록', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
+                      Wrap( // 275차: 버튼이 늘어서 좁은 화면에선 줄바꿈
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        runSpacing: 6,
                         children: [
                           IconButton(onPressed: () => _moveDay(-1), icon: const Icon(Icons.chevron_left), tooltip: '전날'),
                           Text('${_day.month}월 ${_day.day}일${isToday ? ' (오늘)' : ''}',
@@ -163,6 +251,14 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
                             icon: const Icon(Icons.refresh, size: 18),
                             label: const Text('새로 보기'),
                           ),
+                          const SizedBox(width: 8),
+                          // 275차: 이날 기록 모두 지우기
+                          OutlinedButton.icon(
+                            onPressed: _loading || _entries.isEmpty ? null : _deleteDay,
+                            style: OutlinedButton.styleFrom(foregroundColor: Colors.redAccent),
+                            icon: const Icon(Icons.delete_sweep_outlined, size: 18),
+                            label: const Text('이날 기록 모두 지우기'),
+                          ),
                         ],
                       ),
                     ],
@@ -170,7 +266,7 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
                   const SizedBox(height: 4),
                   const Text(
                     '그날 들어온 주문과 직원 호출 기록이에요 (확인용). 주문 받기·상태 바꾸기는 매장 관리자 패드에서 해요. '
-                    '관리자 패드에서 삭제한 주문은 여기에 없어요.',
+                    '관리자 패드에서 삭제한 주문도 여기엔 남아요(패드에서 지움 표시). 기록에서 없애려면 완료된 주문 오른쪽 휴지통, 하루치를 한꺼번에 없애려면 [이날 기록 모두 지우기]를 눌러요.',
                     style: TextStyle(color: Colors.black54, height: 1.5),
                   ),
                   const SizedBox(height: 14),
@@ -264,6 +360,7 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
     final items = (d['items'] as List? ?? const []).map((x) => '$x').toList();
     final notes = '${d['notes'] ?? ''}'.trim();
     final toss = d['tossPos'] is Map ? '${(d['tossPos'] as Map)['state'] ?? ''}' : '';
+    final hiddenAt = d['padHiddenAt'] is Timestamp ? (d['padHiddenAt'] as Timestamp).toDate() : null; // 275차
     final tossLabel = switch (toss) {
       'sent' => '포스 보냄',
       'queued' || 'claimed' => '포스 대기',
@@ -302,7 +399,27 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
               if (tossLabel.isNotEmpty)
                 Text(tossLabel,
                     style: TextStyle(fontSize: 12, color: toss == 'failed' ? Colors.redAccent : Colors.black45)),
+              // 275차: 매장 관리자 패드에서 지운 주문
+              if (hiddenAt != null)
+                Container(
+                  margin: const EdgeInsets.only(top: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  decoration: BoxDecoration(color: const Color(0xFFFDECEA), borderRadius: BorderRadius.circular(10)),
+                  child: Text('패드에서 지움 ${_hm(hiddenAt)}',
+                      style: const TextStyle(fontSize: 12, color: Color(0xFFC0392B), fontWeight: FontWeight.w600)),
+                ),
             ],
+          ),
+          // 275차: 기록에서 진짜 지우기 — 완료된 주문만 (규칙도 같음)
+          SizedBox(
+            width: 40,
+            child: status == 'completed'
+                ? IconButton(
+                    onPressed: () => _deleteForever(e),
+                    icon: const Icon(Icons.delete_outline, color: Colors.black38),
+                    tooltip: '기록에서 지우기',
+                  )
+                : null,
           ),
         ],
       ),

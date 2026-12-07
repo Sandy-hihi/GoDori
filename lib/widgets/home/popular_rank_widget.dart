@@ -95,38 +95,40 @@ class _PopularRankWidgetState extends State<PopularRankWidget> {
     final bottomRight = box.localToGlobal(box.size.bottomRight(Offset.zero));
     final anchor = Rect.fromPoints(topLeft, bottomRight);
     setState(() => _open = true);
+    // 276차: 위젯 아래에 붙여 띄우던 것 → 화면 가운데 큰 팝업. 위젯 자리에서 커지며 펼쳐짐
+    final screen0 = MediaQuery.sizeOf(context);
+    final origin = Alignment(
+      screen0.width > 0 ? (anchor.center.dx / screen0.width) * 2 - 1 : 0,
+      screen0.height > 0 ? (anchor.center.dy / screen0.height) * 2 - 1 : 0,
+    );
     final picked = await showGeneralDialog<String>(
       context: context,
       barrierDismissible: true,
       barrierLabel: 'popular',
-      barrierColor: Colors.black26,
-      transitionDuration: const Duration(milliseconds: 160),
-      transitionBuilder: (ctx, anim, _, child) => FadeTransition(
-        opacity: anim,
-        child: SlideTransition(
-          position: Tween(begin: const Offset(0, -0.03), end: Offset.zero).animate(anim),
-          child: child,
-        ),
-      ),
+      barrierColor: Colors.black45,
+      transitionDuration: const Duration(milliseconds: 280),
+      transitionBuilder: (ctx, anim, _, child) {
+        final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
+        return FadeTransition(
+          opacity: CurvedAnimation(parent: anim, curve: const Interval(0, 0.6)),
+          child: ScaleTransition(
+            alignment: origin,
+            scale: Tween(begin: 0.15, end: 1.0).animate(curved),
+            child: child,
+          ),
+        );
+      },
       pageBuilder: (ctx, _, _) {
         final screen = MediaQuery.sizeOf(ctx);
-        final width = (screen.width - 32).clamp(280.0, 620.0).toDouble();
-        final left = anchor.left.clamp(16.0, screen.width - width - 16).toDouble();
-        final below = screen.height - anchor.bottom - 16;
-        final above = anchor.top - 16;
-        final useBelow = below >= 360 || below >= above;
-        return Stack(children: [
-          Positioned(
-            left: left,
-            width: width,
-            top: useBelow ? anchor.bottom + 8 : null,
-            bottom: useBelow ? null : screen.height - anchor.top + 8,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: (useBelow ? below : above).clamp(200.0, 560.0).toDouble()),
-              child: _Panel(entries: entries, games: _games, title: _title),
+        return Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: (screen.width * 0.86).clamp(300.0, 900.0).toDouble(),
+              maxHeight: (screen.height * 0.88).clamp(260.0, 760.0).toDouble(),
             ),
+            child: _Panel(entries: entries, games: _games, title: _title),
           ),
-        ]);
+        );
       },
     );
     if (!mounted) return;
@@ -265,7 +267,7 @@ class _RankLine extends StatelessWidget {
   }
 }
 
-/// ▲n(빨강) · ▼n(파랑) · -(그대로) · NEW
+/// ▲n(빨강) · ▼n(파랑) · NEW · –(그대로 — 276차: 고정 순위·어제 순위 없음도 회색 대시)
 class PopularChange extends StatelessWidget {
   final PopularEntry entry;
   const PopularChange({super.key, required this.entry});
@@ -280,8 +282,9 @@ class PopularChange extends StatelessWidget {
       );
     }
     final c = entry.change;
-    if (c == null) return const SizedBox.shrink();
-    if (c == 0) return const Text('–', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFFB0A99E)));
+    if (c == null || c == 0) {
+      return const Text('–', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: Color(0xFFB0A99E)));
+    }
     final up = c > 0;
     return Row(mainAxisSize: MainAxisSize.min, children: [
       Icon(up ? Icons.arrow_drop_up_rounded : Icons.arrow_drop_down_rounded, size: 22, color: up ? _red : kBlue),
@@ -308,33 +311,34 @@ class _Panel extends StatelessWidget {
       borderRadius: BorderRadius.circular(22),
       clipBehavior: Clip.antiAlias,
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+        padding: const EdgeInsets.fromLTRB(28, 22, 22, 22), // 276차: 큰 팝업
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(children: [
-              const Icon(Icons.local_fire_department_rounded, color: _flame, size: 24),
-              const SizedBox(width: 8),
+              const Icon(Icons.local_fire_department_rounded, color: _flame, size: 30),
+              const SizedBox(width: 10),
               const Expanded(
                 child: GuestText('인기 보드게임 순위',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: kInk)),
+                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: kInk)),
               ),
               IconButton(
                 onPressed: () => Navigator.of(context).pop(),
+                iconSize: 30,
                 icon: const Icon(Icons.close_rounded, color: kMuted),
               ),
             ]),
             const GuestText('최근 30일 동안 손님들이 많이 찾은 게임이에요',
-                style: TextStyle(fontSize: 12.5, color: kMuted)),
-            const SizedBox(height: 10),
+                style: TextStyle(fontSize: 15, color: kMuted)),
+            const SizedBox(height: 16),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 for (var c = 0; c < 2; c++) ...[
-                  if (c > 0) const SizedBox(width: 12),
+                  if (c > 0) const SizedBox(width: 24),
                   Expanded(
                     child: Column(children: [for (final e in cols[c]) _row(context, e)]),
                   ),
@@ -354,33 +358,33 @@ class _Panel extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       onTap: () => Navigator.of(context).pop(e.gameId),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7), // 276차: 큰 팝업 — 사진·글씨 크게
         child: Row(children: [
           SizedBox(
-            width: 24,
+            width: 30,
             child: Text('${e.rank}',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: e.rank <= 3 ? _flame : kInk)),
-          ),
-          const SizedBox(width: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: SizedBox(
-              width: 40,
-              height: 40,
-              child: hasValidImage(img)
-                  ? AppNetworkImage(imageUrl: img, fit: BoxFit.cover, cacheWidth: 120)
-                  : const ColoredBox(color: kBg, child: Icon(Icons.casino_outlined, size: 20, color: kMuted)),
-            ),
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: e.rank <= 3 ? _flame : kInk)),
           ),
           const SizedBox(width: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(
+              width: 56,
+              height: 56,
+              child: hasValidImage(img)
+                  ? AppNetworkImage(imageUrl: img, fit: BoxFit.cover, cacheWidth: 160)
+                  : const ColoredBox(color: kBg, child: Icon(Icons.casino_outlined, size: 26, color: kMuted)),
+            ),
+          ),
+          const SizedBox(width: 14),
           Expanded(
             child: Text(title(g),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: kInk)),
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: kInk)),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 6),
           PopularChange(entry: e),
         ]),
       ),

@@ -24,3 +24,13 @@ List<String> groupOrderItems(List<dynamic> items, List<dynamic>? lines, List<Str
   });
   return [for (final i in idx) texts[i]];
 }
+
+/// 275차: 매장 관리자 패드 주문 목록의 '하루' 시작 — 한국 시간 아침 6시 (UTC로 돌려줌).
+/// 6시 전(새벽)이면 전날 아침 6시. 패드 목록은 이 시각 뒤 주문만 보여서 매일 아침 6시에 저절로 비워짐
+/// (주문 문서는 지우지 않음 — 관리자 웹 '주문 기록'에 그대로 남음)
+DateTime padOrderDayStart(DateTime now) {
+  final k = now.toUtc().add(const Duration(hours: 9)); // 한국 시각
+  var start = DateTime.utc(k.year, k.month, k.day, 6); // 한국 날짜의 6시 (한국 시각으로 적음)
+  if (k.isBefore(start)) start = start.subtract(const Duration(days: 1));
+  return start.subtract(const Duration(hours: 9)); // → 진짜 UTC
+}

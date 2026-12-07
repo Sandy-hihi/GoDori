@@ -16,4 +16,15 @@ void main() {
     expect(groupOrderItems(items, null, ['식사', '음료']), items);
     expect(groupOrderItems(items, [l('음료')], ['식사', '음료']), items);
   });
+
+  test('275차 패드 주문 목록 하루 시작 = 한국 아침 6시', () {
+    // 한국 12/7 22:30 (UTC 13:30) → 한국 12/7 06:00 = UTC 12/6 21:00
+    expect(padOrderDayStart(DateTime.utc(2026, 12, 7, 13, 30)), DateTime.utc(2026, 12, 6, 21));
+    // 한국 12/8 05:59 (UTC 12/7 20:59) → 아직 전날 하루
+    expect(padOrderDayStart(DateTime.utc(2026, 12, 7, 20, 59)), DateTime.utc(2026, 12, 6, 21));
+    // 한국 12/8 06:00 딱 → 새 하루
+    expect(padOrderDayStart(DateTime.utc(2026, 12, 7, 21)), DateTime.utc(2026, 12, 7, 21));
+    // 한국 1/1 00:30 (UTC 12/31 15:30) → 한국 12/31 06:00
+    expect(padOrderDayStart(DateTime.utc(2026, 12, 31, 15, 30)), DateTime.utc(2026, 12, 30, 21));
+  });
 }

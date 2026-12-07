@@ -76,7 +76,19 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
       .where('isAcknowledged', isEqualTo: false)
       .snapshots()
       .metered();
-  late final Stream<QuerySnapshot> _ordersView = StoreScope.col('orders')
+  // 275차: 주문 목록은 '오늘 아침 6시(한국) 뒤' 주문만 — 매일 아침 6시에 저절로 비워짐(문서는 안 지움).
+  //   예전엔 지우지 않은 주문을 전부 구독해서, 주문이 쌓일수록 읽기가 늘었음
+  DateTime _padSince = padOrderDayStart(DateTime.now());
+  late Stream<QuerySnapshot> _ordersView = _ordersFrom(_padSince);
+  Timer? _dayTimer;
+  // 275차(검사관): 6시 전에 들어와 아직 안 끝난 주문(접수·준비중·준비 완료)은 6시가 지나도 목록에 남김 —
+  //   진행 중 주문만 따로 구독해서 합침(방 현황판과 같은 모양, 진행 중 주문만이라 읽기 적음)
+  late final Stream<QuerySnapshot> _activeView = StoreScope.col('orders')
+      .where('status', whereIn: const ['pending', 'preparing', 'ready'])
+      .snapshots()
+      .metered();
+  static Stream<QuerySnapshot> _ordersFrom(DateTime since) => StoreScope.col('orders')
+      .where('timestamp', isGreaterThanOrEqualTo: Timestamp.fromDate(since))
       .orderBy('timestamp', descending: true)
       .snapshots()
       .metered();
@@ -101,6 +113,15 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
     super.initState();
     _listenForStaffCalls();
     _listenForOrders();
+    // 275차: 1분마다 '하루'가 바뀌었는지(아침 6시 지남) 보고 바뀌었으면 구독을 새로 (패드가 잠들었다 깨도 맞게)
+    _dayTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      final since = padOrderDayStart(DateTime.now());
+      if (since == _padSince || !mounted) return;
+      setState(() {
+        _padSince = since;
+        _ordersView = _ordersFrom(since);
+      });
+    });
     _featureSubscription = StoreFeaturesService.watch().listen(_onFeatures); // 232차
     _categorySubscription = StoreScope.col('settings').doc('categories').snapshots().listen((d) {
       final list = (d.data()?['list'] as List?)?.map((e) => e.toString()).toList() ?? const <String>[];
@@ -190,6 +211,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
   @override
   void dispose() {
     _tabs.dispose();
+    _dayTimer?.cancel(); // 275차
     _featureSubscription?.cancel();
     _callSubscription?.cancel();
     _orderSubscription?.cancel();
@@ -211,9 +233,15 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
     });
   }
 
-  // 2. 주문 삭제 함수
+  // 2. 주문 삭제 — 275차: 패드 목록에서만 숨김(padHiddenAt). 주문 문서는 남아서 관리자 웹 '주문 기록'에서
+  //   잘못 지운 주문을 확인할 수 있음. 진짜 지우기는 관리자 웹 '주문 기록'에서만 (firestore.rules)
   Future<void> _deleteOrder(String docId) async {
-    await StoreScope.col('orders').doc(docId).delete();
+    try {
+      await StoreScope.col('orders').doc(docId).update({'padHiddenAt': FieldValue.serverTimestamp()});
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('삭제하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요. ($e)')));
+    }
   }
 
   // 직원 호출 확인 처리
@@ -453,16 +481,26 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
           // ── 주문 목록 섹션 ──
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
+              stream: _activeView, // 275차: 6시 전 진행 중 주문
+              builder: (context, activeSnap) => StreamBuilder<QuerySnapshot>(
               stream: _ordersView, // 238차
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+                if (!snapshot.hasData) {
                   return const Center(child: Text('대기 중인 주문이 없습니다.', style: TextStyle(color: Colors.white, fontSize: 18)));
                 }
 
-                final orders = snapshot.data!.docs;
+                // 275차: 패드에서 지운(숨긴) 주문은 빼고, 6시 전에 들어와 아직 진행 중인 주문은 맨 아래에 더함
+                final todayIds = snapshot.data!.docs.map((d) => d.id).toSet();
+                final orders = [
+                  ...snapshot.data!.docs,
+                  ...?activeSnap.data?.docs.where((d) => !todayIds.contains(d.id)),
+                ].where((d) => (d.data() as Map<String, dynamic>?)?['padHiddenAt'] == null).toList();
+                if (orders.isEmpty) {
+                  return const Center(child: Text('대기 중인 주문이 없습니다.', style: TextStyle(color: Colors.white, fontSize: 18)));
+                }
 
                 return ListView.builder(
                   padding: const EdgeInsets.all(16.0),
@@ -599,6 +637,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
                 );
               },
             ),
+            ), // 275차: 바깥 StreamBuilder(_activeView)
           ),
         ],
       ),

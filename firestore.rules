@@ -98,8 +98,16 @@ service cloud.firestore {
                       && orderStepOk(resource.data.status, request.resource.data.status)
                       && request.resource.data.get('paid', false) is bool;
 
-        // 관리자 주문현황: '완료'된 주문만 삭제 가능
-        allow delete: if isAdmin() && resource.data.status == 'completed';
+        // 275차: 매장 관리자 패드의 [삭제] = 패드 목록에서만 숨김(padHiddenAt = 서버 시각). 완료된 주문만, 이 칸 하나만
+        allow update: if isAdmin()
+                      && resource.data.status == 'completed'
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['padHiddenAt'])
+                      && request.resource.data.padHiddenAt == request.time;
+
+        // 진짜 삭제: 관리자 웹 '주문 기록'(admin_order_log_screen.dart)에서만, '완료'된 주문만.
+        //   275차: 예전엔 관리자 패드도 지울 수 있어서 패드에서 잘못 지우면 기록에서도 사라졌음 → 관리자 웹 로그인(uid admin-web.매장)만
+        allow delete: if isAdmin() && request.auth.uid == 'admin-web.' + storeId
+                      && resource.data.status == 'completed';
       }
 
       // ── 직원 호출 ──
@@ -129,7 +137,9 @@ service cloud.firestore {
                       && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isAcknowledged'])
                       && request.resource.data.isAcknowledged == true;
 
-        allow delete: if false;
+        // 275차: 관리자 웹 '주문 기록'의 [이날 기록 모두 지우기]에서만, 확인한 호출만 (주문 삭제와 같은 관리자 웹 로그인)
+        allow delete: if isAdmin() && request.auth.uid == 'admin-web.' + storeId
+                      && resource.data.isAcknowledged == true;
       }
 
       // ── 보드게임 / 메뉴 ── 누구나 보기, 그 매장 관리자만 수정
