@@ -171,8 +171,9 @@ class HomeShortcutTile extends StatelessWidget {
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: textColor)),
         if (sub != null)
+          // 267차: 안내 멘트가 '…'로 잘리지 않게 두 줄까지 (외국어는 더 김). 칸보다 길면 타일 전체가 같이 줄어듦
           GuestText(sub!,
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12.5, color: textColor.withValues(alpha: 0.65))),

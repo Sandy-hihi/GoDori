@@ -173,7 +173,8 @@ class _PopularRankWidgetState extends State<PopularRankWidget> {
           child: const Icon(Icons.local_fire_department_rounded, color: _flame, size: 18),
         ),
         const SizedBox(width: 8),
-        const GuestText('인기 보드게임',
+        // 268차: '인기 보드게임' → '인기' (게임 이름 칸을 넓히려고)
+        const GuestText('인기',
             maxLines: 1, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800, color: kInk)),
       ]);
 
@@ -193,7 +194,7 @@ class _PopularRankWidgetState extends State<PopularRankWidget> {
                 padding: const EdgeInsets.only(left: 14, right: 10),
                 child: Row(children: [
                   _label(),
-                  Container(width: 1, height: 22, margin: const EdgeInsets.symmetric(horizontal: 12), color: kLine),
+                  Container(width: 1, height: 22, margin: const EdgeInsets.symmetric(horizontal: 10), color: kLine),
                   Expanded(child: child),
                   arrow,
                 ]),
@@ -237,11 +238,26 @@ class _RankLine extends StatelessWidget {
             style: TextStyle(fontSize: big ? 22 : 18, fontWeight: FontWeight.w900, color: top3 ? _flame : kInk)),
       ),
       const SizedBox(width: 8),
+      // 268차: 긴 게임 이름은 글씨를 75%까지 줄여서 끝까지 보이게 (그래도 길면 그때만 '…')
       Expanded(
-        child: Text(title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: big ? 19 : 16, fontWeight: FontWeight.w700, color: kInk)),
+        child: LayoutBuilder(builder: (context, c) {
+          final base = DefaultTextStyle.of(context).style.merge(TextStyle(fontSize: big ? 19 : 16, fontWeight: FontWeight.w700, color: kInk));
+          var style = base;
+          if (c.maxWidth.isFinite && c.maxWidth > 0) {
+            final tp = TextPainter(
+              text: TextSpan(text: title, style: base),
+              maxLines: 1,
+              textDirection: Directionality.of(context),
+              textScaler: MediaQuery.textScalerOf(context),
+            )..layout();
+            final w = tp.width;
+            tp.dispose();
+            if (w > c.maxWidth) {
+              style = base.copyWith(fontSize: base.fontSize! * (c.maxWidth / w * 0.98).clamp(0.75, 1.0));
+            }
+          }
+          return Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
+        }),
       ),
       const SizedBox(width: 6),
       PopularChange(entry: entry),

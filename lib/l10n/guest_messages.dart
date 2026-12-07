@@ -2178,6 +2178,11 @@ const guestMessages = <String, List<String>> {
     "热门桌游",
     "人気ボードゲーム"
   ],
+  "인기": [
+    "Popular",
+    "热门",
+    "人気"
+  ],
   "인기 보드게임 순위": [
     "Popular board game ranking",
     "热门桌游排行",
