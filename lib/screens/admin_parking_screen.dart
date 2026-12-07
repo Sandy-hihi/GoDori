@@ -282,10 +282,9 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
       'cancelled' => (kAdminMuted, Icons.remove_circle_outline_rounded),
       _ => r.expired(now) ? (kAdminMuted, Icons.timer_off_outlined) : (kAdminWarn, Icons.hourglass_top_rounded),
     };
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 140), // 272차: 오른쪽 좁은 칸에서도 메모가 보이게
-      child: AdminBadge(r.result(now), color: color, icon: icon),
-    );
+    // 274차: 배지엔 짧은 결과만(있음·없음·직접 답 …) — 알바가 직접 쓴 글은 가운데 칸에 전부 보임(예전엔 배지에서 잘렸음)
+    final label = r.status == 'answered' ? (r.answerLabel.isNotEmpty ? r.answerLabel : '직접 답') : r.result(now);
+    return AdminBadge(label, color: color, icon: icon);
   }
 
   /// 272차: 위 요약 한 줄 — 주차 차량(같은 구독) + 확인 요청(최근 30건 안에서, 따로 읽지 않음)
@@ -295,6 +294,7 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
     final cars = _cars ?? const <ParkedCar>[];
     final parked = cars.where((c) => c.parked(now)).length;
     final inToday = cars.where((c) => c.inAt != null && !c.inAt!.isBefore(today)).length;
+    final outToday = cars.where((c) => c.gone(now) && c.leftAt(now) != null && !c.leftAt(now)!.isBefore(today)).length;
     final full = _spaces > 0 && parked >= _spaces;
     final reqs = (_recent ?? const <ParkingRequest>[])
         .where((r) => r.requestedAt != null && !r.requestedAt!.isBefore(today))
@@ -308,21 +308,28 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
         label: '지금 주차 중',
         value: _cars == null ? '…' : (_spaces > 0 ? '$parked / $_spaces칸' : '$parked대'),
         color: full ? kAdminDanger : kAdminAccent,
-        note: _spaces > 0 ? null : '칸 수는 매장 설정에서',
+        note: '방 퇴실 10분 뒤 자동 출차', // 274차: 네 칸 모두 설명 줄을 둬서 높이를 맞춤
       ),
       AdminStat(
         icon: full ? Icons.block_rounded : Icons.local_parking_rounded,
         label: '남은 자리',
         value: _spaces == 0 ? '-' : (full ? '만차' : '${_spaces - parked}칸'),
         color: full ? kAdminDanger : kAdminOk,
+        note: _spaces == 0 ? '칸 수는 매장 설정에서 정해요' : '전체 $_spaces칸',
       ),
-      AdminStat(icon: Icons.login_rounded, label: '오늘 들어온 차', value: '$inToday대', color: kAdminInfo),
+      AdminStat(
+        icon: Icons.login_rounded,
+        label: '오늘 들어온 차',
+        value: '$inToday대',
+        color: kAdminInfo,
+        note: '오늘 출차 $outToday대',
+      ),
       AdminStat(
         icon: Icons.help_outline_rounded,
         label: '오늘 자리 확인 요청',
         value: '${reqs.length}건',
         color: kAdminWarn,
-        note: reqs.isEmpty ? null : '있음 $yes · 없음 $no${none > 0 ? ' · 응답 없음 $none' : ''}',
+        note: reqs.isEmpty ? '아직 요청 없음' : '있음 $yes · 없음 $no${none > 0 ? ' · 응답 없음 $none' : ''}',
       ),
     ]);
   }
@@ -416,7 +423,7 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
     final took = r.requestedAt != null && r.answeredAt != null ? r.answeredAt!.difference(r.requestedAt!).inMinutes : null;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 12),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Container(
           width: 64,
           padding: const EdgeInsets.symmetric(vertical: 6),
@@ -433,8 +440,27 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
                 style: TextStyle(
                     fontWeight: r.note.isEmpty ? FontWeight.normal : FontWeight.w600,
                     color: r.note.isEmpty ? Colors.black38 : Colors.black87)),
+            // 274차: 알바가 직접 쓴 답 — 잘리지 않게 전부
+            if (r.status == 'answered' && r.text.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(10, 7, 10, 7),
+                decoration: BoxDecoration(color: kAdminPageBg, borderRadius: BorderRadius.circular(8)),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 2),
+                    child: Icon(Icons.chat_bubble_outline_rounded, size: 14, color: kAdminMuted),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(r.text, style: const TextStyle(fontSize: 13.5, color: Colors.black87, height: 1.4)),
+                  ),
+                ]),
+              ),
+            ],
             if (r.status == 'answered') ...[
-              const SizedBox(height: 2),
+              const SizedBox(height: 4),
               Text(
                 '${_hm(r.answeredAt)} 답함 · ${r.answeredBy == 'web' ? '관리자 웹' : '매장 패드'}${took == null ? '' : ' · $took분 걸림'}',
                 style: const TextStyle(fontSize: 12, color: kAdminMuted),
