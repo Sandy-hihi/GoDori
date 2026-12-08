@@ -24,6 +24,7 @@ class OpsSharedVideosTab extends StatefulWidget {
 class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
   final _bggId = TextEditingController();
   final _title = TextEditingController();
+  final _search = TextEditingController(); // 309차: 게임 이름·BGG 번호 검색
   final _moveStore = TextEditingController(text: 'platform6'); // 93차: 매장 영상 → 공용 옮기기
   bool _moving = false;
   List<Map<String, dynamic>> _videos = [];
@@ -41,11 +42,22 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
     _load();
   }
 
+  /// 검색어에 맞는 영상만 (게임 이름·BGG 번호, 대소문자·띄어쓰기 무시)
+  List<Map<String, dynamic>> get _filtered {
+    final q = _search.text.replaceAll(' ', '').toLowerCase();
+    if (q.isEmpty) return _videos;
+    return [
+      for (final v in _videos)
+        if ('${v['title'] ?? ''}'.replaceAll(' ', '').toLowerCase().contains(q) || '${v['bggId']}'.contains(q)) v,
+    ];
+  }
+
   @override
   void dispose() {
     _bggId.dispose();
     _title.dispose();
     _moveStore.dispose();
+    _search.dispose();
     super.dispose();
   }
 
@@ -372,6 +384,32 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
             ),
         ),
         const SizedBox(height: 16),
+        if (!_loading && _error == null && _videos.isNotEmpty) ...[
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 340),
+              child: TextField(
+                controller: _search,
+                decoration: toolInput(hint: '게임 이름 또는 BGG 번호 검색').copyWith(
+                  prefixIcon: const Icon(Icons.search, size: 20),
+                  suffixIcon: _search.text.isEmpty
+                      ? null
+                      : IconButton(
+                          icon: const Icon(Icons.close, size: 18),
+                          tooltip: '지우기',
+                          onPressed: () => setState(() {
+                            _search.clear();
+                            _page = 0;
+                          }),
+                        ),
+                ),
+                onChanged: (_) => setState(() => _page = 0),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         if (_loading)
           const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
         else if (_error != null)
@@ -381,12 +419,14 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
           ])
         else if (_videos.isEmpty)
           const Padding(padding: EdgeInsets.all(24), child: Text('아직 올린 공용 영상이 없어요.'))
+        else if (_filtered.isEmpty)
+          const Padding(padding: EdgeInsets.all(24), child: Text('검색 결과가 없어요.'))
         else
           AdminPanel(
             margin: EdgeInsets.zero,
             padding: EdgeInsets.zero,
             child: Column(children: [
-              for (final v in OpsPager.slice(_videos, _page, _pageSize))
+              for (final v in OpsPager.slice(_filtered, _page, _pageSize))
                 ListTile(
                   title: Text("${(v['title'] ?? '').toString().isEmpty ? '(이름 없음)' : v['title']}  ·  BGG #${v['bggId']}"),
                   subtitle: Text('${_qualityText(v, '1080')}   /   ${_qualityText(v, '720')}'
@@ -418,7 +458,7 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
                 ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: OpsPager(page: _page, total: _videos.length, pageSize: _pageSize, onPage: (v) => setState(() => _page = v)),
+                child: OpsPager(page: _page, total: _filtered.length, pageSize: _pageSize, onPage: (v) => setState(() => _page = v)),
               ),
             ]),
           ),

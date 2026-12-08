@@ -62,6 +62,7 @@ class _OpsVideoStatsTabState extends State<OpsVideoStatsTab> {
   Future<Map<String, dynamic>>? _future;
   String? _storesError;
   bool _first = true;
+  final _toc = OpsToc(const ['요약', '매장별 재생', '날짜별 재생', '많이 본 게임', '안 본 게임']); // 309차: 오른쪽 목차
   int _gamePage = 0; // 309차: 전체 보기 버튼 대신 쪽 넘기기
   static const _gamePageSize = 10;
   bool _showUnwatched = false;
@@ -69,8 +70,19 @@ class _OpsVideoStatsTabState extends State<OpsVideoStatsTab> {
   @override
   void initState() {
     super.initState();
+    _toc.addListener(() {
+      if (mounted) setState(() {});
+    });
     _loadStores();
   }
+
+  @override
+  void dispose() {
+    _toc.dispose();
+    super.dispose();
+  }
+
+  List<bool> _vis = const []; // 이번에 그린 구역(목차에 보일 것)
 
   Future<void> _loadStores() async {
     setState(() => _storesError = null);
@@ -142,19 +154,19 @@ class _OpsVideoStatsTabState extends State<OpsVideoStatsTab> {
   }
 
   // ── 화면 조각 ──
-  Widget _box(String title, String? sub, List<Widget> children, {Widget? trailing}) {
-    return AdminPanel(
+  Widget _box(String title, String? sub, List<Widget> children, {Widget? trailing, int? sec}) {
+    final panel = AdminPanel(
       title: title,
       subtitle: sub,
       trailing: trailing,
       margin: const EdgeInsets.only(bottom: 20),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
     );
+    return sec == null ? panel : _toc.section(sec, panel);
   }
 
   Widget _tile(String label, String value, {String? note}) {
     return Container(
-      width: 200,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
           color: const Color(0xFFF6F7F9), borderRadius: BorderRadius.circular(10), border: Border.all(color: kAdminBorder)),
@@ -352,22 +364,25 @@ class _OpsVideoStatsTabState extends State<OpsVideoStatsTab> {
     final unwatched = [for (final t in (d['unwatched'] as List?) ?? const []) '$t'];
     final videoGames = _num(d['videoGames']);
     final period = days == 0 ? '전체(누적)' : '${d['from']} ~ 오늘';
+    _vis = [true, all, days > 1 && daily.isNotEmpty, true, !all && videoGames > 0];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _box(
         '요약',
         '$period (한국 날짜)${all ? ' · 운영 중인 매장 ${_n(_num(d['storeCount']))}곳 합계' : ''}',
         [
-          Wrap(spacing: 12, runSpacing: 12, children: [
+          OpsCardGrid(minWidth: 190, children: [
             _tile('${_periodName(days)} 재생', '${_n(total)}회'),
             _tile('재생된 게임', '${_n(_num(d['gamesPlayed']))}개'),
             if (days > 1) _tile('하루 평균', '${(total / days).toStringAsFixed(total / days < 10 ? 1 : 0)}회'),
             _tile('매장 영상 있는 게임', '${_n(videoGames)}개', note: '공용 영상만 쓰는 게임은 빼고 셈'),
           ]),
         ],
+        sec: 0,
       ),
-      if (all) _box('매장별 재생', '누르면 그 매장만 봐요.', [_perStore(d)]),
+      if (all) _box('매장별 재생', '누르면 그 매장만 봐요.', [_perStore(d)], sec: 1),
       if (days > 1 && daily.isNotEmpty)
         _box('날짜별 재생', null, [_dailyChart(daily)],
+            sec: 2,
             trailing: Text(
                 '가장 많은 날 ${_n(daily.fold<num>(0, (m, r) => _num(r['plays']) > m ? _num(r['plays']) : m))}회',
                 style: const TextStyle(color: Colors.black45, fontSize: 12))),
@@ -375,6 +390,7 @@ class _OpsVideoStatsTabState extends State<OpsVideoStatsTab> {
         '많이 본 게임 (${_n(_num(d['gamesPlayed']))}개)',
         all ? '전체 매장은 게임 이름으로 합침 · 공용 영상 재생도 같이 셈' : '공용 영상 재생도 같이 셈',
         [_gameList(d)],
+        sec: 3,
       ),
       if (!all && videoGames > 0)
         _box(
@@ -402,6 +418,7 @@ class _OpsVideoStatsTabState extends State<OpsVideoStatsTab> {
                 ),
             ],
           ],
+          sec: 4,
         ),
     ]);
   }
@@ -428,13 +445,10 @@ class _OpsVideoStatsTabState extends State<OpsVideoStatsTab> {
           children: [
             SizedBox(
               width: 320,
-              child: DropdownButton<String>(
-                value: storeItems.any((i) => i.value == _storeId) ? _storeId : 'all',
-                isExpanded: true,
-                underline: const SizedBox.shrink(),
+              child: OpsStorePicker(
+                value: _storeId,
                 items: storeItems,
                 onChanged: (v) {
-                  if (v == null) return;
                   _storeId = v;
                   _reload();
                 },
@@ -464,6 +478,7 @@ class _OpsVideoStatsTabState extends State<OpsVideoStatsTab> {
         );
 
         Widget body;
+        var loaded = false;
         if (_storesError != null) {
           body = _Retry(message: _storesError!, onRetry: _loadStores);
         } else if (_future == null || snap.connectionState != ConnectionState.done) {
@@ -472,6 +487,11 @@ class _OpsVideoStatsTabState extends State<OpsVideoStatsTab> {
           body = _Retry(message: '${snap.error}', onRetry: _reload);
         } else {
           body = _content(snap.data!);
+          loaded = true;
+        }
+        if (loaded) {
+          return _toc.layout(context,
+              header: [top, const SizedBox(height: 14), header, const SizedBox(height: 20)], body: [body], visible: _vis);
         }
         return ListView(
           padding: const EdgeInsets.all(24),

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
+import 'ops_pager.dart';
 import 'ops_service.dart';
 
 /// 운영자 페이지 '매장 통계' 탭 (65차) — 매장별로 손님이 많이 주문한 메뉴·많이 찾은 게임
@@ -48,13 +49,27 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
   String? _storesError;
   bool _first = true;
   static const _pageSize = 10; // 인기 메뉴·많이 찾는 게임 표 한 쪽 줄 수 (서버는 상위 50개를 보냄 — 화면에서만 나눔)
+  final _toc = OpsToc(const ['요약', '시간대별 주문', '인기 메뉴', '많이 찾는 게임']); // 309차: 오른쪽 목차
+  final _menuQ = TextEditingController(); // 309차: 표 안 검색
+  final _gameQ = TextEditingController();
   int _menuPage = 0;
   int _gamePage = 0;
 
   @override
   void initState() {
     super.initState();
+    _toc.addListener(() {
+      if (mounted) setState(() {});
+    });
     _loadStores();
+  }
+
+  @override
+  void dispose() {
+    _toc.dispose();
+    _menuQ.dispose();
+    _gameQ.dispose();
+    super.dispose();
   }
 
   Future<void> _loadStores() async {
@@ -162,7 +177,6 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
 
   Widget _tile(String label, String value, {String? note}) {
     return Container(
-      width: 200,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
           color: const Color(0xFFF6F7F9), borderRadius: BorderRadius.circular(10), border: Border.all(color: kAdminBorder)),
@@ -257,10 +271,55 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
         ),
       );
 
+  /// 표 위 검색 칸 — 이름으로 거름(원래 순위는 그대로 보임)
+  Widget _searchField(TextEditingController c, String hint, VoidCallback onChanged) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: TextField(
+              controller: c,
+              decoration: toolInput(hint: hint).copyWith(
+                prefixIcon: const Icon(Icons.search, size: 20),
+                suffixIcon: c.text.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.close, size: 18),
+                        tooltip: '지우기',
+                        onPressed: () {
+                          c.clear();
+                          onChanged();
+                        },
+                      ),
+              ),
+              onChanged: (_) => onChanged(),
+            ),
+          ),
+        ),
+      );
+
+  /// 검색어에 맞는 줄만 (원래 순위를 '_rk'로 달아 둠)
+  List<Map<String, dynamic>> _filterRows(List<Map<String, dynamic>> rows, String q, List<String> keys) {
+    final w = q.replaceAll(' ', '').toLowerCase();
+    return [
+      for (var i = 0; i < rows.length; i++)
+        if (w.isEmpty || keys.any((k) => '${rows[i][k] ?? ''}'.replaceAll(' ', '').toLowerCase().contains(w))) {...rows[i], '_rk': i},
+    ];
+  }
+
   Widget _menuTable(Map<String, dynamic> d) {
     final all = d['storeId'] == 'all';
-    final allMenus = _rows(d['menus']);
-    if (allMenus.isEmpty) return const Text('아직 주문 기록이 없어요.', style: TextStyle(color: Colors.black54));
+    final everyMenu = _rows(d['menus']);
+    if (everyMenu.isEmpty) return const Text('아직 주문 기록이 없어요.', style: TextStyle(color: Colors.black54));
+    final allMenus = _filterRows(everyMenu, _menuQ.text, ['name', 'category']);
+    final menuSearch = _searchField(_menuQ, '메뉴 이름 검색', () => setState(() => _menuPage = 0));
+    if (allMenus.isEmpty) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        menuSearch,
+        const Text('검색 결과가 없어요.', style: TextStyle(color: Colors.black54)),
+      ]);
+    }
     final pages = (allMenus.length / _pageSize).ceil();
     final page = _menuPage.clamp(0, pages - 1);
     final start = page * _pageSize;
@@ -270,7 +329,7 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
       scrollDirection: Axis.horizontal,
       child: DataTable(
         columnSpacing: 22,
-        dataRowMinHeight: 48,
+        dataRowMinHeight: 58,
         dataRowMaxHeight: 58,
         headingTextStyle: const TextStyle(fontWeight: FontWeight.bold, color: _ink),
         columns: [
@@ -291,7 +350,7 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
               final opts = _rows(m['options']).map((o) => '${o['name']} ${_n(_num(o['qty']))}').join(' · ');
               final cat = (m['category'] ?? '').toString();
               return DataRow(cells: [
-                DataCell(_rank(start + i)),
+                DataCell(_rank(_num(m['_rk']).toInt())),
                 DataCell(Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -325,6 +384,7 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
       ),
     );
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      menuSearch,
       table,
       _pager(page, allMenus.length, (v) => setState(() => _menuPage = v)),
     ]);
@@ -332,8 +392,16 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
 
   Widget _gameTable(Map<String, dynamic> d) {
     final all = d['storeId'] == 'all';
-    final allGames = _rows(d['games']);
-    if (allGames.isEmpty) return const Text('아직 게임 조회 기록이 없어요.', style: TextStyle(color: Colors.black54));
+    final everyGame = _rows(d['games']);
+    if (everyGame.isEmpty) return const Text('아직 게임 조회 기록이 없어요.', style: TextStyle(color: Colors.black54));
+    final allGames = _filterRows(everyGame, _gameQ.text, ['title']);
+    final gameSearch = _searchField(_gameQ, '게임 이름 검색', () => setState(() => _gamePage = 0));
+    if (allGames.isEmpty) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        gameSearch,
+        const Text('검색 결과가 없어요.', style: TextStyle(color: Colors.black54)),
+      ]);
+    }
     final pages = (allGames.length / _pageSize).ceil();
     final page = _gamePage.clamp(0, pages - 1);
     final start = page * _pageSize;
@@ -342,6 +410,8 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
       scrollDirection: Axis.horizontal,
       child: DataTable(
         columnSpacing: 22,
+        dataRowMinHeight: 58,
+        dataRowMaxHeight: 58,
         headingTextStyle: const TextStyle(fontWeight: FontWeight.bold, color: _ink),
         columns: [
           const DataColumn(label: Text('순위')),
@@ -355,7 +425,7 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
         rows: [
           for (var i = 0; i < games.length; i++)
             DataRow(cells: [
-              DataCell(_rank(start + i)),
+              DataCell(_rank(_num(games[i]['_rk']).toInt())),
               DataCell(Text('${games[i]['title']}', style: const TextStyle(fontWeight: FontWeight.w600))),
               DataCell(Text(_n(_num(games[i]['views'])))),
               DataCell(Text(_n(_num(games[i]['plays'])))),
@@ -395,6 +465,7 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
       ),
     );
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      gameSearch,
       table,
       _pager(page, allGames.length, (v) => setState(() => _gamePage = v)),
     ]);
@@ -408,18 +479,18 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
     final all = d['storeId'] == 'all';
     final empty = orders == 0 && views == 0 && plays == 0;
 
-    final menuBox = _box(
+    final menuBox = _toc.section(2, _box(
       '인기 메뉴',
       '손님 패드 주문 기준 (카운터에서 받은 주문·할인·취소는 빠짐). 비중 = 전체 주문 개수 중 이 메뉴'
           '${all ? ' · 전체 매장은 메뉴 이름으로 합침' : ''}',
       [_menuTable(d)],
-    );
-    final gameBox = _box(
+    ));
+    final gameBox = _toc.section(3, _box(
       '많이 찾는 게임',
       '상세 조회 = 손님이 패드에서 게임을 눌러 상세를 연 횟수(같은 패드에서 30초 안에 다시 연 건 1번) · '
           '룰 영상 = 패드에서 룰 영상을 재생한 횟수${all ? ' · 전체 매장은 게임 이름으로 합침' : ''}',
       [_gameTable(d)],
-    );
+    ));
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (empty)
@@ -433,11 +504,11 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
             style: TextStyle(height: 1.5),
           ),
         ),
-      _box(
+      _toc.section(0, _box(
         '요약',
         '${d['from']} ~ 오늘 (한국 날짜)${all ? ' · 운영 중인 매장 ${_n(_num(d['storeCount']))}곳 합계' : ''}',
         [
-          Wrap(spacing: 12, runSpacing: 12, children: [
+          OpsCardGrid(minWidth: 190, children: [
             _tile('패드 주문', '${_n(orders)}건', note: activeDays > 0 ? '기록 있는 날 ${_n(activeDays)}일' : null),
             _tile('주문 금액', _won(revenue), note: orders > 0 ? '주문당 평균 ${_won(revenue / orders)}' : null),
             _tile('주문한 메뉴', '${_n(items)}개', note: orders > 0 ? '주문당 ${(items / orders).toStringAsFixed(1)}개' : null),
@@ -445,15 +516,15 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
             _tile('룰 영상 재생', _n(plays)),
           ]),
         ],
-      ),
-      _box('시간대별 주문', '패드 주문이 들어온 시각(한국 시간). 가장 많은 시간대는 주황색', [_HourBars(hours: hours)]),
+      )),
+      _toc.section(1, _box('시간대별 주문', '패드 주문이 들어온 시각(한국 시간). 가장 많은 시간대는 주황색', [_HourBars(hours: hours)])),
       LayoutBuilder(builder: (context, c) {
         if (c.maxWidth < 1100) return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [menuBox, gameBox]);
-        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        return IntrinsicHeight(child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Expanded(flex: 6, child: menuBox),
           const SizedBox(width: 20),
           Expanded(flex: 5, child: gameBox),
-        ]);
+        ]));
       }),
     ]);
   }
@@ -475,16 +546,16 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
         final data = snap.connectionState == ConnectionState.done && !snap.hasError ? snap.data : null;
         final header = Row(children: [
           Flexible(
-            child: DropdownButton<String>(
-              value: storeItems.any((i) => i.value == _storeId) ? _storeId : 'all',
-              isExpanded: true,
-              underline: const SizedBox.shrink(),
-              items: storeItems,
-              onChanged: (v) {
-                if (v == null) return;
-                _storeId = v;
-                _reload();
-              },
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: OpsStorePicker(
+                value: _storeId,
+                items: storeItems,
+                onChanged: (v) {
+                  _storeId = v;
+                  _reload();
+                },
+              ),
             ),
           ),
           const SizedBox(width: 16),
@@ -510,6 +581,7 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
         );
 
         Widget body;
+        var loaded = false;
         if (_storesError != null) {
           body = _Retry(message: _storesError!, onRetry: _loadStores);
         } else if (_future == null || snap.connectionState != ConnectionState.done) {
@@ -518,6 +590,10 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
           body = _Retry(message: '${snap.error}', onRetry: _reload);
         } else {
           body = _content(snap.data!);
+          loaded = true;
+        }
+        if (loaded) {
+          return _toc.layout(context, header: [top, const SizedBox(height: 14), header, const SizedBox(height: 20)], body: [body]);
         }
         return ListView(
           padding: const EdgeInsets.all(24),

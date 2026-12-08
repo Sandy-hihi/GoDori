@@ -753,6 +753,80 @@ class _UsageTab extends StatefulWidget {
 }
 
 class _UsageTabState extends State<_UsageTab> {
+  // 309차: 오른쪽 '현재 위치' 목차 — 누르면 그 구역으로 이동, 스크롤하면 지금 보는 구역이 표시됨
+  static const _secNames = ['예상 비용 한눈에', '무료 한도 (Firestore)', 'Firebase 전체', '룰 영상 R2 요금', '그 밖의 서비스', '매장별'];
+  final _scroll = ScrollController();
+  final _listKey = GlobalKey();
+  final _secKeys = [for (var i = 0; i < _secNames.length; i++) GlobalKey()];
+  int _cur = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    final top = (_listKey.currentContext?.findRenderObject() as RenderBox?)?.localToGlobal(Offset.zero).dy ?? 0;
+    var next = 0;
+    for (var i = 0; i < _secKeys.length; i++) {
+      final box = _secKeys[i].currentContext?.findRenderObject() as RenderBox?;
+      if (box == null || !box.attached) continue;
+      if (box.localToGlobal(Offset.zero).dy - top <= 140) next = i;
+    }
+    final px = _scroll.hasClients ? _scroll.position : null;
+    if (px != null && px.maxScrollExtent > 0 && px.pixels >= px.maxScrollExtent - 4) next = _secKeys.length - 1;
+    if (next != _cur) setState(() => _cur = next);
+  }
+
+  Future<void> _goSec(int i) async {
+    final ctx = _secKeys[i].currentContext;
+    if (ctx == null) return;
+    setState(() => _cur = i);
+    await Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
+  }
+
+  /// 오른쪽 목차 (넓은 화면)
+  Widget _tocPanel() => AdminPanel(
+        title: '이 화면',
+        subtitle: '누르면 이동',
+        margin: EdgeInsets.zero,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (var i = 0; i < _secNames.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Material(
+                color: i == _cur ? kAdminAccentSoft : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => _goSec(i),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    child: Text(_secNames[i],
+                        style: TextStyle(
+                            fontSize: 13, fontWeight: i == _cur ? FontWeight.w800 : FontWeight.w500, color: i == _cur ? kAdminAccent : kAdminMuted)),
+                  ),
+                ),
+              ),
+            ),
+        ]),
+      );
+
+  /// 좁은 화면: 위쪽 바로가기 칩
+  Widget _tocChips() => Padding(
+        padding: const EdgeInsets.only(top: 14),
+        child: Wrap(spacing: 8, runSpacing: 8, children: [
+          for (var i = 0; i < _secNames.length; i++) ToolChip(label: _secNames[i], selected: i == _cur, onTap: () => _goSec(i)),
+        ]),
+      );
+
   int _storePage = 0; // 309차: 매장별 표 쪽 넘기기
   static const _storePageSize = 10;
   int _days = 30;
@@ -782,18 +856,20 @@ class _UsageTabState extends State<_UsageTab> {
     }
   }
 
-  Widget _section(String title, String? sub, List<Widget> children) {
-    return AdminPanel(
-      title: title,
-      subtitle: sub,
-      margin: const EdgeInsets.only(bottom: 20),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+  Widget _section(String title, String? sub, List<Widget> children, {Key? key}) {
+    return KeyedSubtree(
+      key: key,
+      child: AdminPanel(
+        title: title,
+        subtitle: sub,
+        margin: const EdgeInsets.only(bottom: 20),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+      ),
     );
   }
 
   Widget _tile(String label, String value, {String? note, Color? color}) {
     return Container(
-      width: 220,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
           color: const Color(0xFFF6F7F9), borderRadius: BorderRadius.circular(10), border: Border.all(color: kAdminBorder)),
@@ -846,9 +922,8 @@ class _UsageTabState extends State<_UsageTab> {
   Widget _meter(String label, double pct, String detail, {String? note}) {
     final color = _usageColor(pct);
     return Container(
-      width: 360,
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: const Color(0xFFF6F7F9), borderRadius: BorderRadius.circular(10)),
+      decoration: BoxDecoration(color: const Color(0xFFF6F7F9), borderRadius: BorderRadius.circular(10), border: Border.all(color: kAdminBorder)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           Expanded(child: Text(label, style: const TextStyle(color: Colors.black54, fontSize: 13))),
@@ -905,7 +980,7 @@ class _UsageTabState extends State<_UsageTab> {
     final sum = fs + run + st + host + r2Period + ai + secret;
     Color level(double v) => v >= 5 ? _red : (v >= 1 ? _orange : _green);
     return [
-      Wrap(spacing: 12, runSpacing: 12, children: [
+      OpsCardGrid(minWidth: 210, children: [
         _tile('Firestore', _usd(fs), note: '무료 사용량 빼고 날마다 계산'),
         _tile('서버 함수', _usd(run), note: '요청 수만 (CPU 시간 빠짐)'),
         _tile('Firebase Storage 전송', _usd(st), note: '최대치 (무료분 안 뺌)'),
@@ -948,7 +1023,7 @@ class _UsageTabState extends State<_UsageTab> {
     final lastDeletes = _num(last['firestoreDeletes']);
     final busy = avg * 1.5;
     return [
-      Wrap(spacing: 12, runSpacing: 12, children: [
+      OpsCardGrid(minWidth: 300, children: [
         _meter('읽기 · 가장 최근 하루 ($lastDate)', pct(lastReads, readLimit), '${_n(lastReads)} / ${_n(readLimit)}', note: '아직 끝나지 않은 날이면 실제보다 적게 보여요'),
         _meter('읽기 · 바쁜 날 환산 (평균 × 1.5)', pct(busy, readLimit), '${_n(busy)} / ${_n(readLimit)}', note: '하루 평균 ${_n(avg)} · 판단 기준은 70%'),
         _meter('읽기 · 이 기간 가장 많았던 날 ($peakDate)', pct(peakReads, readLimit), '${_n(peakReads)} / ${_n(readLimit)}'),
@@ -976,7 +1051,7 @@ class _UsageTabState extends State<_UsageTab> {
           ),
         ),
       ],
-      Wrap(spacing: 12, runSpacing: 12, children: [
+      OpsCardGrid(minWidth: 300, children: [
         _meter('저장 용량 (무료 10GB)', pct, '${_gb(r.bytes)} / 10 GB', note: '${_n(r.files)}개 파일 · 10GB 넘으면 1GB당 월 \$0.015'),
         _tile('R2 월 예상 요금', _usd(r.monthCost),
             color: r.monthCost > 0 ? _orange : _green,
@@ -1037,7 +1112,7 @@ class _UsageTabState extends State<_UsageTab> {
     final sent = _num(totals['storageSentBytes']);
     final stCost = _storageCost(totals);
     return [
-      Wrap(spacing: 12, runSpacing: 12, children: [
+      OpsCardGrid(minWidth: 210, children: [
         _tile('Firestore 읽기', _n(reads), note: '하루 평균 ${_n(days.isEmpty ? 0 : reads / days.length)} (무료 5만/일)'),
         _tile('Firestore 쓰기 · 삭제', '${_n(writes)} · ${_n(deletes)}', note: '무료 2만/일씩'),
         _tile('Firestore 예상 비용', _usd(fsCost), color: fsCost > 1 ? _red : _green, note: '무료 사용량 빼고 날마다 계산'),
@@ -1069,9 +1144,12 @@ class _UsageTabState extends State<_UsageTab> {
     final table = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: DataTable(
+        columnSpacing: 18,
+        horizontalMargin: 8,
         headingTextStyle: const TextStyle(fontWeight: FontWeight.bold, color: _ink),
         columns: const [
           DataColumn(label: Text('매장')),
+          DataColumn(label: Text('R2')),
           DataColumn(label: Text('로그인'), numeric: true),
           DataColumn(label: Text('앱 읽기(추정)'), numeric: true),
           DataColumn(label: Text('읽기 비중'), numeric: true),
@@ -1086,7 +1164,6 @@ class _UsageTabState extends State<_UsageTab> {
           DataColumn(label: Text('AI'), numeric: true),
           DataColumn(label: Text('AI 비용(추정)'), numeric: true),
           DataColumn(label: Text('합계(추정)'), numeric: true),
-          DataColumn(label: Text('')),
         ],
         rows: [
           for (final s in shownRows)
@@ -1104,6 +1181,9 @@ class _UsageTabState extends State<_UsageTab> {
               final id = s['id'] as String;
               return DataRow(cells: [
                 DataCell(Text('${s['name']}\n$id', style: const TextStyle(fontSize: 13))),
+                DataCell(_recounting == id
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : AdminToolGroup(children: [AdminToolButton(icon: Icons.refresh, label: 'R2 다시 세기', onPressed: () => _recount(id))])),
                 c(_n(_num(t['logins']))),
                 c(_n(reads)),
                 c(appReadsAll > 0 ? '${(share * 100).toStringAsFixed(0)}%' : '-'),
@@ -1121,9 +1201,6 @@ class _UsageTabState extends State<_UsageTab> {
                 c(_n(aiCalls)),
                 c(_usd(ai)),
                 DataCell(Text(_usd(total), style: const TextStyle(fontWeight: FontWeight.w800))),
-                DataCell(_recounting == id
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                    : AdminToolGroup(children: [AdminToolButton(icon: Icons.refresh, label: 'R2 다시 세기', onPressed: () => _recount(id))])),
               ]);
             }(),
         ],
@@ -1173,37 +1250,46 @@ class _UsageTabState extends State<_UsageTab> {
         final stores = (usage['stores'] as List?) ?? const [];
         final pTotals = Map<String, dynamic>.from(project['totals'] as Map? ?? {});
         final r2 = _R2Calc(stores, _days);
-        return ListView(
+        final wide = MediaQuery.sizeOf(context).width >= 1150;
+        final list = ListView(
+          key: _listKey,
+          controller: _scroll,
           padding: const EdgeInsets.all(24),
           children: [
             header,
+            if (!wide) _tocChips(),
             const SizedBox(height: 20),
             _section(
               '이 기간 예상 비용 한눈에',
               '서비스별 예상 비용과 합계예요. 전부 추정치라 정확한 청구 금액은 Google Cloud 콘솔 → 결제, Cloudflare·Anthropic 콘솔에서 확인하세요.',
               _summary(stores, project, r2),
+              key: _secKeys[0],
             ),
             _section(
               '무료 한도 사용률 (Firestore)',
               'Firestore 무료 한도는 하루 단위예요(한국 시간 겨울 오후 5시, 여름 오후 4시에 리셋). 아래는 Google 집계(UTC 하루)라 몇 시간 어긋날 수 있어요. '
                   '70%를 넘으면 새 기능을 더하기 전에 줄일 방법부터 보세요(메뉴얼 모음\\서버 비용 총정리.md 4-2).',
               _limits(project),
+              key: _secKeys[1],
             ),
             _section(
               'Firebase 전체 (Google Cloud 집계)',
               '프로젝트 전체 실제 사용량이에요(매장별로는 안 나뉨, UTC 하루 기준, 몇 분 늦게 반영). 비용은 위 기준으로 계산한 추정치예요. '
                   '정확한 청구 금액은 Google Cloud 콘솔 → 결제에서 확인하세요.',
               _project(project),
+              key: _secKeys[2],
             ),
             _section(
               '룰 영상 서버 (Cloudflare R2) 요금',
               'R2는 내보내기(재생 전송)가 무료라 저장 용량이 비용의 대부분이에요. 요청 수(Class A·B)는 서버가 안 세서 영상 재생·올림 횟수로 추정했어요 — 정확한 값은 Cloudflare 대시보드 → R2 → Metrics.',
               _r2Widgets(r2),
+              key: _secKeys[3],
             ),
             _section(
               '그 밖에 비용이 나오는 서비스',
               'Firebase·R2 말고 돈이 나갈 수 있는 서비스예요. 서버가 세는 것(Claude 게임 설명 AI · BGG · Hosting)은 숫자로, 못 세는 것은 어디서 확인하는지 적었어요.',
               _others(stores, pTotals),
+              key: _secKeys[4],
             ),
             _section(
               '매장별 (${usage['from'] ?? ''} ~ 오늘, 한국 날짜)',
@@ -1212,9 +1298,15 @@ class _UsageTabState extends State<_UsageTab> {
                   'AI 비용은 호출 수로 추정, 합계는 Firestore + AI + R2 저장(월 요금을 기간으로 환산)이에요. '
                   'R2 저장 용량이 0인데 영상이 있으면(48차 전에 올린 영상) "R2 다시 세기"를 누르세요(게임 문서를 전부 한 번 읽음).',
               [_storeTable(stores, project, r2)],
+              key: _secKeys[5],
             ),
           ],
         );
+        if (!wide) return list;
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: list),
+          SizedBox(width: 240, child: Padding(padding: const EdgeInsets.fromLTRB(0, 24, 24, 0), child: _tocPanel())),
+        ]);
       },
     );
   }
