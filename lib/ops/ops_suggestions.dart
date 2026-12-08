@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/suggestion_service.dart' show Suggestion;
 
+import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
+
 import 'ops_service.dart';
 
 /// 221차: 운영자 페이지 '건의함' — 모든 매장 관리자가 보낸 건의 (최근 200개), 상태 바꾸기·답장
@@ -43,30 +46,25 @@ class _OpsSuggestionsTabState extends State<OpsSuggestionsTab> {
     final c = TextEditingController(text: s.reply);
     final text = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${s.storeName.isEmpty ? s.storeId : s.storeName} 건의에 답장'),
-        content: SizedBox(
-          width: 520,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(s.text, style: const TextStyle(color: Colors.black54, height: 1.5)),
-              const SizedBox(height: 12),
-              TextField(
-                controller: c,
-                autofocus: true,
-                minLines: 3,
-                maxLines: 8,
-                maxLength: 1000,
-                decoration: const InputDecoration(border: OutlineInputBorder(), hintText: '매장 관리자 웹 건의함에 보여요'),
-              ),
-            ],
+      builder: (ctx) => ToolDialogShell(
+        icon: Icons.reply_outlined,
+        title: '${s.storeName.isEmpty ? s.storeId : s.storeName} 건의에 답장',
+        width: 520,
+        children: [
+          ToolNotice(text: s.text),
+          const SizedBox(height: 12),
+          TextField(
+            controller: c,
+            autofocus: true,
+            minLines: 3,
+            maxLines: 8,
+            maxLength: 1000,
+            decoration: toolInput(hint: '매장 관리자 웹 건의함에 보여요'),
           ),
-        ),
+        ],
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('답장 저장')),
+          ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx)),
+          ToolDialogButton(label: '답장 저장', primary: true, onPressed: () => Navigator.pop(ctx, c.text)),
         ],
       ),
     );
@@ -76,10 +74,9 @@ class _OpsSuggestionsTabState extends State<OpsSuggestionsTab> {
 
   Widget _card(Suggestion s) {
     final busy = _busy.contains('${s.storeId}/${s.id}');
-    return Card(
+    return AdminPanel(
       margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -102,13 +99,13 @@ class _OpsSuggestionsTabState extends State<OpsSuggestionsTab> {
             const SizedBox(height: 10),
             Row(
               children: [
-                SegmentedButton<String>(
-                  segments: [
-                    for (final e in Suggestion.statusNames.entries) ButtonSegment(value: e.key, label: Text(e.value)),
+                ToolSegment<String>(
+                  compact: true,
+                  options: [
+                    for (final e in Suggestion.statusNames.entries) (e.key, e.value, null),
                   ],
-                  selected: {s.status},
-                  showSelectedIcon: false,
-                  onSelectionChanged: busy ? null : (v) => _update(s, status: v.first),
+                  value: s.status,
+                  onChanged: busy ? null : (v) => _update(s, status: v),
                 ),
                 const SizedBox(width: 12),
                 TextButton.icon(
@@ -120,7 +117,6 @@ class _OpsSuggestionsTabState extends State<OpsSuggestionsTab> {
             ),
           ],
         ),
-      ),
     );
   }
 
@@ -133,16 +129,17 @@ class _OpsSuggestionsTabState extends State<OpsSuggestionsTab> {
           padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
           child: Row(
             children: [
-              FilterChip(
-                label: const Text('끝나지 않은 것만'),
+              ToolChip(
+                label: '끝나지 않은 것만',
                 selected: _openOnly,
-                onSelected: (v) {
-                  _openOnly = v;
+                icon: Icons.filter_list,
+                onTap: () {
+                  _openOnly = !_openOnly;
                   _reload();
                 },
               ),
-              const SizedBox(width: 8),
-              TextButton.icon(onPressed: _reload, icon: const Icon(Icons.refresh), label: const Text('새로 보기')),
+              const Spacer(),
+              AdminToolGroup(children: [AdminToolButton(icon: Icons.refresh, label: '새로 보기', onPressed: _reload)]),
             ],
           ),
         ),

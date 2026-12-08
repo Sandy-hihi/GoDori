@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/admin_session.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/screens/admin_toss_pos_screen.dart';
 
@@ -28,14 +29,18 @@ class _StoreFeaturesCardState extends State<StoreFeaturesCard> {
     if (!on) {
       final ok = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('패드 관리자 대시보드를 끌까요?', style: TextStyle(fontWeight: FontWeight.bold)),
-          content: const Text('패드에서 방 번호 0으로 로그인할 수 없게 되고, 지금 열려 있는 패드 대시보드도 바로 닫혀요.\n'
+        builder: (ctx) => ToolDialogShell(
+          icon: Icons.dashboard_outlined,
+          title: '패드 관리자 대시보드를 끌까요?',
+          width: 500,
+          children: const [
+            ToolNotice(kind: ToolNoticeKind.warn, text: '패드에서 방 번호 0으로 로그인할 수 없게 되고, 지금 열려 있는 패드 대시보드도 바로 닫혀요.\n'
               // DEF-017(91차): 관리자 웹엔 주문 화면이 없음(주문은 매장 관리자 패드에서 — 11/8 팀 결정)
               '관리자 웹에는 주문 화면이 없어서, 끄면 패드 주문은 토스 POS(연동 매장)에서만 볼 수 있어요. 언제든 다시 켤 수 있어요.'),
+          ],
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('끄기')),
+            ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
+            ToolDialogButton(label: '끄기', primary: true, onPressed: () => Navigator.pop(ctx, true)),
           ],
         ),
       );

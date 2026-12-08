@@ -4,8 +4,9 @@ import 'package:boardpad/services/option_library.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/toss_pos_service.dart';
 import 'package:boardpad/services/translate_sync.dart';
-import 'package:boardpad/widgets/admin_busy_dialog.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
+import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:boardpad/widgets/admin_dialog_width.dart';
 
 /// 121차: 포스와 다르게 된 고도리 메뉴를 포스 값으로 맞추기 (관리자 웹 '토스 POS 연동 > 메뉴 연결')
@@ -296,24 +297,23 @@ class _PosSyncDialogState extends State<PosSyncDialog> {
         _diffs.every((d) => (_pick[d.menuId] ?? const {}).containsAll({if (d.priceDiff) 'price', if (d.optionDiff) 'options'}));
     return PopScope(
       canPop: !_busy,
-      child: AlertDialog(
-        title: const Text('포스와 다른 메뉴 맞추기', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: SizedBox(
-          width: adminDialogWidth(context, 680),
-          height: 540,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                '포스 상품과 연결된 고도리 메뉴 중 가격·옵션·이름이 포스와 다른 것이에요. 고른 것만 포스 값으로 고쳐요.\n'
-                '주문은 포스 값으로 결제돼서, 가격·옵션을 맞춰 두면 손님 패드와 계산서가 같아져요. 사진·카테고리·품절은 그대로예요.',
-                style: TextStyle(color: Colors.black54, fontSize: 13, height: 1.5),
+      child: ToolDialogShell(
+        icon: Icons.sync_alt_rounded,
+        title: '포스와 다른 메뉴 맞추기',
+        width: adminDialogWidth(context, 760),
+        fixedHeight: 680,
+        scrollBody: false,
+        children: [
+              const ToolNotice(
+                text: '포스 상품과 연결된 고도리 메뉴 중 가격·옵션·이름이 포스와 다른 것이에요. 고른 것만 포스 값으로 고쳐요.\n'
+                    '주문은 포스 값으로 결제돼서, 가격·옵션을 맞춰 두면 손님 패드와 계산서가 같아져요. 사진·카테고리·품절은 그대로예요.',
               ),
-              const SizedBox(height: 8),
               Row(children: [
-                Text('고칠 메뉴 $_count개', style: const TextStyle(fontWeight: FontWeight.bold)),
+                Text('고칠 메뉴 $_count개', style: const TextStyle(fontWeight: FontWeight.w800)),
                 const Spacer(),
-                TextButton(
+                AdminToolGroup(children: [AdminToolButton(
+                  icon: Icons.done_all_rounded,
+                  label: allOn ? '가격·옵션 모두 풀기' : '가격·옵션 모두 고르기',
                   onPressed: _busy || _diffs.isEmpty
                       ? null
                       : () => setState(() {
@@ -327,10 +327,8 @@ class _PosSyncDialogState extends State<PosSyncDialog> {
                               }
                             }
                           }),
-                  child: Text(allOn ? '가격·옵션 모두 풀기' : '가격·옵션 모두 고르기'),
-                ),
+                )]),
               ]),
-              const Divider(height: 8),
               Expanded(
                 child: _loading
                     ? const Center(child: CircularProgressIndicator())
@@ -344,19 +342,10 @@ class _PosSyncDialogState extends State<PosSyncDialog> {
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(_error!, style: const TextStyle(color: Colors.redAccent)),
                 ),
-            ],
-          ),
-        ),
+        ],
         actions: [
-          TextButton(
-            onPressed: _busy ? null : () => Navigator.of(context).pop(),
-            child: const Text('닫기', style: TextStyle(color: Colors.grey)),
-          ),
-          ElevatedButton(
-            onPressed: _busy || _count == 0 ? null : _apply,
-            style: busyButtonStyle(kAdminAccent),
-            child: Text('$_count개 고치기', style: const TextStyle(fontWeight: FontWeight.bold)),
-          ),
+          ToolDialogButton(label: '닫기', onPressed: _busy ? null : () => Navigator.of(context).pop()),
+          ToolDialogButton(label: _busy ? '고치는 중…' : '$_count개 고치기', primary: true, onPressed: _busy || _count == 0 ? null : _apply),
         ],
       ),
     );

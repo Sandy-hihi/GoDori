@@ -139,12 +139,14 @@ class _OptionLibraryDialogState extends State<OptionLibraryDialog> {
     }
     final ok = await showDialog<bool>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('저장하지 않고 닫을까요?'),
-        content: const Text('바꾼 내용이 사라져요.'),
+      builder: (c) => ToolDialogShell(
+        icon: Icons.warning_amber_rounded,
+        title: '저장하지 않고 닫을까요?',
+        width: 420,
+        children: const [ToolNotice(text: '바꾼 내용이 사라져요.', kind: ToolNoticeKind.warn)],
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('계속 고치기')),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('닫기', style: TextStyle(color: Colors.red))),
+          ToolDialogButton(label: '계속 고치기', onPressed: () => Navigator.pop(c, false)),
+          ToolDialogButton(label: '닫기', primary: true, onPressed: () => Navigator.pop(c, true)),
         ],
       ),
     );
@@ -176,12 +178,14 @@ class _OptionLibraryDialogState extends State<OptionLibraryDialog> {
     final n = _appliedMenus(g).length;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: Text("'${g.name.trim().isEmpty ? '이름 없는 그룹' : g.name.trim()}' 그룹을 지울까요?"),
-        content: Text(n == 0 ? '저장하면 지워져요.' : '저장하면 이 옵션이 들어간 메뉴 $n개에서도 빠져요.'),
+      builder: (c) => ToolDialogShell(
+        icon: Icons.delete_outline_rounded,
+        title: "'${g.name.trim().isEmpty ? '이름 없는 그룹' : g.name.trim()}' 그룹을 지울까요?",
+        width: 460,
+        children: [ToolNotice(text: n == 0 ? '저장하면 지워져요.' : '저장하면 이 옵션이 들어간 메뉴 $n개에서도 빠져요.', kind: ToolNoticeKind.danger)],
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('취소')),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('지우기', style: TextStyle(color: Colors.red))),
+          ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(c, false)),
+          ToolDialogButton(label: '지우기', primary: true, onPressed: () => Navigator.pop(c, true)),
         ],
       ),
     );
@@ -217,19 +221,18 @@ class _OptionLibraryDialogState extends State<OptionLibraryDialog> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
-        builder: (c, setD) => AlertDialog(
-          title: const Text('지금 메뉴 옵션 가져오기'),
-          content: SizedBox(
-            width: 620,
-            height: 460,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text(
-                '메뉴마다 따로 넣은 옵션 중 이름·선택지·값이 같은 것을 하나로 묶었어요. 고른 것은 옵션 목록 그룹이 되고, '
-                '저장하면 그 메뉴들의 옵션이 목록 옵션으로 바뀌어요(손님에게 보이는 내용은 같아요). '
-                '한 카테고리 메뉴 전부에 있으면 카테고리로 붙여요.',
-                style: TextStyle(color: Colors.black54, height: 1.5, fontSize: 13),
+        builder: (c, setD) => ToolDialogShell(
+          icon: Icons.download_rounded,
+          title: '지금 메뉴 옵션 가져오기',
+          width: 680,
+          fixedHeight: 600,
+          scrollBody: false,
+          children: [
+              const ToolNotice(
+                text: '메뉴마다 따로 넣은 옵션 중 이름·선택지·값이 같은 것을 하나로 묶었어요. 고른 것은 옵션 목록 그룹이 되고, '
+                    '저장하면 그 메뉴들의 옵션이 목록 옵션으로 바뀌어요(손님에게 보이는 내용은 같아요). '
+                    '한 카테고리 메뉴 전부에 있으면 카테고리로 붙여요.',
               ),
-              const SizedBox(height: 8),
               Expanded(
                 child: ListView(children: [
                   for (final e in cands)
@@ -250,15 +253,10 @@ class _OptionLibraryDialogState extends State<OptionLibraryDialog> {
                     ),
                 ]),
               ),
-            ]),
-          ),
+          ],
           actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('취소')),
-            FilledButton(
-              onPressed: picked.isEmpty ? null : () => Navigator.pop(c, true),
-              style: FilledButton.styleFrom(backgroundColor: kAdminAccent),
-              child: Text('${picked.length}개 가져오기'),
-            ),
+            ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(c, false)),
+            ToolDialogButton(label: '${picked.length}개 가져오기', primary: true, onPressed: picked.isEmpty ? null : () => Navigator.pop(c, true)),
           ],
         ),
       ),
@@ -310,22 +308,17 @@ class _OptionLibraryDialogState extends State<OptionLibraryDialog> {
           final list = _menus
               .where((m) => q.trim().isEmpty || m.name.contains(q.trim()) || m.category.contains(q.trim()))
               .toList();
-          return AlertDialog(
-            title: const Text('붙일 메뉴 고르기'),
-            content: SizedBox(
-              width: 480,
-              height: 480,
-              child: Column(children: [
+          return ToolDialogShell(
+            icon: Icons.link_rounded,
+            title: '붙일 메뉴 고르기',
+            width: 540,
+            fixedHeight: 620,
+            scrollBody: false,
+            children: [
                 TextField(
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    hintText: '메뉴 이름·카테고리 찾기',
-                    prefixIcon: Icon(Icons.search, size: 20),
-                    border: OutlineInputBorder(),
-                  ),
+                  decoration: toolInput(hint: '메뉴 이름·카테고리 찾기').copyWith(prefixIcon: const Icon(Icons.search, size: 20)),
                   onChanged: (v) => setD(() => q = v),
                 ),
-                const SizedBox(height: 8),
                 Expanded(
                   child: ListView(children: [
                     for (final m in list)
@@ -349,15 +342,10 @@ class _OptionLibraryDialogState extends State<OptionLibraryDialog> {
                         ),
                   ]),
                 ),
-              ]),
-            ),
+            ],
             actions: [
-              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('취소')),
-              FilledButton(
-                onPressed: () => Navigator.pop(c, true),
-                style: FilledButton.styleFrom(backgroundColor: kAdminAccent),
-                child: Text('${chosen.length}개 고르기'),
-              ),
+              ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(c, false)),
+              ToolDialogButton(label: '${chosen.length}개 고르기', primary: true, onPressed: () => Navigator.pop(c, true)),
             ],
           );
         },

@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
+
 import 'ops_service.dart';
 
 /// 운영자 페이지 '매장 통계' 탭 (65차) — 매장별로 손님이 많이 주문한 메뉴·많이 찾은 게임
@@ -124,22 +127,12 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
 
   // ── 화면 조각 ──
   Widget _box(String title, String? sub, List<Widget> children, {Widget? trailing}) {
-    return Container(
+    return AdminPanel(
+      title: title,
+      subtitle: sub,
+      trailing: trailing,
       margin: const EdgeInsets.only(bottom: 20),
-      padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Expanded(child: Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
-          ?trailing,
-        ]),
-        if (sub != null) ...[
-          const SizedBox(height: 4),
-          Text(sub, style: const TextStyle(color: Colors.black54, fontSize: 13, height: 1.5)),
-        ],
-        const SizedBox(height: 16),
-        ...children,
-      ]),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
     );
   }
 
@@ -147,7 +140,8 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
     return Container(
       width: 200,
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: const Color(0xFFF6F7F9), borderRadius: BorderRadius.circular(10)),
+      decoration: BoxDecoration(
+          color: const Color(0xFFF6F7F9), borderRadius: BorderRadius.circular(10), border: Border.all(color: kAdminBorder)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(label, style: const TextStyle(color: Colors.black54, fontSize: 13)),
         const SizedBox(height: 6),
@@ -325,8 +319,6 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
       builder: (context, snap) {
         final data = snap.connectionState == ConnectionState.done && !snap.hasError ? snap.data : null;
         final header = Row(children: [
-          const Text('매장 통계', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-          const SizedBox(width: 20),
           Flexible(
             child: DropdownButton<String>(
               value: storeItems.any((i) => i.value == _storeId) ? _storeId : 'all',
@@ -341,26 +333,26 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
             ),
           ),
           const SizedBox(width: 16),
-          SegmentedButton<int>(
-            segments: const [
-              ButtonSegment(value: 7, label: Text('7일')),
-              ButtonSegment(value: 30, label: Text('30일')),
-              ButtonSegment(value: 90, label: Text('90일')),
-            ],
-            selected: {_days},
-            onSelectionChanged: (v) {
-              _days = v.first;
+          ToolSegment<int>(
+            compact: true,
+            options: const [(7, '7일', null), (30, '30일', null), (90, '90일', null)],
+            value: _days,
+            onChanged: (v) {
+              _days = v;
               _reload();
             },
           ),
-          const SizedBox(width: 12),
-          OutlinedButton.icon(
-            onPressed: data == null ? null : () => _copyCsv(data),
-            icon: const Icon(Icons.copy_all_outlined, size: 18),
-            label: const Text('CSV 복사'),
-          ),
-          IconButton(onPressed: _loadStores, tooltip: '새로고침', icon: const Icon(Icons.refresh)),
         ]);
+        final top = AdminPageHeader(
+          icon: Icons.insights_outlined,
+          title: '매장 통계',
+          actions: [
+            AdminToolGroup(children: [
+              AdminToolButton(icon: Icons.copy_all_outlined, label: 'CSV 복사', onPressed: data == null ? null : () => _copyCsv(data)),
+              AdminToolButton(icon: Icons.refresh, label: '새로고침', onPressed: _loadStores),
+            ]),
+          ],
+        );
 
         Widget body;
         if (_storesError != null) {
@@ -374,7 +366,7 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
         }
         return ListView(
           padding: const EdgeInsets.all(24),
-          children: [header, const SizedBox(height: 20), body],
+          children: [top, const SizedBox(height: 14), header, const SizedBox(height: 20), body],
         );
       },
     );

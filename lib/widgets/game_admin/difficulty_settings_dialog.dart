@@ -7,6 +7,7 @@ import 'package:boardpad/widgets/admin_color_picker.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_dialog_width.dart';
 import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 /// 299차: 보드게임 관리 > [난이도 설정] — 매장마다 난이도 단계의 이름(4개 언어)·색·BGG weight 구간을 정함
 ///  - 단계는 6개 고정. 게임에는 단계의 고유 값(처음 이름)이 저장돼 있어서 이름을 바꿔도 게임을 다시 쓰지 않음 (서버 쓰기 0)
@@ -300,51 +301,21 @@ class _DifficultyDialogState extends State<_DifficultyDialog> {
   Widget build(BuildContext context) {
     final width = adminDialogWidth(context, 940);
     final wide = width >= 780;
-    return AlertDialog(
-      title: Row(children: [
-        Container(
-          width: 38,
-          height: 38,
-          decoration: BoxDecoration(color: kAdminAccent, borderRadius: BorderRadius.circular(11)),
-          child: const Icon(Icons.signal_cellular_alt_rounded, color: Colors.white, size: 22),
-        ),
-        const SizedBox(width: 12),
-        const Text('난이도 설정', style: TextStyle(fontWeight: FontWeight.w800, color: kAdminAccent)),
-      ]),
-      content: SizedBox(
-        width: width,
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+    return ToolDialogShell(
+      icon: Icons.signal_cellular_alt_rounded,
+      title: '난이도 설정',
+      width: width,
+      children: [
             _info(),
-            const SizedBox(height: 14),
             for (final r in _rows) _rowCard(r, wide),
-            if (_saveError != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Text(_saveError!, style: const TextStyle(color: kAdminDanger, fontWeight: FontWeight.w700)),
-              ),
-          ]),
-        ),
-      ),
-      actionsAlignment: MainAxisAlignment.spaceBetween,
+            if (_saveError != null) ToolNotice(text: _saveError!, kind: ToolNoticeKind.danger),
+      ],
+      leftActions: [
+        ToolDialogButton(label: '기본값으로 되돌리기', onPressed: _saving ? null : _resetToDefault),
+      ],
       actions: [
-        TextButton.icon(
-          onPressed: _saving ? null : _resetToDefault,
-          icon: const Icon(Icons.restart_alt, size: 18),
-          label: const Text('기본값으로 되돌리기'),
-        ),
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('취소')),
-          const SizedBox(width: 8),
-          ElevatedButton.icon(
-            onPressed: _saving ? null : _save,
-            icon: _saving
-                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : const Icon(Icons.check, size: 18),
-            label: const Text('저장', style: TextStyle(fontWeight: FontWeight.bold)),
-            style: ElevatedButton.styleFrom(backgroundColor: kAdminAccent, foregroundColor: Colors.white),
-          ),
-        ]),
+        ToolDialogButton(label: '취소', onPressed: _saving ? null : () => Navigator.pop(context)),
+        ToolDialogButton(label: _saving ? '저장 중…' : '저장', primary: true, onPressed: _saving ? null : _save),
       ],
     );
   }

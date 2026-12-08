@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:boardpad/widgets/admin_dialog_width.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 import 'package:boardpad/services/bgg_service.dart';
 import 'game_form.dart';
-import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/game_info_service.dart';
 
@@ -107,14 +107,11 @@ class _GameEditDialogState extends State<GameEditDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('게임 정보 수정', style: TextStyle(fontWeight: FontWeight.bold)),
-      content: SizedBox(
-        width: adminDialogWidth(context, 560),
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+    return ToolDialogShell(
+      icon: Icons.edit_note_rounded,
+      title: '게임 정보 수정',
+      width: adminDialogWidth(context, 640),
+      children: [
               GeekIdRow(
                 form: _form,
                 busy: _busy,
@@ -125,21 +122,11 @@ class _GameEditDialogState extends State<GameEditDialog> {
                 Padding(padding: const EdgeInsets.only(top: 8), child: Text(_note!, style: const TextStyle(color: Colors.black54, fontSize: 12))),
               const SizedBox(height: 16),
               GameFormFields(form: _form, genreList: widget.genreList),
-              if (_error != null)
-                Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: const TextStyle(color: Colors.redAccent))),
-            ],
-          ),
-        ),
-      ),
+              if (_error != null) ToolNotice(text: _error!, kind: ToolNoticeKind.danger),
+      ],
       actions: [
-        TextButton(onPressed: _busy ? null : () => Navigator.pop(context, false), child: const Text('취소', style: TextStyle(color: Colors.grey))),
-        ElevatedButton(
-          onPressed: _busy ? null : _save,
-          style: ElevatedButton.styleFrom(backgroundColor: kAdminAccent, foregroundColor: Colors.white),
-          child: _busy
-              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-              : const Text('저장', style: TextStyle(fontWeight: FontWeight.bold)),
-        ),
+        ToolDialogButton(label: '취소', onPressed: _busy ? null : () => Navigator.pop(context, false)),
+        ToolDialogButton(label: _busy ? '저장 중…' : '저장', primary: true, onPressed: _busy ? null : _save),
       ],
     );
   }

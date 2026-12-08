@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 /// 299차: 관리자 웹 색 고르기 창 — 색 견본 판(70색 + 무채색) · 색상/채도/밝기 막대 · 16진수(#RRGGBB) 직접 입력
 /// 난이도 설정에서 단계 색을 고를 때 씀. 고른 색(불투명) 또는 취소하면 null.
@@ -115,12 +116,11 @@ class _ColorPickerDialogState extends State<_ColorPickerDialog> {
   Widget build(BuildContext context) {
     final cur = _color.toARGB32();
     final onColor = _color.computeLuminance() > 0.6 ? Colors.black87 : Colors.white;
-    return AlertDialog(
-      title: Text(widget.title, style: const TextStyle(fontWeight: FontWeight.bold)),
-      content: SizedBox(
-        width: 520,
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+    return ToolDialogShell(
+      icon: Icons.palette_outlined,
+      title: widget.title,
+      width: 580,
+      children: [
             // 미리보기
             Row(children: [
               Container(
@@ -138,13 +138,10 @@ class _ColorPickerDialogState extends State<_ColorPickerDialog> {
                   onChanged: _onHex,
                   maxLength: 7,
                   inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9a-fA-F#]'))],
-                  decoration: InputDecoration(
-                    isDense: true,
+                  decoration: toolInput(label: '16진수 색').copyWith(
                     counterText: '',
                     prefixText: '#',
-                    labelText: '16진수 색',
                     errorText: _hexBad ? '6자리로 입력' : null,
-                    border: const OutlineInputBorder(),
                   ),
                 ),
               ),
@@ -179,15 +176,13 @@ class _ColorPickerDialogState extends State<_ColorPickerDialog> {
             _slider('색상', _hsv.hue, 360, (v) => _setHsv(_hsv.withHue(v))),
             _slider('채도', _hsv.saturation, 1, (v) => _setHsv(_hsv.withSaturation(v))),
             _slider('밝기', _hsv.value, 1, (v) => _setHsv(_hsv.withValue(v))),
-          ]),
-        ),
-      ),
+      ],
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
-        ElevatedButton(
+        ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context)),
+        ToolDialogButton(
+          label: '이 색으로',
+          primary: true,
           onPressed: _hexBad ? null : () => Navigator.pop(context, Color(0xFF000000 | (_color.toARGB32() & 0xFFFFFF))),
-          style: ElevatedButton.styleFrom(backgroundColor: kAdminAccent, foregroundColor: Colors.white),
-          child: const Text('이 색으로'),
         ),
       ],
     );

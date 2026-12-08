@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/toss_pos_service.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'admin_pos_import_dialog.dart';
 import 'admin_pos_sync_dialog.dart';
 
@@ -648,18 +649,21 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
     final id = '${f['id']}';
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('이 주문을 목록에서 지울까요?'),
-        content: Text('${f['room']}  ${f['time']}\n${((f['items'] as List?) ?? const []).join(', ')}\n\n'
-            '포스로는 보내지 않아요. 포스에 직접 입력했거나 필요 없는 주문일 때만 지워 주세요.\n'
-            '주문 기록에는 \'포스 안 보냄(지움)\'으로 남아요.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(backgroundColor: _red),
-            child: const Text('지우기'),
+      builder: (ctx) => ToolDialogShell(
+        icon: Icons.delete_outline_rounded,
+        title: '이 주문을 목록에서 지울까요?',
+        width: 480,
+        children: [
+          Text('${f['room']}  ${f['time']}\n${((f['items'] as List?) ?? const []).join(', ')}', style: const TextStyle(height: 1.5, fontWeight: FontWeight.w600)),
+          const ToolNotice(
+            text: '포스로는 보내지 않아요. 포스에 직접 입력했거나 필요 없는 주문일 때만 지워 주세요.\n'
+                '주문 기록에는 \'포스 안 보냄(지움)\'으로 남아요.',
+            kind: ToolNoticeKind.warn,
           ),
+        ],
+        actions: [
+          ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
+          ToolDialogButton(label: '지우기', primary: true, onPressed: () => Navigator.pop(ctx, true)),
         ],
       ),
     );
@@ -928,12 +932,16 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
                   final ctrl = TextEditingController(text: swapDisc.isNotEmpty && swapDisc != 'all' ? swapDisc : '');
                   final got = await showDialog<String>(
                     context: context,
-                    builder: (dc) => AlertDialog(
-                      title: const Text('할인 금액 (원)'),
-                      content: TextField(controller: ctrl, autofocus: true, keyboardType: TextInputType.number, decoration: const InputDecoration(hintText: '예: 3500')),
+                    builder: (dc) => ToolDialogShell(
+                      icon: Icons.sell_outlined,
+                      title: '할인 금액 (원)',
+                      width: 400,
+                      children: [
+                        TextField(controller: ctrl, autofocus: true, keyboardType: TextInputType.number, decoration: toolInput(hint: '예: 3500', suffix: '원')),
+                      ],
                       actions: [
-                        TextButton(onPressed: () => Navigator.pop(dc), child: const Text('취소')),
-                        FilledButton(onPressed: () => Navigator.pop(dc, ctrl.text.trim()), child: const Text('확인')),
+                        ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(dc)),
+                        ToolDialogButton(label: '확인', primary: true, onPressed: () => Navigator.pop(dc, ctrl.text.trim())),
                       ],
                     ),
                   );

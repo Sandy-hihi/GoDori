@@ -11,7 +11,8 @@ import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/services/translate_sync.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
-import 'package:boardpad/widgets/admin_dialog_width.dart';
+import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:boardpad/widgets/home/home_theme.dart';
 import 'package:boardpad/widgets/pad_notice_overlay.dart' show PadNoticeText;
 
@@ -236,12 +237,11 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
         runSpacing: 6,
         children: [
           for (final v in values)
-            ChoiceChip(
+            ToolChip(
               // 229차: 보여 주는 시간은 초 단위 — 60초 미만은 'N초'
-              label: Text(seconds ? (v < 60 ? '$v초' : '${v ~/ 60}분') : '$v분'),
+              label: seconds ? (v < 60 ? '$v초' : '${v ~/ 60}분') : '$v분',
               selected: v == selected,
-              selectedColor: kAdminAccentSoft,
-              onSelected: _busy ? null : (_) => onPick(v),
+              onTap: _busy ? null : () => onPick(v),
             ),
         ],
       );
@@ -252,7 +252,7 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(children: [
-              Expanded(child: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold))),
+              Expanded(child: Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800))),
               ?trailing,
             ]),
             const SizedBox(height: 8),
@@ -303,7 +303,7 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
                       style: const TextStyle(height: 1.45),
                     ),
                   ),
-                  TextButton(onPressed: _busy ? null : _clear, child: const Text('지금 내리기')),
+                  AdminToolGroup(children: [AdminToolButton(icon: Icons.close_rounded, label: '지금 내리기', color: kAdminDanger, onPressed: _busy ? null : _clear)]),
                 ],
               ),
             );
@@ -319,26 +319,20 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
                 runSpacing: 6,
                 children: [
                   for (var i = 0; i < _list.items.length; i++)
-                    ChoiceChip(
-                      label: Text(_list.items[i].label),
+                    ToolChip(
+                      label: _list.items[i].label,
                       selected: _preset == i,
-                      selectedColor: kAdminAccentSoft,
-                      onSelected: _busy ? null : (_) => _pick(i),
+                      onTap: _busy ? null : () => _pick(i),
                     ),
-                  ChoiceChip(
-                    avatar: const Icon(Icons.edit, size: 16),
-                    label: const Text('직접 쓰기 (이번 한 번)'),
+                  ToolChip(
+                    icon: Icons.edit,
+                    label: '직접 쓰기 (이번 한 번)',
                     selected: _preset < 0,
-                    selectedColor: kAdminAccentSoft,
-                    onSelected: _busy ? null : (_) => _pick(-1),
+                    onTap: _busy ? null : () => _pick(-1),
                   ),
                 ],
               ),
-              trailing: TextButton.icon(
-                onPressed: _busy ? null : _editPresets,
-                icon: const Icon(Icons.edit_note, size: 20),
-                label: const Text('문구 편집'),
-              ),
+              trailing: AdminToolGroup(children: [AdminToolButton(icon: Icons.edit_note, label: '문구 편집', onPressed: _busy ? null : _editPresets)]),
               hint: _preset < 0
                   ? '미리보기 칸에 바로 써요. 이번 한 번만 보내고 저장하지 않아요(외국어는 보낼 때 자동 번역).'
                   : '미리보기에서 글을 눌러 고칠 수 있어요. 고친 글은 이번에만 — 계속 쓰려면 [문구로 저장].',
@@ -350,14 +344,11 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment(value: true, label: Text('모든 방'), icon: Icon(Icons.select_all)),
-                      ButtonSegment(value: false, label: Text('방 고르기'), icon: Icon(Icons.meeting_room_outlined)),
-                    ],
-                    selected: {_allRooms},
-                    showSelectedIcon: false,
-                    onSelectionChanged: _busy ? null : (v) => setState(() => _allRooms = v.first),
+                  ToolSegment<bool>(
+                    compact: true,
+                    value: _allRooms,
+                    options: const [(true, '모든 방', Icons.select_all), (false, '방 고르기', Icons.meeting_room_outlined)],
+                    onChanged: _busy ? null : (v) => setState(() => _allRooms = v),
                   ),
                   if (!_allRooms) ...[
                     const SizedBox(height: 10),
@@ -366,38 +357,34 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
                       runSpacing: 6,
                       children: [
                         for (var r = 1; r <= roomCount; r++)
-                          FilterChip(
+                          ToolChip(
                             // 223차: 포스에 손님이 있는 방은 사람 표시
-                            label: _posRooms.contains(r)
-                                ? Row(mainAxisSize: MainAxisSize.min, children: [
-                                    Text('$r번'),
-                                    const SizedBox(width: 3),
-                                    const Icon(Icons.person, size: 15, color: kAdminAccent),
-                                  ])
-                                : Text('$r번'),
+                            label: '$r번',
+                            icon: _posRooms.contains(r) ? Icons.person : null,
                             selected: _rooms.contains(r),
-                            selectedColor: kAdminAccentSoft,
-                            checkmarkColor: kAdminAccent,
-                            onSelected: _busy ? null : (on) => setState(() => on ? _rooms.add(r) : _rooms.remove(r)),
+                            onTap: _busy ? null : () => setState(() => _rooms.contains(r) ? _rooms.remove(r) : _rooms.add(r)),
                           ),
-                        TextButton(
-                          onPressed: _busy
-                              ? null
-                              : () => setState(() => _rooms.length == roomCount
-                                  ? _rooms.clear()
-                                  : _rooms.addAll([for (var r = 1; r <= roomCount; r++) r])),
-                          child: Text(_rooms.length == roomCount ? '모두 빼기' : '모두 고르기'),
-                        ),
-                        if (_toss)
-                          TextButton.icon(
-                            onPressed: _busy || _posRooms.isEmpty
+                        AdminToolGroup(children: [
+                          AdminToolButton(
+                            icon: Icons.done_all_rounded,
+                            label: _rooms.length == roomCount ? '모두 빼기' : '모두 고르기',
+                            onPressed: _busy
                                 ? null
-                                : () => setState(() => _rooms
-                                  ..clear()
-                                  ..addAll(_posRooms.where((r) => r <= roomCount))),
-                            icon: const Icon(Icons.person, size: 18),
-                            label: const Text('포스에 손님 있는 방 고르기'),
+                                : () => setState(() => _rooms.length == roomCount
+                                    ? _rooms.clear()
+                                    : _rooms.addAll([for (var r = 1; r <= roomCount; r++) r])),
                           ),
+                          if (_toss)
+                            AdminToolButton(
+                              icon: Icons.person,
+                              label: '포스에 손님 있는 방 고르기',
+                              onPressed: _busy || _posRooms.isEmpty
+                                  ? null
+                                  : () => setState(() => _rooms
+                                    ..clear()
+                                    ..addAll(_posRooms.where((r) => r <= roomCount))),
+                            ),
+                        ]),
                       ],
                     ),
                     if (_toss)
@@ -561,13 +548,16 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
               ),
             ),
             if (_editing)
-              TextButton(
-                onPressed: () {
-                  _draftFocus.unfocus();
-                  setState(() => _editing = false);
-                },
-                child: const Text('다 고침 (패드 모양으로 보기)'),
-              ),
+              AdminToolGroup(children: [
+                AdminToolButton(
+                  icon: Icons.visibility_outlined,
+                  label: '다 고침 (패드 모양으로 보기)',
+                  onPressed: () {
+                    _draftFocus.unfocus();
+                    setState(() => _editing = false);
+                  },
+                ),
+              ]),
           ],
         ),
         if (edited) ...[
@@ -578,15 +568,10 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text("'${_picked!.label}' 문구를 고쳤어요 (이번에만)", style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
-              TextButton(
-                onPressed: _busy ? null : () => setState(() => _draft.text = _presetText!),
-                child: const Text('원래 문구로'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _busy ? null : _saveAsPreset,
-                icon: const Icon(Icons.save_outlined, size: 18),
-                label: const Text('문구로 저장'),
-              ),
+              AdminToolGroup(children: [
+                AdminToolButton(icon: Icons.undo, label: '원래 문구로', onPressed: _busy ? null : () => setState(() => _draft.text = _presetText!)),
+                AdminToolButton(icon: Icons.save_outlined, label: '문구로 저장', onPressed: _busy ? null : _saveAsPreset),
+              ]),
             ],
           ),
         ],
@@ -595,7 +580,7 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
           height: 56,
           child: FilledButton.icon(
             onPressed: _busy || text.trim().isEmpty || (!_allRooms && _rooms.isEmpty) ? null : _send,
-            style: FilledButton.styleFrom(backgroundColor: kAdminAccent),
+            style: FilledButton.styleFrom(backgroundColor: kAdminAccent, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14))),
             icon: const Icon(Icons.campaign_rounded),
             // 223차: 방을 많이 고르면 글이 길어져 넘치던 것 — 한 줄로 줄임(버튼이 글을 Flexible로 감쌈)
             label: Text('${_targetLabel()}에 보내기',
@@ -736,102 +721,91 @@ class _PresetEditorState extends State<_PresetEditor> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('공지 문구 편집', style: TextStyle(fontWeight: FontWeight.bold)),
-      content: SizedBox(
-        width: adminDialogWidth(context, 620),
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                '• 문구에 {N}을 넣으면 보낼 때 남은 시간(분)을 골라 숫자로 바뀌어요. 예: 매장 마감까지 {N}분 남았어요.\n'
-                '• 저장하면 바뀐 문구만 영어·중국어·일본어로 한 번 번역해 두고, 보낼 때는 번역하지 않아요.\n'
-                '• 처음 들어 있던 기본 문구는 앱에 번역이 있어서 번역 비용이 없어요.',
-                style: TextStyle(fontSize: 12.5, color: Colors.black54, height: 1.5),
-              ),
-              const SizedBox(height: 12),
-              for (var i = 0; i < _rows.length; i++)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      SizedBox(
-                        width: 130,
-                        child: TextField(
-                          controller: _rows[i].label,
-                          enabled: !_saving,
-                          maxLength: 12,
-                          decoration: const InputDecoration(labelText: '이름표', isDense: true, counterText: ''),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextField(
-                          controller: _rows[i].text,
-                          enabled: !_saving,
-                          minLines: 1,
-                          maxLines: 3,
-                          maxLength: 80,
-                          decoration: const InputDecoration(labelText: '문구', isDense: true),
-                        ),
-                      ),
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: '위로',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: _saving || i == 0 ? null : () => _move(i, -1),
-                            icon: const Icon(Icons.arrow_upward, size: 18),
-                          ),
-                          IconButton(
-                            tooltip: '아래로',
-                            visualDensity: VisualDensity.compact,
-                            onPressed: _saving || i == _rows.length - 1 ? null : () => _move(i, 1),
-                            icon: const Icon(Icons.arrow_downward, size: 18),
-                          ),
-                        ],
-                      ),
-                      IconButton(
-                        tooltip: '지우기',
-                        onPressed: _saving
-                            ? null
-                            : () => setState(() {
-                                  _rows.removeAt(i).dispose();
-                                }),
-                        icon: const Icon(Icons.close, color: Color(0xFFB33A2A)),
-                      ),
-                    ],
+    return ToolDialogShell(
+      icon: Icons.edit_note,
+      title: '공지 문구 편집',
+      subtitle: '자주 보내는 공지 문구를 만들고 순서를 바꿔요.',
+      width: 640,
+      leftActions: [
+        if (widget.list.custom) ToolDialogButton(label: '기본으로 되돌리기', onPressed: _saving ? null : () => _save(reset: true)),
+      ],
+      children: [
+        const ToolPoints(items: [
+          (Icons.timer_outlined, '문구에 {N}을 넣으면 보낼 때 남은 시간(분)을 골라 숫자로 바뀌어요. 예: 매장 마감까지 {N}분 남았어요.'),
+          (Icons.translate_rounded, '저장하면 바뀐 문구만 영어·중국어·일본어로 한 번 번역해 두고, 보낼 때는 번역하지 않아요.'),
+          (Icons.savings_outlined, '처음 들어 있던 기본 문구는 앱에 번역이 있어서 번역 비용이 없어요.'),
+        ]),
+        const SizedBox(height: 8),
+        for (var i = 0; i < _rows.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 130,
+                  child: TextField(
+                    controller: _rows[i].label,
+                    enabled: !_saving,
+                    maxLength: 12,
+                    decoration: toolInput(label: '이름표').copyWith(counterText: ''),
                   ),
                 ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: _saving || _rows.length >= _max ? null : () => setState(() => _rows.add(_Row('', ''))),
-                  icon: const Icon(Icons.add),
-                  label: Text(_rows.length >= _max ? '문구는 $_max개까지' : '문구 추가'),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _rows[i].text,
+                    enabled: !_saving,
+                    minLines: 1,
+                    maxLines: 3,
+                    maxLength: 80,
+                    decoration: toolInput(label: '문구'),
+                  ),
                 ),
-              ),
-              if (_error != null) Text(_error!, style: const TextStyle(color: Colors.redAccent)),
-            ],
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: '위로',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _saving || i == 0 ? null : () => _move(i, -1),
+                      icon: const Icon(Icons.arrow_upward, size: 18),
+                    ),
+                    IconButton(
+                      tooltip: '아래로',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _saving || i == _rows.length - 1 ? null : () => _move(i, 1),
+                      icon: const Icon(Icons.arrow_downward, size: 18),
+                    ),
+                  ],
+                ),
+                IconButton(
+                  tooltip: '지우기',
+                  onPressed: _saving
+                      ? null
+                      : () => setState(() {
+                            _rows.removeAt(i).dispose();
+                          }),
+                  icon: const Icon(Icons.close, color: kAdminDanger),
+                ),
+              ],
+            ),
           ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: AdminToolGroup(children: [
+            AdminToolButton(
+              icon: Icons.add,
+              label: _rows.length >= _max ? '문구는 $_max개까지' : '문구 추가',
+              onPressed: _saving || _rows.length >= _max ? null : () => setState(() => _rows.add(_Row('', ''))),
+            ),
+          ]),
         ),
-      ),
+        if (_error != null) ToolNotice(text: _error!, kind: ToolNoticeKind.danger),
+      ],
       actions: [
-        if (widget.list.custom)
-          TextButton(
-            onPressed: _saving ? null : () => _save(reset: true),
-            child: const Text('기본으로 되돌리기'),
-          ),
-        TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('취소')),
-        FilledButton(
-          onPressed: _saving ? null : _save,
-          style: FilledButton.styleFrom(backgroundColor: kAdminAccent),
-          child: const Text('저장'),
-        ),
+        ToolDialogButton(label: '취소', onPressed: _saving ? null : () => Navigator.pop(context)),
+        ToolDialogButton(label: _saving ? '저장 중…' : '저장', primary: true, onPressed: _saving ? null : _save),
       ],
     );
   }

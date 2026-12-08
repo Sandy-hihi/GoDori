@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/rule_video_service.dart';
 import 'package:boardpad/services/text_file_picker.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 /// 157차: 룰 영상 목차 고치기 창 (관리자 웹 '게임 관리'의 매장 영상, 운영자 페이지 '공용 룰 영상' 같이 씀)
 ///
@@ -119,11 +120,12 @@ class _ChaptersDialogState extends State<_ChaptersDialog> {
   @override
   Widget build(BuildContext context) {
     final d = widget.durationSec;
-    return AlertDialog(
-      title: Text('${widget.title} — 룰 영상 목차'),
-      content: SizedBox(
-        width: 520,
-        child: ListenableBuilder(
+    return ToolDialogShell(
+      icon: Icons.list_alt_rounded,
+      title: '${widget.title} — 룰 영상 목차',
+      width: 600,
+      children: [
+        ListenableBuilder(
           listenable: _text,
           builder: (context, _) {
             final r = _parse();
@@ -172,9 +174,8 @@ class _ChaptersDialogState extends State<_ChaptersDialog> {
                   minLines: 8,
                   maxLines: 14,
                   style: const TextStyle(fontSize: 15, height: 1.4),
-                  decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
-                    hintText: '0:00 게임 소개\n0:40 준비하기\n2:10 내 차례에 할 일\n5:30 게임 끝·점수 계산',
+                  decoration: toolInput(
+                    hint: '0:00 게임 소개\n0:40 준비하기\n2:10 내 차례에 할 일\n5:30 게임 끝·점수 계산',
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -195,17 +196,15 @@ class _ChaptersDialogState extends State<_ChaptersDialog> {
             );
           },
         ),
-      ),
+      ],
       actions: [
-        TextButton(
-            onPressed: _busy ? null : () => Navigator.pop(context, false), child: Text(widget.afterUpload ? '나중에' : '취소')),
+        ToolDialogButton(label: widget.afterUpload ? '나중에' : '취소', onPressed: _busy ? null : () => Navigator.pop(context, false)),
         ListenableBuilder(
           listenable: _text,
-          builder: (context, _) => FilledButton(
+          builder: (context, _) => ToolDialogButton(
+            label: _busy ? '저장 중…' : '저장',
+            primary: true,
             onPressed: _busy || _parse().errors.isNotEmpty ? null : _save,
-            child: _busy
-                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : const Text('저장'),
           ),
         ),
       ],

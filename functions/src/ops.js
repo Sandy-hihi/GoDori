@@ -6,7 +6,7 @@
 // 운영자 토큰: uid 'ops', { ops: true } — 매장 데이터에는 직접 못 들어가고 /api/ops/* 로만 일함
 //
 // 프로젝트 전체 사용량: Cloud Monitoring API (monitoring.googleapis.com) — Firestore 읽기·쓰기·삭제,
-// 서버 함수(api) 요청 수, Firebase Storage 내보낸 데이터. 하루 단위(UTC). 매장별로는 안 나뉨.
+// 서버 함수(api) 요청 수, Firebase Storage 내보낸 데이터, Firebase Hosting 내보낸 데이터(303차). 하루 단위(UTC). 매장별로는 안 나뉨.
 // 함수 서비스 계정 권한(기본 Compute 서비스 계정 = 편집자)으로 읽음. API가 꺼져 있으면 오류 문구로 알려 줌.
 
 function createFirestoreOps(db) {
@@ -43,6 +43,8 @@ const METRICS = [
   // 2세대 서버 함수는 Cloud Run 서비스 'api'
   { key: 'functionRequests', type: 'run.googleapis.com/request_count', extra: 'resource.labels.service_name="api"' },
   { key: 'storageSentBytes', type: 'storage.googleapis.com/network/sent_bytes_count' },
+  // 303차: Firebase Hosting 내보낸 데이터 (웹·운영자 페이지·앱 파일). 지표 이름이 틀리면 이 칸만 errors에 나오고 나머지는 그대로
+  { key: 'hostingSentBytes', type: 'firebasehosting.googleapis.com/network/sent_bytes_count' },
 ];
 
 // getAccessToken: async () => 'ya29...'   fetchImpl: fetch

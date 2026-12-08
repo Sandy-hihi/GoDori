@@ -43,9 +43,24 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
   String? _selectedId; // 고른 조사 (없으면 가장 최근)
   String _filter = 'all'; // all | low | empty
 
+  // 302차: 탭을 옮겼다 돌아올 때 빈 화면(돌아가는 동그라미) 없이 바로 마지막 값으로 그림 — 새 값은 곧 덮어씀 (읽기 횟수는 그대로)
+  static List<StockItem>? _lastItems;
+  static List<StockCount>? _lastCounts;
+  static DateTime? _lastAt;
+  static bool get _fresh => _lastAt != null && DateTime.now().difference(_lastAt!) < const Duration(minutes: 5);
+
   @override
   void initState() {
     super.initState();
+    if (_fresh) {
+      _items = _lastItems;
+      _counts = _lastCounts;
+    }
+    final known = StoreFeaturesService.last;
+    if (known != null) {
+      _stockOn = known.stockOn;
+      if (known.stockOn) _startData();
+    }
     _subs.add(StoreFeaturesService.watch().listen((f) {
       if (!mounted) return;
       setState(() => _stockOn = f.stockOn); // 232차: 운영자 허용 && 사장님 사용
@@ -61,9 +76,12 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
     }
 
     _subs.add(StockService.watchItems().listen((v) {
+      _lastItems = v;
+      _lastAt = DateTime.now();
       if (mounted) setState(() => _items = v);
     }, onError: fail));
     _subs.add(StockService.watchCounts(limit: 60).listen((v) {
+      _lastCounts = v;
       if (mounted) setState(() => _counts = v);
     }, onError: fail));
   }

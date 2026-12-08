@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
+
 import 'ops_service.dart';
 
 /// 운영자 페이지: 매장 카드의 '토스 POS 연결' 줄 (64차) — 서버 /api/ops/toss/*
@@ -107,17 +109,20 @@ class _RoomsDialogState extends State<_RoomsDialog> {
   Future<void> _clear(int room, int count) async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: Text('$room번 방 결제 대기 비우기'),
-        content: Text('결제 대기 주문 $count건과 손님 패드 \'주문 내역\'을 비워요. 포스 주문·고도리 주문 기록은 그대로예요.\n'
-            '정산(패드 홈으로)은 하지 않아요.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('취소')),
-          TextButton(
-            onPressed: () => Navigator.pop(c, true),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text('비우기'),
+      builder: (c) => ToolDialogShell(
+        icon: Icons.cleaning_services_outlined,
+        title: '$room번 방 결제 대기 비우기',
+        width: 480,
+        children: [
+          ToolNotice(
+            kind: ToolNoticeKind.warn,
+            text: '결제 대기 주문 $count건과 손님 패드 \'주문 내역\'을 비워요. 포스 주문·고도리 주문 기록은 그대로예요.\n'
+                '정산(패드 홈으로)은 하지 않아요.',
           ),
+        ],
+        actions: [
+          ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(c, false)),
+          ToolDialogButton(label: '비우기', primary: true, onPressed: () => Navigator.pop(c, true)),
         ],
       ),
     );
@@ -142,11 +147,12 @@ class _RoomsDialogState extends State<_RoomsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text('${widget.storeId} — 방 결제 대기'),
-      content: SizedBox(
-        width: 600,
-        child: FutureBuilder<List<Map<String, dynamic>>>(
+    return ToolDialogShell(
+      icon: Icons.meeting_room_outlined,
+      title: '${widget.storeId} — 방 결제 대기',
+      width: 600,
+      children: [
+        FutureBuilder<List<Map<String, dynamic>>>(
           future: _future,
           builder: (context, snap) {
             if (snap.connectionState != ConnectionState.done) {
@@ -154,11 +160,10 @@ class _RoomsDialogState extends State<_RoomsDialog> {
             }
             if (snap.hasError) return Text('불러오지 못했어요: ${snap.error}', style: const TextStyle(color: Colors.red));
             final rooms = snap.data ?? const [];
-            return SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Text('포스로 보낸 뒤 아직 결제·취소가 안 된 주문이 남은 방이에요. 이 주문이 다 끝나야 그 방이 정산돼요(패드 홈으로).',
                     style: TextStyle(color: Colors.black54, fontSize: 13)),
-                if (_message != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(_message!)),
+                if (_message != null) Padding(padding: const EdgeInsets.only(top: 8), child: ToolNotice(text: _message!)),
                 const SizedBox(height: 8),
                 if (rooms.isEmpty) const Padding(padding: EdgeInsets.all(12), child: Text('남은 방이 없어요.')),
                 for (final r in rooms)
@@ -167,6 +172,8 @@ class _RoomsDialogState extends State<_RoomsDialog> {
                     final open = (r['open'] as num?)?.toInt() ?? 0;
                     final orders = [for (final o in (r['orders'] as List? ?? const [])) Map<String, dynamic>.from(o as Map)];
                     return Card(
+                      elevation: 0,
+                      color: const Color(0xFFF6F7F9),
                       margin: const EdgeInsets.only(bottom: 8),
                       child: Padding(
                         padding: const EdgeInsets.all(12),
@@ -192,14 +199,13 @@ class _RoomsDialogState extends State<_RoomsDialog> {
                       ),
                     );
                   }),
-              ]),
-            );
+              ]);
           },
         ),
-      ),
+      ],
       actions: [
-        TextButton(onPressed: () => setState(() => _future = OpsService.tossRooms(widget.storeId)), child: const Text('새로고침')),
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('닫기')),
+        ToolDialogButton(label: '새로고침', onPressed: () => setState(() => _future = OpsService.tossRooms(widget.storeId))),
+        ToolDialogButton(label: '닫기', primary: true, onPressed: () => Navigator.pop(context)),
       ],
     );
   }
@@ -281,12 +287,11 @@ class _PluginDialogState extends State<_PluginDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text('${widget.storeId} — 포스 플러그인'),
-      content: SizedBox(
-        width: 560,
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+    return ToolDialogShell(
+      icon: Icons.extension_outlined,
+      title: '${widget.storeId} — 포스 플러그인',
+      width: 560,
+      children: [
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               value: _plugin,
@@ -310,27 +315,20 @@ class _PluginDialogState extends State<_PluginDialog> {
               Expanded(
                 child: TextField(
                   controller: _serial,
-                  decoration: const InputDecoration(
-                      isDense: true, labelText: '포스 시리얼 등록', hintText: '아래 \'등록 전 포스\'의 번호 또는 포스 화면 알림의 번호', border: OutlineInputBorder()),
+                  decoration: toolInput(label: '포스 시리얼 등록', hint: '아래 \'등록 전 포스\'의 번호 또는 포스 화면 알림의 번호'),
                   onSubmitted: (v) => _busy ? null : _register(v),
                 ),
               ),
               const SizedBox(width: 8),
-              FilledButton.tonalIcon(
-                onPressed: _busy ? null : () => _register(_serial.text),
-                icon: const Icon(Icons.how_to_reg, size: 18),
-                label: const Text('등록'),
-              ),
+              ToolDialogButton(label: '등록', primary: true, onPressed: _busy ? null : () => _register(_serial.text)),
             ]),
             if (_reg != null)
-              Container(
-                width: double.infinity,
-                margin: const EdgeInsets.only(top: 8, bottom: 4),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(8)),
-                child: Text('포스 ${_reg!['serial']} 등록됨 — ${_time(_reg!['expiresAt'])}까지(30분) 그 포스가 신호를 보내면 연결돼요(보통 30초 안). '
-                    '포스가 꺼져 있으면 켜거나 다시 시작한 뒤 [새로고침].',
-                    style: const TextStyle(fontSize: 13, color: Colors.black87)),
+              Padding(
+                padding: const EdgeInsets.only(top: 8, bottom: 4),
+                child: ToolNotice(
+                  text: '포스 ${_reg!['serial']} 등록됨 — ${_time(_reg!['expiresAt'])}까지(30분) 그 포스가 신호를 보내면 연결돼요(보통 30초 안). '
+                      '포스가 꺼져 있으면 켜거나 다시 시작한 뒤 [새로고침].',
+                ),
               ),
             const SizedBox(height: 4),
             FutureBuilder<List<Map<String, dynamic>>>(
@@ -406,13 +404,11 @@ class _PluginDialogState extends State<_PluginDialog> {
                 ]);
               },
             ),
-            if (_error != null) Text(_error!, style: const TextStyle(color: Colors.red)),
-          ]),
-        ),
-      ),
+            if (_error != null) ToolNotice(text: _error!, kind: ToolNoticeKind.danger),
+      ],
       actions: [
-        TextButton(onPressed: _busy ? null : () => setState(() => _future = OpsService.tossPlugins()), child: const Text('새로고침')),
-        TextButton(onPressed: () => Navigator.pop(context, _changed), child: const Text('닫기')),
+        ToolDialogButton(label: '새로고침', onPressed: _busy ? null : () => setState(() => _future = OpsService.tossPlugins())),
+        ToolDialogButton(label: '닫기', primary: true, onPressed: () => Navigator.pop(context, _changed)),
       ],
     );
   }
@@ -484,12 +480,15 @@ class _LookupDialogState extends State<_LookupDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text('${widget.storeId} — 포스 주문 확인'),
-      content: SizedBox(
-        width: 560,
-        height: 480,
-        child: FutureBuilder<Map<String, dynamic>>(
+    return ToolDialogShell(
+      icon: Icons.manage_search,
+      title: '${widget.storeId} — 포스 주문 확인',
+      width: 560,
+      fixedHeight: 620,
+      scrollBody: false,
+      children: [
+        Expanded(
+          child: FutureBuilder<Map<String, dynamic>>(
           future: _future,
           builder: (context, snap) {
             if (snap.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
@@ -514,13 +513,11 @@ class _LookupDialogState extends State<_LookupDialog> {
             ]);
           },
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => setState(() => _future = OpsService.tossLookup(widget.storeId)),
-          child: const Text('다시 조회'),
         ),
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('닫기')),
+      ],
+      actions: [
+        ToolDialogButton(label: '다시 조회', onPressed: () => setState(() => _future = OpsService.tossLookup(widget.storeId))),
+        ToolDialogButton(label: '닫기', primary: true, onPressed: () => Navigator.pop(context)),
       ],
     );
   }
@@ -562,13 +559,12 @@ class _LinkDialogState extends State<_LinkDialog> {
       for (final i in (widget.overview['installations'] as List? ?? const [])) Map<String, dynamic>.from(i as Map),
     ];
     final linkedId = '${widget.link?['merchantId'] ?? ''}';
-    return AlertDialog(
-      title: Text('${widget.storeId} — 토스 POS 연결'),
-      content: SizedBox(
-        width: 520,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('매장 카드의 \'토스 POS 연동\' 스위치도 켜져 있어야 주문이 포스로 가요.',
-              style: TextStyle(color: Colors.black54)),
+    return ToolDialogShell(
+      icon: Icons.point_of_sale,
+      title: '${widget.storeId} — 토스 POS 연결',
+      width: 520,
+      children: [
+          const ToolNotice(text: '매장 카드의 \'토스 POS 연동\' 스위치도 켜져 있어야 주문이 포스로 가요.'),
           const SizedBox(height: 12),
           ListTile(
             contentPadding: EdgeInsets.zero,
@@ -584,8 +580,8 @@ class _LinkDialogState extends State<_LinkDialog> {
           if (widget.overview['webhookReady'] != true)
             const Padding(
               padding: EdgeInsets.only(top: 4),
-              child: Text('서버에 토스 키·웹훅 비밀값이 아직 없어서 설치 소식을 받을 수 없어요. ("토스 POS 연결 방법.txt")',
-                  style: TextStyle(color: Colors.orange, fontSize: 13)),
+              child: ToolNotice(
+                  kind: ToolNoticeKind.warn, text: '서버에 토스 키·웹훅 비밀값이 아직 없어서 설치 소식을 받을 수 없어요. ("토스 POS 연결 방법.txt")'),
             ),
           for (final i in installs)
             ListTile(
@@ -599,11 +595,10 @@ class _LinkDialogState extends State<_LinkDialog> {
             ),
           if (widget.link != null) ...[
             const Divider(),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
+            ToolCheckTile(
               value: _print,
-              title: const Text('포스에서 주문서 출력'),
-              subtitle: const Text('패드 주문이 들어올 때 포스가 주문서를 뽑음'),
+              title: '포스에서 주문서 출력',
+              subtitle: '패드 주문이 들어올 때 포스가 주문서를 뽑음',
               onChanged: _busy
                   ? null
                   : (v) {
@@ -612,17 +607,18 @@ class _LinkDialogState extends State<_LinkDialog> {
                     },
             ),
           ],
-          if (_error != null) Text(_error!, style: const TextStyle(color: Colors.red)),
-        ]),
-      ),
-      actions: [
+          if (_error != null) ToolNotice(text: _error!, kind: ToolNoticeKind.danger),
+      ],
+      leftActions: [
         if (widget.link != null)
           TextButton(
             onPressed: _busy ? null : () => _run(() => OpsService.tossUnlink(widget.storeId)),
             style: TextButton.styleFrom(foregroundColor: Colors.red),
             child: const Text('연결 끊기'),
           ),
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('닫기')),
+      ],
+      actions: [
+        ToolDialogButton(label: '닫기', primary: true, onPressed: () => Navigator.pop(context, false)),
       ],
     );
   }
@@ -682,12 +678,15 @@ class _FakeOrdersDialogState extends State<_FakeOrdersDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text('${widget.storeId} — 가짜 포스에 들어온 주문'),
-      content: SizedBox(
-        width: 560,
-        height: 480,
-        child: FutureBuilder<List<Map<String, dynamic>>>(
+    return ToolDialogShell(
+      icon: Icons.science_outlined,
+      title: '${widget.storeId} — 가짜 포스에 들어온 주문',
+      width: 560,
+      fixedHeight: 620,
+      scrollBody: false,
+      children: [
+        Expanded(
+          child: FutureBuilder<List<Map<String, dynamic>>>(
           future: _future,
           builder: (context, snap) {
             if (snap.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
@@ -723,8 +722,9 @@ class _FakeOrdersDialogState extends State<_FakeOrdersDialog> {
             ]);
           },
         ),
-      ),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('닫기'))],
+        ),
+      ],
+      actions: [ToolDialogButton(label: '닫기', primary: true, onPressed: () => Navigator.pop(context))],
     );
   }
 }

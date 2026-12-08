@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'package:boardpad/widgets/admin_colors.dart';
+import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
+
 import 'ops_insights.dart';
 import 'ops_intro_videos.dart';
 import 'ops_service.dart';
@@ -22,8 +26,8 @@ class OpsApp extends StatelessWidget {
       title: '고도리 운영자',
       theme: ThemeData(
         fontFamily: 'Pretendard',
-        colorScheme: ColorScheme.fromSeed(seedColor: _ink),
-        scaffoldBackgroundColor: const Color(0xFFF3F4F6),
+        colorScheme: ColorScheme.fromSeed(seedColor: kAdminAccent),
+        scaffoldBackgroundColor: kAdminPageBg,
       ),
       home: const _OpsGate(),
     );
@@ -47,6 +51,20 @@ class OpsPricing {
   // Cloudflare R2 (developers.cloudflare.com/r2/pricing): 저장 $0.015/GB-월, 10GB 무료, 내보내기 무료,
   // 읽기(Class B) 한 달 1천만 번 무료 — 영상 재생 1번 = 조각 요청 여러 번이라 정확히는 Cloudflare 대시보드에서
   static const r2PerGbMonth = 0.015, r2FreeGb = 10.0;
+  // 303차: 아래는 이용 통계 '예상 비용'에 쓰는 단가·가정 (실제 청구서와 다를 수 있음)
+  // R2 요청: Class A(쓰기·목록) 백만 번당 $4.50, Class B(읽기) 백만 번당 $0.36 — 한 달 100만·1,000만 번까지 무료
+  static const r2ClassAPerMillion = 4.50, r2ClassBPerMillion = 0.36;
+  static const r2FreeClassAPerMonth = 1000000, r2FreeClassBPerMonth = 10000000;
+  // 요청 수는 서버가 안 세므로 가정: 영상 1번 재생 = 조각 요청 약 20번, 영상 1개 올림 = 요청 약 3번
+  static const r2ClassBPerPlayEst = 20, r2ClassAPerUploadEst = 3;
+  // Claude API — 게임 설명 AI는 Opus 5.5(백만 토큰당 입력 $4 · 출력 $20). 서버가 토큰 수를 안 세므로 호출 1번당 입력 1,500 · 출력 1,500 토큰으로 가정
+  static const claudeOpusInPerM = 4.0, claudeOpusOutPerM = 20.0;
+  static const claudeInTokensPerCallEst = 1500, claudeOutTokensPerCallEst = 1500;
+  static const claudeCostPerCall = (claudeInTokensPerCallEst * claudeOpusInPerM + claudeOutTokensPerCallEst * claudeOpusOutPerM) / 1000000;
+  // Firebase Hosting 전송: 월 10GB 무료, 넘으면 1GB당 $0.15
+  static const hostingFreeGbPerMonth = 10.0, hostingEgressPerGb = 0.15;
+  // Secret Manager: 비밀값 6개까지 무료, 넘는 개당 월 $0.06 — 지금 9개로 보고 월 $0.18 (메뉴얼 모음\서버 비용 총정리.md 1절)
+  static const secretFixedPerMonth = 0.18;
 }
 
 String _n(num v) {
@@ -67,6 +85,9 @@ String _gb(num bytes) {
 }
 
 String _usd(double v) => v < 0.005 ? '\$0' : '\$${v.toStringAsFixed(v < 10 ? 2 : 1)}';
+
+/// 무료 한도 사용률 색 — 70% 넘으면 빨강(메뉴얼 모음\서버 비용 총정리.md 4-2 판단 기준), 50% 넘으면 주황
+Color _usageColor(double pct) => pct >= 70 ? _red : (pct >= 50 ? _orange : _green);
 
 String _date(Object? iso) {
   final t = DateTime.tryParse(iso?.toString() ?? '');
@@ -136,48 +157,57 @@ class _OpsGateState extends State<_OpsGate> {
       });
     }
     return Scaffold(
-      backgroundColor: _ink,
+      backgroundColor: kAdminPageBg,
       body: Center(
-        child: Container(
-          width: 380,
-          padding: const EdgeInsets.all(32),
-          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Icon(Icons.admin_panel_settings_outlined, size: 56, color: _ink),
-              const SizedBox(height: 12),
-              const Text('고도리 운영자', textAlign: TextAlign.center, style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 4),
-              const Text('매장 승인·관리와 서버 이용 통계', textAlign: TextAlign.center, style: TextStyle(color: Colors.black54)),
-              const SizedBox(height: 24),
-              TextField(
-                controller: _pw,
-                autofocus: true,
-                obscureText: true,
-                enabled: !_busy,
-                onSubmitted: (_) => _login(),
-                decoration: InputDecoration(
-                  labelText: '운영자 비밀번호',
-                  prefixIcon: const Icon(Icons.lock_outline),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                  errorText: _error,
-                  errorMaxLines: 4,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Container(
+            width: 400,
+            padding: const EdgeInsets.all(32),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: kAdminBorder),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(color: kAdminAccent, borderRadius: BorderRadius.circular(16)),
+                    child: const Icon(Icons.admin_panel_settings_outlined, size: 30, color: Colors.white),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                height: 48,
-                child: FilledButton(
+                const SizedBox(height: 16),
+                const Text('고도리 운영자',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: kAdminAccent)),
+                const SizedBox(height: 4),
+                const Text('매장 승인·관리와 서버 이용 통계', textAlign: TextAlign.center, style: TextStyle(color: kAdminMuted)),
+                const SizedBox(height: 24),
+                TextField(
+                  controller: _pw,
+                  autofocus: true,
+                  obscureText: true,
+                  enabled: !_busy,
+                  onSubmitted: (_) => _login(),
+                  decoration: toolInput(label: '운영자 비밀번호').copyWith(
+                    prefixIcon: const Icon(Icons.lock_outline),
+                    errorText: _error,
+                    errorMaxLines: 4,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                AdminPrimaryButton(
+                  icon: Icons.login,
+                  label: _busy ? '로그인 중…' : '로그인',
                   onPressed: _busy ? null : _login,
-                  style: FilledButton.styleFrom(backgroundColor: _ink),
-                  child: _busy
-                      ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : const Text('로그인', style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -185,39 +215,88 @@ class _OpsGateState extends State<_OpsGate> {
   }
 }
 
-class _OpsHome extends StatelessWidget {
+class _OpsHome extends StatefulWidget {
   final VoidCallback onLogout;
   const _OpsHome({required this.onLogout});
 
   @override
+  State<_OpsHome> createState() => _OpsHomeState();
+}
+
+class _OpsHomeState extends State<_OpsHome> {
+  int _i = 0;
+
+  // 112차: '룰 영상 통계'(관리자 웹에서 옮김) · 146차: '매장 인트로 영상' · 221차: 건의함 · 305차: 관리자 웹과 같은 알약 탭
+  static const _tabs = [
+    AdminTab(Icons.storefront_outlined, '매장'),
+    AdminTab(Icons.insights_outlined, '매장 통계'),
+    AdminTab(Icons.play_circle_outline, '룰 영상 통계'),
+    AdminTab(Icons.payments_outlined, '이용 통계'),
+    AdminTab(Icons.video_library_outlined, '공용 룰 영상'),
+    AdminTab(Icons.movie_creation_outlined, '매장 인트로 영상'),
+    AdminTab(Icons.inbox_outlined, '건의함'),
+    AdminTab(Icons.settings_outlined, '설정'),
+  ];
+
+  // 고른 탭만 만들어요(탭을 옮길 때 새로 불러오는 건 예전 TabBarView와 같음 — 서버 읽기가 늘지 않게 한꺼번에 만들지 않음)
+  Widget _page() {
+    switch (_i) {
+      case 0:
+        return const _StoresTab();
+      case 1:
+        return const OpsInsightsTab();
+      case 2:
+        return const OpsVideoStatsTab();
+      case 3:
+        return const _UsageTab();
+      case 4:
+        return const OpsSharedVideosTab();
+      case 5:
+        return const OpsIntroVideosTab();
+      case 6:
+        return const OpsSuggestionsTab();
+      default:
+        return const _SettingsTab();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return DefaultTabController(
-      length: 8,
-      child: Scaffold(
-        appBar: AppBar(
-          backgroundColor: _ink,
-          foregroundColor: Colors.white,
-          title: const Text('고도리 운영자', style: TextStyle(fontWeight: FontWeight.bold)),
-          actions: [
-            TextButton.icon(
-              onPressed: onLogout,
-              icon: const Icon(Icons.logout, color: Colors.white70),
-              label: const Text('로그아웃', style: TextStyle(color: Colors.white70)),
+    return Scaffold(
+      backgroundColor: kAdminPageBg,
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+              child: Row(children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(color: kAdminAccent, borderRadius: BorderRadius.circular(12)),
+                  child: const Icon(Icons.admin_panel_settings_outlined, color: Colors.white, size: 22),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(
+                  child: Text('고도리 운영자',
+                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: kAdminAccent)),
+                ),
+                AdminToolGroup(children: [
+                  AdminToolButton(icon: Icons.logout, label: '로그아웃', onPressed: widget.onLogout),
+                ]),
+              ]),
             ),
-            const SizedBox(width: 8),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: AdminTabs(tabs: _tabs, selected: _i, onChanged: (v) => setState(() => _i = v)),
+              ),
+            ),
+            Expanded(child: KeyedSubtree(key: ValueKey(_i), child: _page())),
           ],
-          bottom: const TabBar(
-            labelColor: Colors.white,
-            unselectedLabelColor: Colors.white60,
-            indicatorColor: _orange,
-            // 112차: '룰 영상 통계'(관리자 웹에서 옮김)
-            // 146차: '매장 인트로 영상'
-            isScrollable: true,
-            tabs: [Tab(text: '매장'), Tab(text: '매장 통계'), Tab(text: '룰 영상 통계'), Tab(text: '이용 통계'), Tab(text: '공용 룰 영상'), Tab(text: '매장 인트로 영상'), Tab(text: '건의함'), Tab(text: '설정')], // 221차: 건의함
-          ),
         ),
-        body: const TabBarView(
-            children: [_StoresTab(), OpsInsightsTab(), OpsVideoStatsTab(), _UsageTab(), OpsSharedVideosTab(), OpsIntroVideosTab(), OpsSuggestionsTab(), _SettingsTab()]),
       ),
     );
   }
@@ -274,16 +353,22 @@ class _StoresTabState extends State<_StoresTab> {
     };
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('$id — ${titles[action]}'),
-        content: Text(bodies[action]!),
+      builder: (ctx) => ToolDialogShell(
+        icon: action == 'active'
+            ? Icons.check_circle_outline
+            : action == 'suspended'
+                ? Icons.pause_circle_outline
+                : action == 'rejected'
+                    ? Icons.block
+                    : Icons.delete_outline,
+        title: '$id — ${titles[action]}',
+        width: 480,
+        children: [
+          ToolNotice(text: bodies[action]!, kind: action == 'active' ? ToolNoticeKind.info : ToolNoticeKind.warn),
+        ],
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(backgroundColor: action == 'active' ? _green : _red),
-            child: const Text('확인'),
-          ),
+          ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
+          ToolDialogButton(label: '확인', primary: true, onPressed: () => Navigator.pop(ctx, true)),
         ],
       ),
     );
@@ -384,14 +469,21 @@ class _StoresTabState extends State<_StoresTab> {
     if (key == 'tossPos') {
       final ok = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text('$id — 토스 POS 연동을 ${on ? '켤' : '끌'}까요?'),
-          content: Text(on
-              ? '이 매장에 토스 POS 연동 기능이 열려요. (토스 쪽 연동 승인·매장 연결이 끝난 뒤에 켜 주세요)'
-              : '이 매장의 패드 주문이 더 이상 토스 POS로 가지 않아요.'),
+        builder: (ctx) => ToolDialogShell(
+          icon: Icons.point_of_sale,
+          title: '$id — 토스 POS 연동을 ${on ? '켤' : '끌'}까요?',
+          width: 480,
+          children: [
+            ToolNotice(
+              kind: on ? ToolNoticeKind.info : ToolNoticeKind.warn,
+              text: on
+                  ? '이 매장에 토스 POS 연동 기능이 열려요. (토스 쪽 연동 승인·매장 연결이 끝난 뒤에 켜 주세요)'
+                  : '이 매장의 패드 주문이 더 이상 토스 POS로 가지 않아요.',
+            ),
+          ],
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('확인')),
+            ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
+            ToolDialogButton(label: '확인', primary: true, onPressed: () => Navigator.pop(ctx, true)),
           ],
         ),
       );
@@ -427,58 +519,43 @@ class _StoresTabState extends State<_StoresTab> {
 
   Widget _statusChip(String status) {
     const labels = {'pending': '승인 대기', 'active': '운영 중', 'suspended': '정지됨', 'rejected': '거절됨'};
-    const colors = {'pending': _orange, 'active': _green, 'suspended': _red, 'rejected': Colors.black45};
-    final c = colors[status] ?? Colors.black45;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(color: c.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(20)),
-      child: Text(labels[status] ?? status, style: TextStyle(color: c, fontWeight: FontWeight.bold, fontSize: 12)),
-    );
+    const colors = {'pending': kAdminWarn, 'active': kAdminOk, 'suspended': kAdminDanger, 'rejected': kAdminMuted};
+    return AdminBadge(labels[status] ?? status, color: colors[status] ?? kAdminMuted);
   }
 
   Widget _card(Map<String, dynamic> s) {
     final id = s['id'] as String;
     final status = s['status'] as String? ?? 'active';
     final busy = _busy.contains(id);
-    final buttons = <Widget>[
-      if (status == 'pending' || status == 'rejected' || status == 'suspended')
-        FilledButton(
-          onPressed: busy ? null : () => _act(s, 'active'),
-          style: FilledButton.styleFrom(backgroundColor: _green),
-          child: Text(status == 'suspended' ? '다시 열기' : '승인'),
-        ),
+    final canOpen = status == 'pending' || status == 'rejected' || status == 'suspended';
+    final tools = <Widget>[
       if (status == 'pending')
-        OutlinedButton(onPressed: busy ? null : () => _act(s, 'rejected'), child: const Text('거절')),
+        AdminToolButton(icon: Icons.close, label: '거절', onPressed: busy ? null : () => _act(s, 'rejected')),
       if (status == 'active')
-        OutlinedButton(
-          onPressed: busy ? null : () => _act(s, 'suspended'),
-          style: OutlinedButton.styleFrom(foregroundColor: _red),
-          child: const Text('정지'),
-        ),
+        AdminToolButton(icon: Icons.pause_circle_outline, label: '정지', color: kAdminDanger, onPressed: busy ? null : () => _act(s, 'suspended')),
       if (status == 'pending' || status == 'rejected')
-        TextButton(
-          onPressed: busy ? null : () => _act(s, 'delete'),
-          style: TextButton.styleFrom(foregroundColor: _red),
-          child: const Text('삭제'),
-        ),
+        AdminToolButton(icon: Icons.delete_outline, label: '삭제', color: kAdminDanger, onPressed: busy ? null : () => _act(s, 'delete')),
       if (status == 'active' || status == 'suspended')
-        TextButton(onPressed: busy ? null : () => _rename(s), child: const Text('이름 바꾸기')),
+        AdminToolButton(icon: Icons.edit_outlined, label: '이름 바꾸기', onPressed: busy ? null : () => _rename(s)),
       if (status == 'active' || status == 'suspended')
-        TextButton(onPressed: busy ? null : () => _resetPasswords(s), child: const Text('비밀번호 초기화')), // 216차
+        AdminToolButton(icon: Icons.key_outlined, label: '비밀번호 초기화', onPressed: busy ? null : () => _resetPasswords(s)), // 216차
       if (status == 'suspended')
-        TextButton(
-          onPressed: busy ? null : () => _deleteAll(s),
-          style: TextButton.styleFrom(foregroundColor: _red),
-          child: const Text('매장 삭제'),
+        AdminToolButton(icon: Icons.delete_forever_outlined, label: '매장 삭제', color: kAdminDanger, onPressed: busy ? null : () => _deleteAll(s)),
+    ];
+    final buttons = <Widget>[
+      if (canOpen)
+        AdminPrimaryButton(
+          icon: Icons.check,
+          label: status == 'suspended' ? '다시 열기' : '승인',
+          color: kAdminOk,
+          onPressed: busy ? null : () => _act(s, 'active'),
         ),
+      if (tools.isNotEmpty) AdminToolGroup(children: tools),
     ];
     final owner = [s['ownerName'], s['phone']].where((v) => (v ?? '').toString().isNotEmpty).join(' · ');
-    return Card(
-      elevation: 0,
+    return AdminPanel(
       margin: const EdgeInsets.only(bottom: 12),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(18),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -523,10 +600,9 @@ class _StoresTabState extends State<_StoresTab> {
             if (busy)
               const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
             else
-              Wrap(spacing: 8, children: buttons),
+              Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: buttons),
           ],
         ),
-      ),
     );
   }
 
@@ -545,18 +621,16 @@ class _StoresTabState extends State<_StoresTab> {
         return ListView(
           padding: const EdgeInsets.all(24),
           children: [
-            Row(
-              children: [
-                Text('매장 ${list.length}곳', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-                const SizedBox(width: 16),
-                Text('승인 대기 ${count['pending'] ?? 0} · 운영 중 ${count['active'] ?? 0} · 정지 ${count['suspended'] ?? 0} · 거절 ${count['rejected'] ?? 0}',
-                    style: const TextStyle(color: Colors.black54)),
-                const Spacer(),
-                IconButton(onPressed: _reload, tooltip: '새로고침', icon: const Icon(Icons.refresh)),
+            AdminPageHeader(
+              icon: Icons.storefront_outlined,
+              title: '매장 ${list.length}곳',
+              subtitle: '승인 대기 ${count['pending'] ?? 0} · 운영 중 ${count['active'] ?? 0} · 정지 ${count['suspended'] ?? 0} · 거절 ${count['rejected'] ?? 0}',
+              actions: [
+                AdminToolGroup(children: [AdminToolButton(icon: Icons.refresh, label: '새로고침', onPressed: _reload)]),
               ],
             ),
             const SizedBox(height: 16),
-            if (list.isEmpty) const Text('아직 가입한 매장이 없어요.'),
+            if (list.isEmpty) const AdminEmpty(icon: Icons.storefront_outlined, title: '아직 가입한 매장이 없어요.'),
             for (final s in list) _card(s),
           ],
         );
@@ -574,12 +648,47 @@ class _ErrorBox extends StatelessWidget {
   Widget build(BuildContext context) {
     return Center(
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text(message, textAlign: TextAlign.center, style: const TextStyle(color: _red)),
+        ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520), child: ToolNotice(text: message, kind: ToolNoticeKind.danger)),
         const SizedBox(height: 12),
-        OutlinedButton(onPressed: onRetry, child: const Text('다시 시도')),
+        AdminToolGroup(children: [AdminToolButton(icon: Icons.refresh, label: '다시 시도', onPressed: onRetry)]),
       ]),
     );
   }
+}
+
+/// 303차: R2 룰 영상 용량·요청·월 예상 요금 계산 (매장별 합계 → 전체)
+class _R2Calc {
+  _R2Calc(List stores, int days) {
+    var b = 0.0, f = 0.0, p = 0.0, u = 0.0;
+    for (final s in stores) {
+      final m = s as Map;
+      final t = (m['totals'] as Map?) ?? const {};
+      b += _num(m['r2Bytes']).toDouble();
+      f += _num(m['r2Files']).toDouble();
+      p += _num(t['videoPlays']).toDouble();
+      u += _num(t['videoUploads']).toDouble();
+    }
+    bytes = b;
+    files = f;
+    plays = p;
+    uploads = u;
+    gb = b / (1024 * 1024 * 1024);
+    final perMonth = days > 0 ? 30 / days : 1.0;
+    classAMonth = u * OpsPricing.r2ClassAPerUploadEst * perMonth;
+    classBMonth = p * OpsPricing.r2ClassBPerPlayEst * perMonth;
+    storageCost = gb > OpsPricing.r2FreeGb ? (gb - OpsPricing.r2FreeGb) * OpsPricing.r2PerGbMonth : 0.0;
+    classACost = classAMonth > OpsPricing.r2FreeClassAPerMonth
+        ? (classAMonth - OpsPricing.r2FreeClassAPerMonth) / 1e6 * OpsPricing.r2ClassAPerMillion
+        : 0.0;
+    classBCost = classBMonth > OpsPricing.r2FreeClassBPerMonth
+        ? (classBMonth - OpsPricing.r2FreeClassBPerMonth) / 1e6 * OpsPricing.r2ClassBPerMillion
+        : 0.0;
+  }
+
+  late final double bytes, files, plays, uploads, gb, classAMonth, classBMonth, storageCost, classACost, classBCost;
+
+  /// 한 달 예상 요금 (저장 + 쓰기 요청 + 읽기 요청)
+  double get monthCost => storageCost + classACost + classBCost;
 }
 
 // ───────────────────────── 이용 통계 ─────────────────────────
@@ -617,16 +726,11 @@ class _UsageTabState extends State<_UsageTab> {
   }
 
   Widget _section(String title, String? sub, List<Widget> children) {
-    return Container(
+    return AdminPanel(
+      title: title,
+      subtitle: sub,
       margin: const EdgeInsets.only(bottom: 20),
-      padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        if (sub != null) ...[const SizedBox(height: 4), Text(sub, style: const TextStyle(color: Colors.black54, fontSize: 13, height: 1.5))],
-        const SizedBox(height: 16),
-        ...children,
-      ]),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
     );
   }
 
@@ -634,11 +738,12 @@ class _UsageTabState extends State<_UsageTab> {
     return Container(
       width: 220,
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: const Color(0xFFF6F7F9), borderRadius: BorderRadius.circular(10)),
+      decoration: BoxDecoration(
+          color: const Color(0xFFF6F7F9), borderRadius: BorderRadius.circular(10), border: Border.all(color: kAdminBorder)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(label, style: const TextStyle(color: Colors.black54, fontSize: 13)),
+        Text(label, style: const TextStyle(color: kAdminMuted, fontSize: 13)),
         const SizedBox(height: 6),
-        Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color ?? _ink)),
+        Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: color ?? kAdminAccent)),
         if (note != null) ...[const SizedBox(height: 4), Text(note, style: const TextStyle(color: Colors.black45, fontSize: 12))],
       ]),
     );
@@ -654,19 +759,226 @@ class _UsageTabState extends State<_UsageTab> {
     return cost;
   }
 
+  // 303차: 예상 비용 도우미 — 이용 통계 여러 구역이 같은 식을 씀
+  double _fsCost(List days) =>
+      _dailyCost(days, 'firestoreReads', OpsPricing.firestoreFreeReadsPerDay, OpsPricing.firestoreReadPer100k) +
+      _dailyCost(days, 'firestoreWrites', OpsPricing.firestoreFreeWritesPerDay, OpsPricing.firestoreWritePer100k) +
+      _dailyCost(days, 'firestoreDeletes', OpsPricing.firestoreFreeDeletesPerDay, OpsPricing.firestoreDeletePer100k);
+
+  double _runCost(Map<String, dynamic> totals) {
+    final req = _num(totals['functionRequests']);
+    final freeReq = OpsPricing.runFreeRequestsPerMonth * _days / 30;
+    return req > freeReq ? ((req - freeReq) / 1e6 * OpsPricing.runPerMillion).toDouble() : 0.0;
+  }
+
+  double _storageCost(Map<String, dynamic> totals) =>
+      (_num(totals['storageSentBytes']) / (1024 * 1024 * 1024) * OpsPricing.storageEgressPerGb).toDouble();
+
+  double _hostingCost(num bytes) {
+    final gb = bytes / (1024 * 1024 * 1024);
+    final free = OpsPricing.hostingFreeGbPerMonth * _days / 30;
+    return gb > free ? ((gb - free) * OpsPricing.hostingEgressPerGb).toDouble() : 0.0;
+  }
+
+  double _aiCost(num calls) => (calls * OpsPricing.claudeCostPerCall).toDouble();
+
+  num _sumTotals(List stores, String key) =>
+      stores.fold<num>(0, (a, s) => a + _num(((s as Map)['totals'] as Map? ?? {})[key]));
+
+  /// 무료 한도 사용률 막대 — 70% 넘으면 빨간 경고
+  Widget _meter(String label, double pct, String detail, {String? note}) {
+    final color = _usageColor(pct);
+    return Container(
+      width: 360,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: const Color(0xFFF6F7F9), borderRadius: BorderRadius.circular(10)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(label, style: const TextStyle(color: Colors.black54, fontSize: 13))),
+          Text('${pct.toStringAsFixed(pct < 10 ? 1 : 0)}%', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: color)),
+        ]),
+        const SizedBox(height: 8),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: LinearProgressIndicator(
+            value: (pct / 100).clamp(0.0, 1.0).toDouble(),
+            minHeight: 10,
+            backgroundColor: const Color(0xFFE2E4E9),
+            valueColor: AlwaysStoppedAnimation<Color>(color),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(detail, style: const TextStyle(fontSize: 13, color: _ink)),
+        if (note != null) ...[const SizedBox(height: 2), Text(note, style: const TextStyle(color: Colors.black45, fontSize: 12))],
+        if (pct >= 70) ...[
+          const SizedBox(height: 4),
+          const Text('⚠ 70% 넘음 — 새 기능을 더하기 전에 줄일 방법부터', style: TextStyle(color: _red, fontSize: 12, fontWeight: FontWeight.w700)),
+        ],
+      ]),
+    );
+  }
+
+  /// 서비스별 한 줄 (이름 · 사용량 · 예상 비용 · 설명)
+  Widget _svcRow(String name, String usage, String cost, String note, {Color? costColor, bool head = false}) {
+    final st = TextStyle(fontSize: 13, fontWeight: head ? FontWeight.bold : FontWeight.normal, color: _ink);
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFEDEEF1)))),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SizedBox(width: 230, child: Text(name, style: st.copyWith(fontWeight: FontWeight.w700))),
+        SizedBox(width: 170, child: Text(usage, style: st)),
+        SizedBox(width: 110, child: Text(cost, style: st.copyWith(fontWeight: FontWeight.w800, color: costColor ?? _ink))),
+        Expanded(child: Text(note, style: TextStyle(fontSize: 12, color: head ? _ink : Colors.black54, height: 1.4, fontWeight: head ? FontWeight.bold : FontWeight.normal))),
+      ]),
+    );
+  }
+
+  /// 이 기간 예상 비용 한눈에
+  List<Widget> _summary(List stores, Map<String, dynamic> project, _R2Calc r2) {
+    final totals = Map<String, dynamic>.from(project['totals'] as Map? ?? {});
+    final days = (project['days'] as List?) ?? const [];
+    final fs = _fsCost(days);
+    final run = _runCost(totals);
+    final st = _storageCost(totals);
+    final hostRaw = totals['hostingSentBytes'];
+    final host = hostRaw == null ? 0.0 : _hostingCost(_num(hostRaw));
+    final r2Period = r2.monthCost * _days / 30;
+    final ai = _aiCost(_sumTotals(stores, 'aiCalls'));
+    final secret = OpsPricing.secretFixedPerMonth * _days / 30;
+    final sum = fs + run + st + host + r2Period + ai + secret;
+    Color level(double v) => v >= 5 ? _red : (v >= 1 ? _orange : _green);
+    return [
+      Wrap(spacing: 12, runSpacing: 12, children: [
+        _tile('Firestore', _usd(fs), note: '무료 사용량 빼고 날마다 계산'),
+        _tile('서버 함수', _usd(run), note: '요청 수만 (CPU 시간 빠짐)'),
+        _tile('Firebase Storage 전송', _usd(st), note: '최대치 (무료분 안 뺌)'),
+        _tile('Firebase Hosting 전송', hostRaw == null ? '-' : _usd(host), note: hostRaw == null ? '서버 업데이트 뒤부터 보여요' : '월 10GB 무료'),
+        _tile('R2 룰 영상', _usd(r2Period), note: '저장 + 요청 (월 요금을 기간으로 환산)'),
+        _tile('Claude API (게임 설명)', _usd(ai), color: level(ai), note: '추정 — 서버가 토큰 수를 안 세요'),
+        _tile('Secret Manager', _usd(secret), note: '고정 (비밀값 6개 넘는 분)'),
+        _tile('이 기간 예상 합계', _usd(sum), color: level(sum), note: '청구서와 다를 수 있음'),
+      ]),
+    ];
+  }
+
+  /// 무료 한도 사용률 (Firestore 하루 한도 대비)
+  List<Widget> _limits(Map<String, dynamic> project) {
+    final days = (project['days'] as List?) ?? const [];
+    if (days.isEmpty) {
+      return [const Text('아직 하루 값이 없어요. 새로고침해 보세요.', style: TextStyle(color: Colors.black54))];
+    }
+    final last = Map<String, dynamic>.from(days.last as Map);
+    final lastDate = '${last['date'] ?? ''}';
+    var peakReads = 0.0;
+    var peakDate = '';
+    var sumReads = 0.0;
+    for (final d in days) {
+      final m = d as Map;
+      final v = _num(m['firestoreReads']).toDouble();
+      sumReads += v;
+      if (v > peakReads) {
+        peakReads = v;
+        peakDate = '${m['date'] ?? ''}';
+      }
+    }
+    final avg = sumReads / days.length;
+    const readLimit = OpsPricing.firestoreFreeReadsPerDay;
+    const writeLimit = OpsPricing.firestoreFreeWritesPerDay;
+    const deleteLimit = OpsPricing.firestoreFreeDeletesPerDay;
+    double pct(num used, num limit) => limit > 0 ? (used / limit * 100).toDouble() : 0.0;
+    final lastReads = _num(last['firestoreReads']);
+    final lastWrites = _num(last['firestoreWrites']);
+    final lastDeletes = _num(last['firestoreDeletes']);
+    final busy = avg * 1.5;
+    return [
+      Wrap(spacing: 12, runSpacing: 12, children: [
+        _meter('읽기 · 가장 최근 하루 ($lastDate)', pct(lastReads, readLimit), '${_n(lastReads)} / ${_n(readLimit)}', note: '아직 끝나지 않은 날이면 실제보다 적게 보여요'),
+        _meter('읽기 · 바쁜 날 환산 (평균 × 1.5)', pct(busy, readLimit), '${_n(busy)} / ${_n(readLimit)}', note: '하루 평균 ${_n(avg)} · 판단 기준은 70%'),
+        _meter('읽기 · 이 기간 가장 많았던 날 ($peakDate)', pct(peakReads, readLimit), '${_n(peakReads)} / ${_n(readLimit)}'),
+        _meter('쓰기 · 가장 최근 하루', pct(lastWrites, writeLimit), '${_n(lastWrites)} / ${_n(writeLimit)}'),
+        _meter('삭제 · 가장 최근 하루', pct(lastDeletes, deleteLimit), '${_n(lastDeletes)} / ${_n(deleteLimit)}'),
+      ]),
+    ];
+  }
+
+  /// R2 룰 영상 요금
+  List<Widget> _r2Widgets(_R2Calc r) {
+    final pct = r.gb / OpsPricing.r2FreeGb * 100;
+    String ex(double gb) => _usd((gb - OpsPricing.r2FreeGb) * OpsPricing.r2PerGbMonth);
+    return [
+      if (r.plays > 0 && r.bytes <= 0) ...[
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: const Color(0xFFFFF4E5), borderRadius: BorderRadius.circular(8)),
+          child: Text(
+            '⚠ 영상이 ${_n(r.plays)}번 재생됐는데 R2 저장 용량이 0이에요. 48차 전에 올린 영상은 용량이 안 세어져 있어서 그래요. '
+            '아래 매장별 표의 "R2 다시 세기"를 누르면 실제 용량으로 바뀌어요 (게임 문서를 한 번 읽어요).',
+            style: const TextStyle(color: _orange, fontSize: 13, height: 1.5),
+          ),
+        ),
+      ],
+      Wrap(spacing: 12, runSpacing: 12, children: [
+        _meter('저장 용량 (무료 10GB)', pct, '${_gb(r.bytes)} / 10 GB', note: '${_n(r.files)}개 파일 · 10GB 넘으면 1GB당 월 \$0.015'),
+        _tile('R2 월 예상 요금', _usd(r.monthCost),
+            color: r.monthCost > 0 ? _orange : _green,
+            note: '저장 ${_usd(r.storageCost)} · 쓰기 요청 ${_usd(r.classACost)} · 읽기 요청 ${_usd(r.classBCost)}'),
+        _tile('쓰기 요청 (Class A) 추정', _n(r.classAMonth), note: '월 환산 · 무료 ${_n(OpsPricing.r2FreeClassAPerMonth)}/월 · 영상 올릴 때'),
+        _tile('읽기 요청 (Class B) 추정', _n(r.classBMonth), note: '월 환산 · 무료 ${_n(OpsPricing.r2FreeClassBPerMonth)}/월 · 영상 재생 1번 = 약 ${OpsPricing.r2ClassBPerPlayEst}번 가정'),
+        _tile('내려받기 전송', '무료', note: 'R2는 내보내기 요금이 없어요 · 이 기간 재생 ${_n(r.plays)}번'),
+      ]),
+      const SizedBox(height: 12),
+      Text(
+        '용량이 커지면 월 저장 요금(요청 요금 빼고): 50GB ${ex(50)} · 100GB ${ex(100)} · 500GB ${ex(500)} · 1TB ${ex(1024)}',
+        style: const TextStyle(color: Colors.black54, fontSize: 13),
+      ),
+    ];
+  }
+
+  /// 그 밖에 비용이 나오는 서비스
+  List<Widget> _others(List stores, Map<String, dynamic> totals) {
+    final ai = _sumTotals(stores, 'aiCalls');
+    final bgg = _sumTotals(stores, 'bggCalls');
+    final aiCost = _aiCost(ai);
+    final hostRaw = totals['hostingSentBytes'];
+    final hostBytes = hostRaw == null ? null : _num(hostRaw);
+    return [
+      _svcRow('서비스', '이 기간 사용량', '예상 비용', '설명', head: true),
+      _svcRow(
+        'Claude API · 게임 설명 AI (Opus 5.5)',
+        '${_n(ai)}번 호출',
+        _usd(aiCost),
+        '게임 정보 채우기(관리자 웹 보드게임 관리)에서 게임 하나당 1번 불러요. 서버가 토큰 수를 안 세서 추정이에요 — 호출 1번 입력 1,500 · 출력 1,500 토큰 가정(백만 토큰당 \$4 · \$20)으로 호출당 약 \$${OpsPricing.claudeCostPerCall.toStringAsFixed(3)}. '
+            '실패·크레딧이 막힌 호출도 세고 다시 시도는 안 세서 실제와 다를 수 있어요. 정확한 값은 Anthropic 콘솔 → Usage.',
+        costColor: aiCost >= 5 ? _red : (aiCost >= 1 ? _orange : null),
+      ),
+      _svcRow('Claude API · 메뉴·공지 번역 (Sonnet 5.5)', '집계 안 됨', '-', '메뉴·공지를 바꿔 저장할 때만 불러요(관리자 웹 로그인·저장 때 동기화). 호출 수를 아직 안 세요 — Anthropic 콘솔 → Usage에서 확인.'),
+      _svcRow(
+        'Firebase Hosting 전송',
+        hostBytes == null ? '아직 못 가져옴' : _gb(hostBytes),
+        hostBytes == null ? '-' : _usd(_hostingCost(hostBytes)),
+        '웹(관리자·손님 패드·운영자) 파일을 내려받은 양. 월 10GB 무료, 넘으면 1GB당 \$0.15. 서버 업데이트 뒤부터 보여요.',
+      ),
+      _svcRow('Cloud Translation (구글 번역)', '집계 안 됨', '\$0', 'Claude 번역이 실패할 때만 대신 써요. 월 50만 자 무료.'),
+      _svcRow('Secret Manager', '비밀값 약 9개', '${_usd(OpsPricing.secretFixedPerMonth)}/월', '비밀값 6개까지 무료, 넘는 개당 월 \$0.06. 고정 비용이에요.'),
+      _svcRow('BGG 조회 (Apps Script 중계)', '${_n(bgg)}번', '\$0', '무료예요. 너무 잦으면 BGG가 막을 수 있어요.'),
+      _svcRow('토스플레이스 Open API', '연동 매장 수만큼', '\$0', '10곳까지 무료. 11곳부터는 요금이 공개돼 있지 않아요 — 서비스를 키울 때 토스에 확인.'),
+      _svcRow('ElevenLabs (게임 진행 음성)', '서버 밖', '-', '내 PC에서 음성을 만들 때만 써서 여기서는 못 세요. 구독 요금제는 ElevenLabs 사이트에서 확인.'),
+      _svcRow('Cloud Run CPU·메모리 · Artifact Registry · Cloud Logging', '집계 안 됨', '-', '무료 한도가 넉넉해요(메뉴얼 모음\\서버 비용 총정리.md 1절). Google Cloud 콘솔 → 결제에서 확인.'),
+    ];
+  }
+
   List<Widget> _project(Map<String, dynamic> p) {
     final totals = Map<String, dynamic>.from(p['totals'] as Map? ?? {});
     final errors = Map<String, dynamic>.from(p['errors'] as Map? ?? {});
     final days = (p['days'] as List?) ?? const [];
     final reads = _num(totals['firestoreReads']), writes = _num(totals['firestoreWrites']), deletes = _num(totals['firestoreDeletes']);
-    final fsCost = _dailyCost(days, 'firestoreReads', OpsPricing.firestoreFreeReadsPerDay, OpsPricing.firestoreReadPer100k) +
-        _dailyCost(days, 'firestoreWrites', OpsPricing.firestoreFreeWritesPerDay, OpsPricing.firestoreWritePer100k) +
-        _dailyCost(days, 'firestoreDeletes', OpsPricing.firestoreFreeDeletesPerDay, OpsPricing.firestoreDeletePer100k);
+    final fsCost = _fsCost(days);
     final req = _num(totals['functionRequests']);
-    final freeReq = OpsPricing.runFreeRequestsPerMonth * _days / 30;
-    final runCost = req > freeReq ? (req - freeReq) / 1e6 * OpsPricing.runPerMillion : 0.0;
+    final runCost = _runCost(totals);
     final sent = _num(totals['storageSentBytes']);
-    final stCost = sent / (1024 * 1024 * 1024) * OpsPricing.storageEgressPerGb;
+    final stCost = _storageCost(totals);
     return [
       Wrap(spacing: 12, runSpacing: 12, children: [
         _tile('Firestore 읽기', _n(reads), note: '하루 평균 ${_n(days.isEmpty ? 0 : reads / days.length)} (무료 5만/일)'),
@@ -686,10 +998,15 @@ class _UsageTabState extends State<_UsageTab> {
     ];
   }
 
-  Widget _storeTable(List stores) {
+  Widget _storeTable(List stores, Map<String, dynamic> project, _R2Calc r2) {
     final rows = [for (final s in stores) Map<String, dynamic>.from(s as Map)];
     final appReadsAll = rows.fold<num>(0, (a, s) => a + _num((s['totals'] as Map? ?? {})['clientReads']));
     rows.sort((a, b) => _num((b['totals'] as Map? ?? {})['clientReads']).compareTo(_num((a['totals'] as Map? ?? {})['clientReads'])));
+    final days = (project['days'] as List?) ?? const [];
+    final pTotals = Map<String, dynamic>.from(project['totals'] as Map? ?? {});
+    final fsCost = _fsCost(days);
+    // 프로젝트 전체 하루 평균 읽기 (앱이 직접 세지 않은 읽기까지 포함) — 매장 몫으로 나눠 한도 점유를 봄
+    final projReadsAvg = days.isEmpty ? 0.0 : _num(pTotals['firestoreReads']).toDouble() / days.length;
     DataCell c(String v) => DataCell(Text(v));
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -700,12 +1017,17 @@ class _UsageTabState extends State<_UsageTab> {
           DataColumn(label: Text('로그인'), numeric: true),
           DataColumn(label: Text('앱 읽기(추정)'), numeric: true),
           DataColumn(label: Text('읽기 비중'), numeric: true),
+          DataColumn(label: Text('읽기 한도 점유(추정)'), numeric: true),
+          DataColumn(label: Text('Firestore 비용(추정)'), numeric: true),
           DataColumn(label: Text('영상 재생'), numeric: true),
           DataColumn(label: Text('영상 전송(추정)'), numeric: true),
           DataColumn(label: Text('영상 올림'), numeric: true),
           DataColumn(label: Text('R2 저장'), numeric: true),
+          DataColumn(label: Text('R2 월 요금(추정)'), numeric: true),
           DataColumn(label: Text('BGG'), numeric: true),
           DataColumn(label: Text('AI'), numeric: true),
+          DataColumn(label: Text('AI 비용(추정)'), numeric: true),
+          DataColumn(label: Text('합계(추정)'), numeric: true),
           DataColumn(label: Text('')),
         ],
         rows: [
@@ -713,19 +1035,34 @@ class _UsageTabState extends State<_UsageTab> {
             () {
               final t = Map<String, dynamic>.from(s['totals'] as Map? ?? {});
               final reads = _num(t['clientReads']);
-              final share = appReadsAll > 0 ? reads / appReadsAll * 100 : 0;
+              final share = appReadsAll > 0 ? reads / appReadsAll : 0.0;
+              final limitPct = projReadsAvg > 0 ? share * projReadsAvg / OpsPricing.firestoreFreeReadsPerDay * 100 : 0.0;
+              final fs = fsCost * share;
+              final aiCalls = _num(t['aiCalls']);
+              final ai = _aiCost(aiCalls);
+              final r2Bytes = _num(s['r2Bytes']);
+              final r2Month = r2.bytes > 0 ? r2.storageCost * r2Bytes / r2.bytes : 0.0;
+              final total = fs + ai + r2Month * _days / 30;
               final id = s['id'] as String;
               return DataRow(cells: [
                 DataCell(Text('${s['name']}\n$id', style: const TextStyle(fontSize: 13))),
                 c(_n(_num(t['logins']))),
                 c(_n(reads)),
-                c(appReadsAll > 0 ? '${share.toStringAsFixed(0)}%' : '-'),
+                c(appReadsAll > 0 ? '${(share * 100).toStringAsFixed(0)}%' : '-'),
+                DataCell(Text(
+                  appReadsAll > 0 && projReadsAvg > 0 ? '${limitPct.toStringAsFixed(1)}%' : '-',
+                  style: TextStyle(color: _usageColor(limitPct), fontWeight: FontWeight.w700),
+                )),
+                c(_usd(fs)),
                 c(_n(_num(t['videoPlays']))),
                 c(_gb(_num(t['videoBytesEst']))),
                 c('${_n(_num(t['videoUploads']))}개'),
-                c('${_gb(_num(s['r2Bytes']))} (${_n(_num(s['r2Files']))})'),
+                c('${_gb(r2Bytes)} (${_n(_num(s['r2Files']))})'),
+                c(_usd(r2Month)),
                 c(_n(_num(t['bggCalls']))),
-                c(_n(_num(t['aiCalls']))),
+                c(_n(aiCalls)),
+                c(_usd(ai)),
+                DataCell(Text(_usd(total), style: const TextStyle(fontWeight: FontWeight.w800))),
                 DataCell(_recounting == id
                     ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                     : TextButton(onPressed: () => _recount(id), child: const Text('R2 다시 세기'))),
@@ -741,23 +1078,28 @@ class _UsageTabState extends State<_UsageTab> {
     return FutureBuilder<(Map<String, dynamic>, Map<String, dynamic>)>(
       future: _future,
       builder: (context, snap) {
-        final header = Row(children: [
-          const Text('이용 통계', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-          const SizedBox(width: 20),
-          SegmentedButton<int>(
-            segments: const [
-              ButtonSegment(value: 7, label: Text('7일')),
-              ButtonSegment(value: 30, label: Text('30일')),
-              ButtonSegment(value: 90, label: Text('90일')),
+        final header = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          AdminPageHeader(
+            icon: Icons.payments_outlined,
+            title: '이용 통계',
+            subtitle: '서버 이용량과 예상 비용 — 전부 추정치예요',
+            actions: [
+              AdminToolGroup(children: [AdminToolButton(icon: Icons.refresh, label: '새로고침', onPressed: _reload)]),
             ],
-            selected: {_days},
-            onSelectionChanged: (v) {
-              _days = v.first;
-              _reload();
-            },
           ),
-          const Spacer(),
-          IconButton(onPressed: _reload, tooltip: '새로고침', icon: const Icon(Icons.refresh)),
+          const SizedBox(height: 14),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ToolSegment<int>(
+              compact: true,
+              options: const [(7, '7일', null), (30, '30일', null), (90, '90일', null)],
+              value: _days,
+              onChanged: (v) {
+                _days = v;
+                _reload();
+              },
+            ),
+          ),
         ]);
         if (snap.connectionState != ConnectionState.done) {
           return ListView(padding: const EdgeInsets.all(24), children: [header, const SizedBox(height: 60), const Center(child: CircularProgressIndicator())]);
@@ -767,17 +1109,24 @@ class _UsageTabState extends State<_UsageTab> {
         }
         final (usage, project) = snap.data!;
         final stores = (usage['stores'] as List?) ?? const [];
-        final r2Bytes = stores.fold<num>(0, (a, s) => a + _num((s as Map)['r2Bytes']));
-        final r2Gb = r2Bytes / (1024 * 1024 * 1024);
-        final r2Cost = r2Gb > OpsPricing.r2FreeGb ? (r2Gb - OpsPricing.r2FreeGb) * OpsPricing.r2PerGbMonth : 0.0;
-        final plays = stores.fold<num>(0, (a, s) => a + _num(((s as Map)['totals'] as Map? ?? {})['videoPlays']));
-        final bgg = stores.fold<num>(0, (a, s) => a + _num(((s as Map)['totals'] as Map? ?? {})['bggCalls']));
-        final ai = stores.fold<num>(0, (a, s) => a + _num(((s as Map)['totals'] as Map? ?? {})['aiCalls']));
+        final pTotals = Map<String, dynamic>.from(project['totals'] as Map? ?? {});
+        final r2 = _R2Calc(stores, _days);
         return ListView(
           padding: const EdgeInsets.all(24),
           children: [
             header,
             const SizedBox(height: 20),
+            _section(
+              '이 기간 예상 비용 한눈에',
+              '서비스별 예상 비용과 합계예요. 전부 추정치라 정확한 청구 금액은 Google Cloud 콘솔 → 결제, Cloudflare·Anthropic 콘솔에서 확인하세요.',
+              _summary(stores, project, r2),
+            ),
+            _section(
+              '무료 한도 사용률 (Firestore)',
+              'Firestore 무료 한도는 하루 단위예요(한국 시간 겨울 오후 5시, 여름 오후 4시에 리셋). 아래는 Google 집계(UTC 하루)라 몇 시간 어긋날 수 있어요. '
+                  '70%를 넘으면 새 기능을 더하기 전에 줄일 방법부터 보세요(메뉴얼 모음\\서버 비용 총정리.md 4-2).',
+              _limits(project),
+            ),
             _section(
               'Firebase 전체 (Google Cloud 집계)',
               '프로젝트 전체 실제 사용량이에요(매장별로는 안 나뉨, UTC 하루 기준, 몇 분 늦게 반영). 비용은 위 기준으로 계산한 추정치예요. '
@@ -785,23 +1134,22 @@ class _UsageTabState extends State<_UsageTab> {
               _project(project),
             ),
             _section(
-              '룰 영상 서버 (Cloudflare R2) · BGG · AI',
-              'R2는 내보내기(재생 전송)가 무료라 저장 용량이 비용의 대부분이에요. 재생 요청 수(Class B)는 한 달 1천만 번까지 무료 — 정확한 값은 Cloudflare 대시보드 → R2 → Metrics.',
-              [
-                Wrap(spacing: 12, runSpacing: 12, children: [
-                  _tile('R2 저장 용량 (전체)', _gb(r2Bytes), note: '한 달 예상 ${_usd(r2Cost.toDouble())} (10GB 무료)', color: r2Cost > 0 ? _orange : _green),
-                  _tile('영상 재생', _n(plays), note: '이 기간 전체 매장'),
-                  _tile('BGG 조회', _n(bgg), note: '무료(Apps Script 중계) — 너무 잦으면 BGG가 막을 수 있음'),
-                  _tile('AI 요청', _n(ai), note: '지금은 AI 추천을 꺼 둠 (켜면 Claude API 사용료)'),
-                ]),
-              ],
+              '룰 영상 서버 (Cloudflare R2) 요금',
+              'R2는 내보내기(재생 전송)가 무료라 저장 용량이 비용의 대부분이에요. 요청 수(Class A·B)는 서버가 안 세서 영상 재생·올림 횟수로 추정했어요 — 정확한 값은 Cloudflare 대시보드 → R2 → Metrics.',
+              _r2Widgets(r2),
+            ),
+            _section(
+              '그 밖에 비용이 나오는 서비스',
+              'Firebase·R2 말고 돈이 나갈 수 있는 서비스예요. 서버가 세는 것(Claude 게임 설명 AI · BGG · Hosting)은 숫자로, 못 세는 것은 어디서 확인하는지 적었어요.',
+              _others(stores, pTotals),
             ),
             _section(
               '매장별 (${usage['from'] ?? ''} ~ 오늘, 한국 날짜)',
               '앱 읽기 = 패드·관리자 웹이 게임 목록·메뉴·주문 화면에서 직접 센 Firestore 읽기(추정, 기기 캐시는 뺌). '
-                  '읽기 비중으로 Firestore 비용을 매장별로 나눠 볼 수 있어요. 영상 전송은 재생할 때 처음 연 화질 파일 크기로 추정. '
+                  '읽기 비중으로 Firestore 비용과 무료 한도 점유를 매장별로 나눠 봤어요(앱이 안 센 읽기도 같은 비율로 나눈 추정). 영상 전송은 재생할 때 처음 연 화질 파일 크기로 추정. '
+                  'AI 비용은 호출 수로 추정, 합계는 Firestore + AI + R2 저장(월 요금을 기간으로 환산)이에요. '
                   'R2 저장 용량이 0인데 영상이 있으면(48차 전에 올린 영상) "R2 다시 세기"를 누르세요(게임 문서를 전부 한 번 읽음).',
-              [_storeTable(stores)],
+              [_storeTable(stores, project, r2)],
             ),
           ],
         );
@@ -859,21 +1207,25 @@ class _SettingsTabState extends State<_SettingsTab> {
     return ListView(
       padding: const EdgeInsets.all(24),
       children: [
-        Container(
-          constraints: const BoxConstraints(maxWidth: 560),
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('운영자 비밀번호 바꾸기', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 6),
-            const Text('처음에 콘솔에서 글자로 넣은 비밀번호를 여기서 바꾸면 암호화된 값으로 저장돼요.', style: TextStyle(color: Colors.black54)),
-            const SizedBox(height: 16),
-            TextField(controller: _pw, obscureText: true, enabled: !_busy, decoration: const InputDecoration(labelText: '새 비밀번호 (10자 이상)', border: OutlineInputBorder())),
-            const SizedBox(height: 12),
-            TextField(controller: _pw2, obscureText: true, enabled: !_busy, decoration: const InputDecoration(labelText: '한 번 더', border: OutlineInputBorder())),
-            const SizedBox(height: 16),
-            FilledButton(onPressed: _busy ? null : _save, style: FilledButton.styleFrom(backgroundColor: _ink), child: const Text('바꾸기')),
-          ]),
+        const AdminPageHeader(icon: Icons.settings_outlined, title: '설정', subtitle: '운영자 계정'),
+        const SizedBox(height: 16),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: AdminPanel(
+              icon: Icons.lock_outline,
+              title: '운영자 비밀번호 바꾸기',
+              subtitle: '처음에 콘솔에서 글자로 넣은 비밀번호를 여기서 바꾸면 암호화된 값으로 저장돼요.',
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                TextField(controller: _pw, obscureText: true, enabled: !_busy, decoration: toolInput(label: '새 비밀번호 (10자 이상)')),
+                const SizedBox(height: 12),
+                TextField(controller: _pw2, obscureText: true, enabled: !_busy, decoration: toolInput(label: '한 번 더')),
+                const SizedBox(height: 16),
+                AdminPrimaryButton(icon: Icons.check, label: '바꾸기', onPressed: _busy ? null : _save),
+              ]),
+            ),
+          ),
         ),
       ],
     );
@@ -904,28 +1256,26 @@ class _RenameDialogState extends State<_RenameDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text('${widget.id} — 매장 이름 바꾸기'),
-      content: SizedBox(
-        width: 380,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          TextField(
-            controller: _c,
-            autofocus: true,
-            maxLength: 40,
-            decoration: const InputDecoration(labelText: '새 매장 이름', border: OutlineInputBorder()),
-            onChanged: (_) => setState(() {}),
-            onSubmitted: (_) {
-              if (_ok) Navigator.pop(context, _name);
-            },
-          ),
-          const Text('손님 패드·관리자 웹에 보이는 이름이 바뀌어요. 매장 아이디(로그인)는 그대로예요.',
-              style: TextStyle(color: Colors.black54, fontSize: 13)),
-        ]),
-      ),
+    return ToolDialogShell(
+      icon: Icons.edit_outlined,
+      title: '${widget.id} — 매장 이름 바꾸기',
+      width: 400,
+      children: [
+        TextField(
+          controller: _c,
+          autofocus: true,
+          maxLength: 40,
+          decoration: toolInput(label: '새 매장 이름'),
+          onChanged: (_) => setState(() {}),
+          onSubmitted: (_) {
+            if (_ok) Navigator.pop(context, _name);
+          },
+        ),
+        const ToolNotice(text: '손님 패드·관리자 웹에 보이는 이름이 바뀌어요. 매장 아이디(로그인)는 그대로예요.'),
+      ],
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
-        FilledButton(onPressed: _ok ? () => Navigator.pop(context, _name) : null, child: const Text('바꾸기')),
+        ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context)),
+        ToolDialogButton(label: '바꾸기', primary: true, onPressed: _ok ? () => Navigator.pop(context, _name) : null),
       ],
     );
   }
@@ -986,7 +1336,7 @@ class _PasswordResetDialogState extends State<_PasswordResetDialog> {
           keyboardType: number ? TextInputType.number : TextInputType.visiblePassword,
           autocorrect: false,
           enableSuggestions: false,
-          decoration: InputDecoration(labelText: label, helperText: hint, errorText: err, border: const OutlineInputBorder()),
+          decoration: toolInput(label: label).copyWith(helperText: hint, errorText: err),
           onChanged: (_) => setState(() {}),
         ),
       );
@@ -998,31 +1348,22 @@ class _PasswordResetDialogState extends State<_PasswordResetDialog> {
         : _pin.text.trim().isNotEmpty
             ? '관리자 PIN을 바꾸면 관리자 패드(방 0)가 로그아웃돼요.'
             : '관리자 웹 비밀번호만 바꾸면 패드는 그대로예요.';
-    return AlertDialog(
-      title: Text('${widget.id} — 비밀번호 초기화'),
-      content: SizedBox(
-        width: 400,
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('${widget.name.isEmpty ? widget.id : widget.name} — 바꿀 칸만 채우세요. 빈 칸은 그대로예요.',
-                style: const TextStyle(color: Colors.black54, fontSize: 13)),
-            const SizedBox(height: 14),
-            _field(_web, '관리자 웹 비밀번호', '6자 이상 — 관리자 웹(godori-pad) 로그인', _webErr),
-            _field(_pad, '패드 비밀번호', '4~50자 — 손님 패드·관리자 패드 로그인', _padErr),
-            _field(_pin, '관리자 PIN', '숫자 4~10자리 — 패드 방 0', _pinErr, number: true),
-            Row(children: [
-              Checkbox(value: _show, onChanged: (v) => setState(() => _show = v == true)),
-              const Text('입력한 글자 보기'),
-            ]),
-            Text(kicks,
-                style: TextStyle(
-                    fontSize: 13, color: _pad.text.trim().isNotEmpty ? _red : Colors.black54)),
-          ]),
-        ),
-      ),
+    return ToolDialogShell(
+      icon: Icons.key_outlined,
+      title: '${widget.id} — 비밀번호 초기화',
+      subtitle: '${widget.name.isEmpty ? widget.id : widget.name} — 바꿀 칸만 채우세요. 빈 칸은 그대로예요.',
+      width: 420,
+      children: [
+        _field(_web, '관리자 웹 비밀번호', '6자 이상 — 관리자 웹(godori-pad) 로그인', _webErr),
+        _field(_pad, '패드 비밀번호', '4~50자 — 손님 패드·관리자 패드 로그인', _padErr),
+        _field(_pin, '관리자 PIN', '숫자 4~10자리 — 패드 방 0', _pinErr, number: true),
+        ToolCheckTile(value: _show, title: '입력한 글자 보기', onChanged: (v) => setState(() => _show = v)),
+        const SizedBox(height: 8),
+        ToolNotice(text: kicks, kind: _pad.text.trim().isNotEmpty ? ToolNoticeKind.danger : ToolNoticeKind.info),
+      ],
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
-        FilledButton(onPressed: _ok ? () => Navigator.pop(context, _fields) : null, child: const Text('바꾸기')),
+        ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context)),
+        ToolDialogButton(label: '바꾸기', primary: true, onPressed: _ok ? () => Navigator.pop(context, _fields) : null),
       ],
     );
   }
@@ -1050,39 +1391,30 @@ class _DeleteStoreDialogState extends State<_DeleteStoreDialog> {
   @override
   Widget build(BuildContext context) {
     final match = _c.text.trim() == widget.id;
-    return AlertDialog(
-      title: Text('${widget.name.isEmpty ? widget.id : widget.name} — 매장을 완전히 지울까요?'),
-      content: SizedBox(
-        width: 440,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: _red.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(8)),
-            child: const Text(
-              '게임·메뉴·주문 기록·공지·이벤트·설정·통계, 올린 사진과 룰 영상이 모두 지워져요.\n'
+    return ToolDialogShell(
+      icon: Icons.delete_forever_outlined,
+      title: '${widget.name.isEmpty ? widget.id : widget.name} — 매장을 완전히 지울까요?',
+      width: 460,
+      children: [
+        const ToolNotice(
+          kind: ToolNoticeKind.danger,
+          text: '게임·메뉴·주문 기록·공지·이벤트·설정·통계, 올린 사진과 룰 영상이 모두 지워져요.\n'
               '되돌릴 수 없어요. 지운 뒤에는 같은 아이디로 다시 가입할 수 있어요.\n'
               '(공용 보관함으로 옮긴 영상은 남아요)',
-              style: TextStyle(color: _red, fontSize: 13, height: 1.5),
-            ),
-          ),
-          const SizedBox(height: 14),
-          Text('확인을 위해 매장 아이디 "${widget.id}"를 똑같이 써 주세요.', style: const TextStyle(fontSize: 13)),
-          const SizedBox(height: 8),
-          TextField(
-            controller: _c,
-            autofocus: true,
-            decoration: InputDecoration(hintText: widget.id, border: const OutlineInputBorder()),
-            onChanged: (_) => setState(() {}),
-          ),
-        ]),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('취소')),
-        FilledButton(
-          onPressed: match ? () => Navigator.pop(context, true) : null,
-          style: FilledButton.styleFrom(backgroundColor: _red),
-          child: const Text('완전히 지우기'),
         ),
+        const SizedBox(height: 14),
+        Text('확인을 위해 매장 아이디 "${widget.id}"를 똑같이 써 주세요.', style: const TextStyle(fontSize: 13)),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _c,
+          autofocus: true,
+          decoration: toolInput(hint: widget.id),
+          onChanged: (_) => setState(() {}),
+        ),
+      ],
+      actions: [
+        ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context, false)),
+        ToolDialogButton(label: '완전히 지우기', primary: true, onPressed: match ? () => Navigator.pop(context, true) : null),
       ],
     );
   }

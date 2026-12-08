@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:boardpad/services/game_catalog.dart';
 import 'package:boardpad/services/popular_rank_service.dart';
 import 'package:boardpad/widgets/admin_dialog_width.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 /// 197차: 관리자 웹 홈 화면 꾸미기 → '인기 보드게임 순위' 위젯 설정 창
 /// - 1~10위 줄마다: 고정한 게임(📌) 또는 지금 자동으로 들어갈 게임(회색). [고정]·[바꾸기]·[자동으로]
@@ -92,45 +93,32 @@ class _PopularRankEditorState extends State<_PopularRankEditor> {
   Widget build(BuildContext context) {
     final entries = buildPopularRanks(auto: _auto, pins: _pinList, exists: _games.containsKey);
     final byRank = {for (final e in entries) e.rank: e};
-    return AlertDialog(
-      title: const Text('인기 보드게임 순위', style: TextStyle(fontWeight: FontWeight.bold)),
-      content: SizedBox(
-        width: adminDialogWidth(context, 620),
-        child: _loading
-            ? const SizedBox(height: 200, child: Center(child: CircularProgressIndicator()))
-            : SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text(
-                      '원하는 순위에 게임을 고정하면 그 자리는 항상 그 게임이 나오고, 나머지 자리는 자동 순위로 채워져요. '
-                      '게임이 모자라면 빈자리 없이 앞으로 당겨져요.',
-                      style: TextStyle(fontSize: 12.5, color: Colors.black54, height: 1.4),
-                    ),
-                    const SizedBox(height: 12),
-                    for (var r = 1; r <= kPopularSize; r++) _rankRow(r, byRank),
-                    const Divider(height: 28),
-                    _autoSection(),
-                    if (_error != null) ...[
-                      const SizedBox(height: 8),
-                      Text(_error!, style: const TextStyle(color: Colors.redAccent, fontSize: 12.5)),
-                    ],
-                  ],
-                ),
+    return ToolDialogShell(
+      icon: Icons.emoji_events_outlined,
+      title: '인기 보드게임 순위',
+      width: adminDialogWidth(context, 680),
+      children: _loading
+          ? const [SizedBox(height: 200, child: Center(child: CircularProgressIndicator()))]
+          : [
+              const ToolNotice(
+                text: '원하는 순위에 게임을 고정하면 그 자리는 항상 그 게임이 나오고, 나머지 자리는 자동 순위로 채워져요. '
+                    '게임이 모자라면 빈자리 없이 앞으로 당겨져요.',
               ),
-      ),
+              for (var r = 1; r <= kPopularSize; r++) _rankRow(r, byRank),
+              _autoSection(),
+              if (_error != null) ToolNotice(text: _error!, kind: ToolNoticeKind.danger),
+            ],
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
-        FilledButton(
+        ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context)),
+        ToolDialogButton(
+          label: '저장',
+          primary: true,
           onPressed: _loading
               ? null
               : () => Navigator.pop(context, {
                     ...widget.options,
                     'pins': [for (final p in _pinList) p.toJson()],
                   }),
-          style: FilledButton.styleFrom(backgroundColor: _accent),
-          child: const Text('저장'),
         ),
       ],
     );
@@ -255,18 +243,18 @@ class _GamePickerState extends State<_GamePicker> {
       return t.contains(q);
     }).toList()
       ..sort((a, b) => '${a.value['title']}'.compareTo('${b.value['title']}'));
-    return AlertDialog(
-      title: const Text('고정할 게임 고르기', style: TextStyle(fontWeight: FontWeight.bold)),
-      content: SizedBox(
-        width: adminDialogWidth(context, 460),
-        height: 460,
-        child: Column(children: [
+    return ToolDialogShell(
+      icon: Icons.push_pin_outlined,
+      title: '고정할 게임 고르기',
+      width: adminDialogWidth(context, 500),
+      fixedHeight: 600,
+      scrollBody: false,
+      children: [
           TextField(
             autofocus: true,
-            decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: '게임 이름', isDense: true),
+            decoration: toolInput(hint: '게임 이름').copyWith(prefixIcon: const Icon(Icons.search)),
             onChanged: (v) => setState(() => _q = v),
           ),
-          const SizedBox(height: 8),
           Expanded(
             child: list.isEmpty
                 ? const Center(child: Text('맞는 게임이 없어요', style: TextStyle(color: Colors.black45)))
@@ -282,9 +270,8 @@ class _GamePickerState extends State<_GamePicker> {
                     ),
                   ),
           ),
-        ]),
-      ),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소'))],
+      ],
+      actions: [ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context))],
     );
   }
 }

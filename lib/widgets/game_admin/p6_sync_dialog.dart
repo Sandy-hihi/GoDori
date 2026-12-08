@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/p6_sync_service.dart';
 import 'package:boardpad/services/translate_sync.dart';
-import 'package:boardpad/widgets/admin_busy_dialog.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_dialog_width.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 /// 보드게임 관리 [정액권 앱과 맞추기] 창 (149차)
 /// 열면 미리보기(무엇이 바뀌는지) → [맞추기] → 끝나면 패드들이 게임 목록을 바로 다시 받음(서버가 appRefresh를 바꿈).
@@ -114,30 +114,17 @@ class _P6SyncDialogState extends State<_P6SyncDialog> {
     final busy = _loading || _running;
     return PopScope(
       canPop: !_running,
-      child: AlertDialog(
-        title: const Row(children: [
-          Icon(Icons.sync, color: kAdminAccent),
-          SizedBox(width: 8),
-          Expanded(child: Text('월 정액권 앱과 맞추기')),
-        ]),
-        content: SizedBox(
-          width: adminDialogWidth(context, 620),
-          child: _body(todo),
-        ),
+      child: ToolDialogShell(
+        icon: Icons.sync,
+        title: '월 정액권 앱과 맞추기',
+        width: adminDialogWidth(context, 700),
+        children: [_body(todo)],
         actions: [
-          TextButton(
-            onPressed: _running ? null : () => Navigator.of(context).pop(),
-            child: Text(_finished ? '닫기' : '취소'),
-          ),
+          ToolDialogButton(label: _finished ? '닫기' : '취소', onPressed: _running ? null : () => Navigator.of(context).pop()),
           if (!_finished && _preview != null && todo > 0)
-            ElevatedButton.icon(
-              onPressed: busy ? null : _run,
-              icon: const Icon(Icons.sync, size: 18),
-              label: Text('맞추기 ($todo건)'),
-              style: busyButtonStyle(kAdminAccent),
-            ),
+            ToolDialogButton(label: '맞추기 ($todo건)', primary: true, onPressed: busy ? null : _run),
           if (!_finished && _preview == null && !_loading)
-            ElevatedButton(onPressed: _load, style: busyButtonStyle(kAdminAccent), child: const Text('다시 보기')),
+            ToolDialogButton(label: '다시 보기', primary: true, onPressed: _load),
         ],
       ),
     );

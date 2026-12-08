@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:boardpad/services/app_update_service.dart';
 import 'package:boardpad/shell/shell_messages.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 /// 212차: 새 버전이 있을 때만 보이는 [업데이트] 버튼 (매장 태블릿 안드로이드 앱에서만)
 ///
@@ -67,27 +68,26 @@ class _AppUpdateButtonState extends State<AppUpdateButton> {
     final now = _nowText();
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('고도리 앱 업데이트', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+      builder: (ctx) => ToolDialogShell(
+        icon: Icons.system_update_alt,
+        title: '고도리 앱 업데이트',
+        width: 460,
+        children: [
             Text(_title(r), style: const TextStyle(fontWeight: FontWeight.bold)),
             if (now.isNotEmpty) Text(now, style: const TextStyle(fontSize: 12, color: Colors.black54)),
             if (r.notes.isNotEmpty) ...[
               const SizedBox(height: 8),
               Text(r.notes, style: const TextStyle(height: 1.35)),
             ],
-            const SizedBox(height: 12),
-            const Text("안드로이드 설치 화면에서 '설치'를 누르면 고도리가 잠깐 꺼졌다가 다시 켜져요.\n"
-                '설치하는 동안(1분 정도)은 새 주문 알림이 안 울리니 한가할 때 해 주세요.',
-                style: TextStyle(fontSize: 13, color: Colors.black54, height: 1.35)),
-          ],
-        ),
+            const ToolNotice(
+              kind: ToolNoticeKind.warn,
+              text: "안드로이드 설치 화면에서 '설치'를 누르면 고도리가 잠깐 꺼졌다가 다시 켜져요.\n"
+                  '설치하는 동안(1분 정도)은 새 주문 알림이 안 울리니 한가할 때 해 주세요.',
+            ),
+        ],
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('나중에')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('설치')),
+          ToolDialogButton(label: '나중에', onPressed: () => Navigator.pop(ctx, false)),
+          ToolDialogButton(label: '설치', primary: true, onPressed: () => Navigator.pop(ctx, true)),
         ],
       ),
     );
@@ -170,10 +170,12 @@ Future<void> showAppUpdateCheckDialog(BuildContext context) async {
   if (!AppUpdateService.supported) {
     await showDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('앱 업데이트', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: const Text('웹 버전은 따로 업데이트하지 않아도 돼요. 화면을 새로 고치거나 앱을 다시 열면 새 버전이에요.'),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('확인'))],
+      builder: (ctx) => ToolDialogShell(
+        icon: Icons.system_update_alt,
+        title: '앱 업데이트',
+        width: 440,
+        children: const [ToolNotice(text: '웹 버전은 따로 업데이트하지 않아도 돼요. 화면을 새로 고치거나 앱을 다시 열면 새 버전이에요.')],
+        actions: [ToolDialogButton(label: '확인', primary: true, onPressed: () => Navigator.pop(ctx))],
       ),
     );
     return;
@@ -205,9 +207,11 @@ Future<void> showAppUpdateCheckDialog(BuildContext context) async {
           final mb = r.size > 0 ? ' · ${(r.size / 1048576).toStringAsFixed(0)}MB' : '';
           line = '새 버전 ${r.versionName} (${r.versionCode})$mb';
         }
-        return AlertDialog(
-          title: const Text('앱 업데이트', style: TextStyle(fontWeight: FontWeight.bold)),
-          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        return ToolDialogShell(
+          icon: Icons.system_update_alt,
+          title: '앱 업데이트',
+          width: 460,
+          children: [
             Text(now == null ? svc.appName : '지금 ${svc.appName} ${now.name} (${now.code})',
                 style: const TextStyle(color: Colors.black54)),
             const SizedBox(height: 10),
@@ -231,17 +235,11 @@ Future<void> showAppUpdateCheckDialog(BuildContext context) async {
               const SizedBox(height: 8),
               Text(svc.status.value!, style: const TextStyle(color: Color(0xFF2E3A8C), height: 1.35)),
             ],
-          ]),
+          ],
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: Text(r == null ? '닫기' : '나중에')),
+            ToolDialogButton(label: r == null ? '닫기' : '나중에', onPressed: () => Navigator.pop(ctx)),
             if (r != null)
-              FilledButton.icon(
-                onPressed: busy ? null : () => svc.install(),
-                icon: busy
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.system_update_alt, size: 18),
-                label: const Text('업데이트 설치'),
-              ),
+              ToolDialogButton(label: busy ? '설치 중…' : '업데이트 설치', primary: true, onPressed: busy ? null : () => svc.install()),
           ],
         );
       },

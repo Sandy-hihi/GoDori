@@ -1,4 +1,5 @@
 import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:boardpad/services/room_settings_service.dart';
@@ -109,17 +110,17 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
     final items = (e.data['items'] as List? ?? const []).map((x) => '$x').join(', ');
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('이 주문을 기록에서 지울까요?', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: Text('${_hm(e.at)} ${_roomOf(e.data['room'])} · $items\n\n지우면 되돌릴 수 없어요. 매장 통계(운영자 페이지)에 센 숫자는 그대로 남아요.',
-            style: const TextStyle(height: 1.5)),
+      builder: (ctx) => ToolDialogShell(
+        icon: Icons.delete_outline_rounded,
+        title: '이 주문을 기록에서 지울까요?',
+        width: 460,
+        children: [
+          Text('${_hm(e.at)} ${_roomOf(e.data['room'])} · $items', style: const TextStyle(height: 1.5, fontWeight: FontWeight.w600)),
+          const ToolNotice(text: '지우면 되돌릴 수 없어요. 매장 통계(운영자 페이지)에 센 숫자는 그대로 남아요.', kind: ToolNoticeKind.danger),
+        ],
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('지우기'),
-          ),
+          ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
+          ToolDialogButton(label: '지우기', primary: true, onPressed: () => Navigator.pop(ctx, true)),
         ],
       ),
     );
@@ -150,19 +151,18 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
     }
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${_day.month}월 ${_day.day}일 기록을 모두 지울까요?', style: const TextStyle(fontWeight: FontWeight.bold)),
-        content: Text(
-            '주문 $orderN건 · 직원 호출 $callN건을 지워요.${kept > 0 ? '\n아직 끝나지 않은 주문·확인 전 호출 $kept건은 남겨요.' : ''}'
-            '\n\n지우면 되돌릴 수 없어요. 매장 통계(운영자 페이지)에 센 숫자는 그대로 남아요.',
-            style: const TextStyle(height: 1.5)),
+      builder: (ctx) => ToolDialogShell(
+        icon: Icons.delete_sweep_outlined,
+        title: '${_day.month}월 ${_day.day}일 기록을 모두 지울까요?',
+        width: 460,
+        children: [
+          Text('주문 $orderN건 · 직원 호출 $callN건을 지워요.${kept > 0 ? '\n아직 끝나지 않은 주문·확인 전 호출 $kept건은 남겨요.' : ''}',
+              style: const TextStyle(height: 1.5, fontWeight: FontWeight.w600)),
+          const ToolNotice(text: '지우면 되돌릴 수 없어요. 매장 통계(운영자 페이지)에 센 숫자는 그대로 남아요.', kind: ToolNoticeKind.danger),
+        ],
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('모두 지우기'),
-          ),
+          ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
+          ToolDialogButton(label: '모두 지우기', primary: true, onPressed: () => Navigator.pop(ctx, true)),
         ],
       ),
     );

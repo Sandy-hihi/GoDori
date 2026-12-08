@@ -11,7 +11,7 @@ import 'package:boardpad/services/toss_pos_service.dart';
 import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/widgets/admin_busy_dialog.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
-import 'package:boardpad/widgets/admin_dialog_width.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
 
 /// 방 현황판 (112차) — 방마다 이용 중·진행 중 주문·직원 호출·결제 대기를 한눈에 (읽기 전용)
@@ -41,11 +41,28 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
   bool _tossPos = false;
   bool _statusLoaded = false, _ordersLoaded = false, _callsLoaded = false;
   String? _error;
+
+  // 302차: 탭을 옮겼다 돌아올 때 빈 화면 없이 바로 마지막 값으로 그림 — 새 값은 곧 덮어씀 (읽기 횟수는 그대로, 2분 넘으면 안 씀)
+  static Map<String, Map<String, dynamic>>? _lastStatus;
+  static List<Map<String, dynamic>>? _lastOrders;
+  static List<Map<String, dynamic>>? _lastCalls;
+  static int? _lastCount;
+  static DateTime? _lastAt;
   RoomBoardState? _filter; // null = 전체
 
   @override
   void initState() {
     super.initState();
+    if (_lastAt != null && DateTime.now().difference(_lastAt!) < const Duration(minutes: 2)) {
+      _roomStatus = _lastStatus ?? {};
+      _orders = _lastOrders ?? [];
+      _calls = _lastCalls ?? [];
+      _roomCount = _lastCount;
+      _statusLoaded = _lastStatus != null;
+      _ordersLoaded = _lastOrders != null;
+      _callsLoaded = _lastCalls != null;
+    }
+    _tossPos = StoreFeaturesService.last?.tossPos ?? false;
     void fail(Object e) {
       if (mounted) setState(() => _error = '불러오지 못했어요: $e');
     }
@@ -54,6 +71,8 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
       if (!mounted) return;
       setState(() {
         _roomStatus = {for (final d in s.docs) d.id: d.data()};
+        _lastStatus = _roomStatus;
+        _lastAt = DateTime.now();
         _statusLoaded = true;
       });
     }, onError: fail));
@@ -65,6 +84,7 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
       if (!mounted) return;
       setState(() {
         _orders = [for (final d in s.docs) {...d.data(), 'id': d.id}];
+        _lastOrders = _orders;
         _ordersLoaded = true;
       });
     }, onError: fail));
@@ -72,11 +92,13 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
       if (!mounted) return;
       setState(() {
         _calls = [for (final d in s.docs) d.data()];
+        _lastCalls = _calls;
         _callsLoaded = true;
       });
     }, onError: fail));
     RoomNamesService.ensure(); // 224차: 방 이름
     _subs.add(RoomSettingsService.watchCount().listen((n) {
+      _lastCount = n;
       if (mounted) setState(() => _roomCount = n);
     }));
     _subs.add(StoreFeaturesService.watch().listen((f) {
@@ -334,15 +356,11 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
         : c.items.join(', ');
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${RoomNamesService.current.label(e.room)} · ${e.stateLabel}${e.group == null ? '' : ' · 단체 ${e.group!.rooms.join('·')}번'}', style: const TextStyle(fontWeight: FontWeight.bold)),
-        content: SizedBox(
-          width: adminDialogWidth(ctx, 520),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
+      builder: (ctx) => ToolDialogShell(
+        icon: Icons.meeting_room_outlined,
+        title: '${RoomNamesService.current.label(e.room)} · ${e.stateLabel}${e.group == null ? '' : ' · 단체 ${e.group!.rooms.join('·')}번'}',
+        width: 560,
+        children: [
                 if (e.calls.isNotEmpty) ...[
                   title('확인 안 한 직원 호출'),
                   for (final c in e.calls)
@@ -406,15 +424,13 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
                         '마지막 정산 ${e.settledAt!.month}/${e.settledAt!.day} ${_hm(e.settledAt!)}',
                         style: const TextStyle(color: Colors.black54)),
                   ),
-              ],
-            ),
-          ),
-        ),
+        ],
         actions: [
           // 115차: 운영자 페이지에만 있던 '방 결제 대기 비우기'를 관리자도 → 116차 '방 비우기'(손님이 나간 방 정리)
           //   결제 대기·주문 내역 + 진행 중 주문은 완료로 + 확인 안 한 호출은 확인으로 + 그 방 패드 처음 화면
           if (e.state != RoomBoardState.empty)
-            TextButton(
+            ToolDialogButton(
+              label: '방 비우기',
               onPressed: () async {
                 final parts = [
                   if (e.openCount > 0) '결제 대기 ${e.openCount}건',
@@ -434,10 +450,8 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
                 );
                 if (ok && ctx.mounted) Navigator.pop(ctx);
               },
-              style: TextButton.styleFrom(foregroundColor: Colors.redAccent),
-              child: const Text('방 비우기'),
             ),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('닫기')),
+          ToolDialogButton(label: '닫기', primary: true, onPressed: () => Navigator.pop(ctx)),
         ],
       ),
     );

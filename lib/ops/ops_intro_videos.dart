@@ -3,6 +3,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../utils/mp4_info.dart';
 import '../widgets/game_admin/game_form.dart' show pickVideoFile, PickedVideo;
+import '../widgets/game_admin/tool_dialog_kit.dart';
+import '../widgets/admin_page.dart';
 import 'ops_service.dart';
 
 /// 운영자 페이지 '매장 인트로 영상' 탭 (146차) — 서버 functions/src/video.js intro*
@@ -101,22 +103,20 @@ class _OpsIntroVideosTabState extends State<OpsIntroVideosTab> {
       if (!mounted) return;
       final go = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(check.ok ? '영상 확인' : '올릴 수 없는 영상이에요'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(v.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-              if (info.summary.isNotEmpty) Text(info.summary, style: const TextStyle(color: Colors.black54)),
-              const SizedBox(height: 8),
-              for (final e in check.errors) Text('✕ $e', style: const TextStyle(color: Colors.redAccent)),
-              for (final w in check.warnings) Text('• $w', style: TextStyle(color: Colors.orange.shade900)),
-            ],
-          ),
+        builder: (ctx) => ToolDialogShell(
+          icon: check.ok ? Icons.movie_outlined : Icons.error_outline,
+          title: check.ok ? '영상 확인' : '올릴 수 없는 영상이에요',
+          width: 480,
+          children: [
+            Text(v.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+            if (info.summary.isNotEmpty) Text(info.summary, style: const TextStyle(color: Colors.black54)),
+            const SizedBox(height: 8),
+            for (final e in check.errors) Padding(padding: const EdgeInsets.only(bottom: 6), child: ToolNotice(text: e, kind: ToolNoticeKind.danger)),
+            for (final w in check.warnings) Padding(padding: const EdgeInsets.only(bottom: 6), child: ToolNotice(text: w, kind: ToolNoticeKind.warn)),
+          ],
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(check.ok ? '취소' : '닫기')),
-            if (check.ok) ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('그래도 올리기')),
+            ToolDialogButton(label: check.ok ? '취소' : '닫기', primary: !check.ok, onPressed: () => Navigator.pop(ctx, false)),
+            if (check.ok) ToolDialogButton(label: '그래도 올리기', primary: true, onPressed: () => Navigator.pop(ctx, true)),
           ],
         ),
       );
@@ -154,16 +154,19 @@ class _OpsIntroVideosTabState extends State<OpsIntroVideosTab> {
     final storeId = store['id'].toString();
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('인트로 영상 지우기'),
-        content: Text("${store['name'] ?? storeId} 매장의 인트로 영상을 지울까요?\n지우면 룰 영상이 인트로 없이 바로 나와요."),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD64545), foregroundColor: Colors.white),
-            child: const Text('지우기'),
+      builder: (ctx) => ToolDialogShell(
+        icon: Icons.delete_outline,
+        title: '인트로 영상 지우기',
+        width: 460,
+        children: [
+          ToolNotice(
+            kind: ToolNoticeKind.danger,
+            text: "${store['name'] ?? storeId} 매장의 인트로 영상을 지울까요?\n지우면 룰 영상이 인트로 없이 바로 나와요.",
           ),
+        ],
+        actions: [
+          ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
+          ToolDialogButton(label: '지우기', primary: true, onPressed: () => Navigator.pop(ctx, true)),
         ],
       ),
     );
@@ -204,15 +207,14 @@ class _OpsIntroVideosTabState extends State<OpsIntroVideosTab> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Row(children: [
-          const Expanded(child: Text('매장 인트로 영상', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold))),
-          IconButton(tooltip: '새로고침', onPressed: _loading ? null : _load, icon: const Icon(Icons.refresh)),
-        ]),
-        const SizedBox(height: 6),
-        const Text(
-          '매장마다 3~10초짜리 짧은 영상을 하나 올리면, 그 매장 패드에서 룰 설명 영상을 틀 때마다 인트로가 먼저 나오고 바로 룰 영상으로 이어져요.\n'
-          '규격: MP4(H.264), 1920×1080 이하, 30fps, 50MB 이하, 가로 영상. 올리거나 지우면 1분 안에 모든 패드에 반영돼요.',
-          style: TextStyle(color: Colors.black54),
+        AdminPageHeader(
+          icon: Icons.movie_creation_outlined,
+          title: '매장 인트로 영상',
+          subtitle: '매장마다 3~10초짜리 짧은 영상을 하나 올리면, 그 매장 패드에서 룰 설명 영상을 틀 때마다 인트로가 먼저 나오고 바로 룰 영상으로 이어져요.\n'
+              '규격: MP4(H.264), 1920×1080 이하, 30fps, 50MB 이하, 가로 영상. 올리거나 지우면 1분 안에 모든 패드에 반영돼요.',
+          actions: [
+            AdminToolGroup(children: [AdminToolButton(icon: Icons.refresh, label: '새로고침', onPressed: _loading ? null : _load)]),
+          ],
         ),
         const SizedBox(height: 16),
         if (_loading)
@@ -225,7 +227,9 @@ class _OpsIntroVideosTabState extends State<OpsIntroVideosTab> {
         else if (_stores.isEmpty)
           const Padding(padding: EdgeInsets.all(24), child: Text('운영 중인 매장이 없어요.'))
         else
-          Card(
+          AdminPanel(
+            margin: EdgeInsets.zero,
+            padding: EdgeInsets.zero,
             child: Column(children: [
               for (final s in _stores) _row(s),
             ]),

@@ -4,6 +4,8 @@ import '../services/rule_video_service.dart' show RuleVideoChapter;
 import '../utils/mp4_info.dart';
 import '../widgets/rule_video_chapters_editor.dart';
 import '../widgets/game_admin/game_form.dart' show pickVideoFile, ruleVideoMaxBytes, PickedVideo;
+import '../widgets/game_admin/tool_dialog_kit.dart';
+import '../widgets/admin_page.dart';
 import 'ops_service.dart';
 
 /// 운영자 페이지 '공용 룰 영상' 탭 (92차) — 서버 functions/src/video.js shared*
@@ -62,28 +64,26 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
           "${m['title']} (BGG #${m['bggId'] ?? '-'}) ${(m['qualities'] as List? ?? const []).map((q) => '${q}p').join('·')}";
       final go = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text('$storeId 매장 영상 ${moved.length}개를 공용으로 옮길까요?'),
-          content: SizedBox(
-            width: 520,
-            height: 360,
-            child: ListView(children: [
-              const Text('옮기면 이 게임들은 같은 BGG 번호의 게임이 있는 모든 매장에서 재생돼요. '
-                  '영상 파일은 그대로이고, 이 매장의 게임 목록에는 "공용 룰 영상"으로 표시돼요.',
-                  style: TextStyle(color: Colors.black54)),
+        builder: (ctx) => ToolDialogShell(
+          icon: Icons.drive_file_move_outlined,
+          title: '$storeId 매장 영상 ${moved.length}개를 공용으로 옮길까요?',
+          width: 520,
+          children: [
+            const ToolNotice(
+                text: '옮기면 이 게임들은 같은 BGG 번호의 게임이 있는 모든 매장에서 재생돼요. '
+                    '영상 파일은 그대로이고, 이 매장의 게임 목록에는 "공용 룰 영상"으로 표시돼요.'),
+            const SizedBox(height: 12),
+            const ToolHeading('옮길 것'),
+            for (final m in moved) Text('• ${line(m)}'),
+            if (skipped.isNotEmpty) ...[
               const SizedBox(height: 12),
-              const Text('옮길 것', style: TextStyle(fontWeight: FontWeight.bold)),
-              for (final m in moved) Text('• ${line(m)}'),
-              if (skipped.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                const Text('건너뛸 것 (매장 영상으로 남음)', style: TextStyle(fontWeight: FontWeight.bold)),
-                for (final s in skipped) Text('• ${line(s)} — ${s['reason']}', style: const TextStyle(color: Colors.black54)),
-              ],
-            ]),
-          ),
+              const ToolHeading('건너뛸 것 (매장 영상으로 남음)'),
+              for (final s in skipped) Text('• ${line(s)} — ${s['reason']}', style: const TextStyle(color: Colors.black54)),
+            ],
+          ],
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: Text('${moved.length}개 옮기기')),
+            ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
+            ToolDialogButton(label: '${moved.length}개 옮기기', primary: true, onPressed: () => Navigator.pop(ctx, true)),
           ],
         ),
       );
@@ -142,22 +142,20 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
       if (!mounted) return;
       final go = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(check.ok ? '영상 확인' : '올릴 수 없는 영상이에요'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(v.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-              if (info.summary.isNotEmpty) Text(info.summary, style: const TextStyle(color: Colors.black54)),
-              const SizedBox(height: 8),
-              for (final e in check.errors) Text('✕ $e', style: const TextStyle(color: Colors.redAccent)),
-              for (final w in check.warnings) Text('• $w', style: TextStyle(color: Colors.orange.shade900)),
-            ],
-          ),
+        builder: (ctx) => ToolDialogShell(
+          icon: check.ok ? Icons.movie_outlined : Icons.error_outline,
+          title: check.ok ? '영상 확인' : '올릴 수 없는 영상이에요',
+          width: 480,
+          children: [
+            Text(v.name, style: const TextStyle(fontWeight: FontWeight.bold)),
+            if (info.summary.isNotEmpty) Text(info.summary, style: const TextStyle(color: Colors.black54)),
+            const SizedBox(height: 8),
+            for (final e in check.errors) Padding(padding: const EdgeInsets.only(bottom: 6), child: ToolNotice(text: e, kind: ToolNoticeKind.danger)),
+            for (final w in check.warnings) Padding(padding: const EdgeInsets.only(bottom: 6), child: ToolNotice(text: w, kind: ToolNoticeKind.warn)),
+          ],
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(check.ok ? '취소' : '닫기')),
-            if (check.ok) ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('그래도 올리기')),
+            ToolDialogButton(label: check.ok ? '취소' : '닫기', primary: !check.ok, onPressed: () => Navigator.pop(ctx, false)),
+            if (check.ok) ToolDialogButton(label: '그래도 올리기', primary: true, onPressed: () => Navigator.pop(ctx, true)),
           ],
         ),
       );
@@ -208,17 +206,20 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
     final bggId = v['bggId'].toString();
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('공용 영상 지우기'),
-        content: Text("'${v['title'] ?? ''}' (BGG #$bggId) 공용 영상(1080p·720p)을 지울까요?\n"
-            '이 영상을 쓰던 모든 매장 패드에서 안 나와요.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFD64545), foregroundColor: Colors.white),
-            child: const Text('지우기'),
+      builder: (ctx) => ToolDialogShell(
+        icon: Icons.delete_outline,
+        title: '공용 영상 지우기',
+        width: 460,
+        children: [
+          ToolNotice(
+            kind: ToolNoticeKind.danger,
+            text: "'${v['title'] ?? ''}' (BGG #$bggId) 공용 영상(1080p·720p)을 지울까요?\n"
+                '이 영상을 쓰던 모든 매장 패드에서 안 나와요.',
           ),
+        ],
+        actions: [
+          ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
+          ToolDialogButton(label: '지우기', primary: true, onPressed: () => Navigator.pop(ctx, true)),
         ],
       ),
     );
@@ -291,20 +292,21 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        const Text('공용 룰 영상', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-        const SizedBox(height: 6),
-        const Text(
-          'BGG 번호 기준으로 한 번만 올리면, 그 게임이 있는 모든 매장 패드에서 재생돼요. 매장이 직접 올린 영상이 있으면 그게 먼저예요.\n'
-          '패드는 게임 목록을 하루 1번만 받아서, 새 영상은 다음 날부터(또는 매장이 "손님 앱 새로고침"을 누르면 바로) 보여요.',
-          style: TextStyle(color: Colors.black54),
+        const AdminPageHeader(
+          icon: Icons.video_library_outlined,
+          title: '공용 룰 영상',
+          subtitle: 'BGG 번호 기준으로 한 번만 올리면, 그 게임이 있는 모든 매장 패드에서 재생돼요. 매장이 직접 올린 영상이 있으면 그게 먼저예요.\n'
+              '패드는 게임 목록을 하루 1번만 받아서, 새 영상은 다음 날부터(또는 매장이 "손님 앱 새로고침"을 누르면 바로) 보여요.',
         ),
         const SizedBox(height: 12),
         Text('공용 영상 ${_videos.length}개 게임 · ${gb.toStringAsFixed(1)}GB · R2 저장비 약 \$${monthly.toStringAsFixed(2)}/월 (매장 영상 제외)',
             style: const TextStyle(fontWeight: FontWeight.w600)),
         const SizedBox(height: 16),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
+        AdminPanel(
+          icon: Icons.upload_file_outlined,
+          title: '공용 영상 올리기',
+          margin: EdgeInsets.zero,
+          padding: const EdgeInsets.all(16),
             child: Wrap(
               spacing: 12,
               runSpacing: 12,
@@ -315,14 +317,14 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
                   child: TextField(
                     controller: _bggId,
                     keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(labelText: 'BGG 번호', hintText: '예: 13', border: OutlineInputBorder()),
+                    decoration: toolInput(label: 'BGG 번호', hint: '예: 13'),
                   ),
                 ),
                 SizedBox(
                   width: 240,
                   child: TextField(
                     controller: _title,
-                    decoration: const InputDecoration(labelText: '게임 이름 (목록 표시용)', border: OutlineInputBorder()),
+                    decoration: toolInput(label: '게임 이름 (목록 표시용)'),
                   ),
                 ),
                 ListenableBuilder(
@@ -334,23 +336,23 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
                 ),
               ],
             ),
-          ),
         ),
         const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
+        AdminPanel(
+          icon: Icons.drive_file_move_outlined,
+          title: '매장 영상 → 공용',
+          margin: EdgeInsets.zero,
+          padding: const EdgeInsets.all(16),
             child: Wrap(
               spacing: 12,
               runSpacing: 12,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                const Text('매장 영상을 공용으로 옮기기', style: TextStyle(fontWeight: FontWeight.w600)),
                 SizedBox(
                   width: 180,
                   child: TextField(
                     controller: _moveStore,
-                    decoration: const InputDecoration(labelText: '매장 아이디', border: OutlineInputBorder()),
+                    decoration: toolInput(label: '매장 아이디'),
                   ),
                 ),
                 _moving
@@ -362,7 +364,6 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
                       ),
               ],
             ),
-          ),
         ),
         const SizedBox(height: 16),
         if (_loading)
@@ -375,7 +376,9 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
         else if (_videos.isEmpty)
           const Padding(padding: EdgeInsets.all(24), child: Text('아직 올린 공용 영상이 없어요.'))
         else
-          Card(
+          AdminPanel(
+            margin: EdgeInsets.zero,
+            padding: EdgeInsets.zero,
             child: Column(children: [
               for (final v in _videos)
                 ListTile(

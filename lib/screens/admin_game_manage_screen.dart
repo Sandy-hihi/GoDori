@@ -18,6 +18,7 @@ import 'package:boardpad/widgets/admin_sidebar.dart';
 import 'package:boardpad/widgets/admin_busy_dialog.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:boardpad/widgets/game_admin/difficulty_settings_dialog.dart';
 import 'package:boardpad/widgets/game_admin/game_edit_dialog.dart';
 import 'package:boardpad/widgets/game_admin/game_form.dart';
@@ -365,14 +366,12 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) {
           final genreList = _genreList;
-          return AlertDialog(
-            title: const Text('장르 관리', style: TextStyle(fontWeight: FontWeight.bold)),
-            content: SizedBox(
-              width: adminDialogWidth(ctx, 360),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+          return ToolDialogShell(
+            icon: Icons.category_outlined,
+            title: '장르 관리',
+            subtitle: '게임에 붙일 장르 목록을 고치고 지워요.',
+            width: adminDialogWidth(ctx, 460),
+            children: [
                   if (genreList.isEmpty)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 12),
@@ -405,14 +404,16 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                                       builder: (ectx) => StatefulBuilder(
                                         builder: (ectx, setEdit) => PopScope(
                                           canPop: !saving,
-                                          child: AlertDialog(
-                                            title: const Text('장르 수정', style: TextStyle(fontWeight: FontWeight.bold)),
-                                            content: TextField(controller: editCtrl, autofocus: true, decoration: adminInput('장르 이름')),
+                                          child: ToolDialogShell(
+                                            icon: Icons.edit_outlined,
+                                            title: '장르 수정',
+                                            width: 420,
+                                            children: [TextField(controller: editCtrl, autofocus: true, decoration: toolInput(label: '장르 이름'))],
                                             actions: [
-                                              TextButton(
-                                                  onPressed: saving ? null : () => Navigator.pop(ectx),
-                                                  child: const Text('취소', style: TextStyle(color: Colors.grey))),
-                                              ElevatedButton(
+                                              ToolDialogButton(label: '취소', onPressed: saving ? null : () => Navigator.pop(ectx)),
+                                              ToolDialogButton(
+                                                label: saving ? '저장 중…' : '저장',
+                                                primary: true,
                                                 onPressed: saving
                                                     ? null
                                                     : () async {
@@ -426,8 +427,6 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                                                         }
                                                         if (ectx.mounted) Navigator.pop(ectx);
                                                       },
-                                                style: busyButtonStyle(kAdminAccent),
-                                                child: const Text('저장'),
                                               ),
                                             ],
                                           ),
@@ -459,13 +458,12 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                         },
                       ),
                     ),
-                  const Divider(height: 24),
                   Row(
                     children: [
                       Expanded(
                         child: TextField(
                           controller: addCtrl,
-                          decoration: adminInput('새 장르 이름'),
+                          decoration: toolInput(label: '새 장르 이름'),
                           onSubmitted: (val) async {
                             if (val.trim().isEmpty) return;
                             await _addGenre(val);
@@ -475,22 +473,20 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      ElevatedButton(
+                      AdminPrimaryButton(
+                        icon: Icons.add,
+                        label: '추가',
                         onPressed: () async {
                           if (addCtrl.text.trim().isEmpty) return;
                           await _addGenre(addCtrl.text);
                           addCtrl.clear();
                           setDlg(() {});
                         },
-                        style: ElevatedButton.styleFrom(backgroundColor: kAdminAccent, foregroundColor: Colors.white),
-                        child: const Text('추가'),
                       ),
                     ],
                   ),
-                ],
-              ),
-            ),
-            actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('닫기'))],
+            ],
+            actions: [ToolDialogButton(label: '닫기', onPressed: () => Navigator.pop(ctx))],
           );
         },
       ),
@@ -545,12 +541,14 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
     if (gid != null && registeredGeekIds.contains(gid)) {
       final ok = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('이미 등록된 게임'),
-          content: Text('BGG #$gid 게임이 이미 목록에 있어요. 그래도 하나 더 추가할까요?'),
+        builder: (ctx) => ToolDialogShell(
+          icon: Icons.copy_all_rounded,
+          title: '이미 등록된 게임',
+          width: 440,
+          children: [ToolNotice(text: 'BGG #$gid 게임이 이미 목록에 있어요. 그래도 하나 더 추가할까요?', kind: ToolNoticeKind.warn)],
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('추가')),
+            ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
+            ToolDialogButton(label: '추가', primary: true, onPressed: () => Navigator.pop(ctx, true)),
           ],
         ),
       );
@@ -869,42 +867,21 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
   Future<bool?> _showVideoCheck(String name, Mp4Info info, RuleVideoCheck check) {
     return showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(check.ok ? '영상 확인' : '올릴 수 없는 영상이에요',
-            style: TextStyle(fontWeight: FontWeight.bold, color: check.ok ? Colors.orange.shade800 : Colors.redAccent)),
-        content: SizedBox(
-          width: adminDialogWidth(ctx, 460),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
-              if (info.summary.isNotEmpty) Text(info.summary, style: const TextStyle(color: Colors.black54, fontSize: 13)),
-              const SizedBox(height: 12),
-              for (final e in check.errors)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Text('✕ $e', style: const TextStyle(color: Colors.redAccent)),
-                ),
-              for (final w in check.warnings)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Text('• $w', style: TextStyle(color: Colors.orange.shade900)),
-                ),
-              const SizedBox(height: 4),
-              const Text('규격: 1920×1080 · 30fps · H.264 · AAC · MP4 (HandBrake "Fast 1080p30" + Web Optimized)',
-                  style: TextStyle(color: Colors.black45, fontSize: 12)),
-            ],
-          ),
-        ),
+      builder: (ctx) => ToolDialogShell(
+        icon: check.ok ? Icons.movie_outlined : Icons.error_outline_rounded,
+        title: check.ok ? '영상 확인' : '올릴 수 없는 영상이에요',
+        width: adminDialogWidth(ctx, 520),
+        children: [
+          Text(name, style: const TextStyle(fontWeight: FontWeight.w700)),
+          if (info.summary.isNotEmpty) Text(info.summary, style: const TextStyle(color: Colors.black54, fontSize: 13)),
+          for (final e in check.errors) ToolNotice(text: e, kind: ToolNoticeKind.danger),
+          for (final w in check.warnings) ToolNotice(text: w, kind: ToolNoticeKind.warn),
+          const Text('규격: 1920×1080 · 30fps · H.264 · AAC · MP4 (HandBrake "Fast 1080p30" + Web Optimized)',
+              style: TextStyle(color: Colors.black45, fontSize: 12)),
+        ],
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(check.ok ? '취소' : '닫기')),
-          if (check.ok)
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              style: ElevatedButton.styleFrom(backgroundColor: kAdminAccent, foregroundColor: Colors.white),
-              child: const Text('그래도 올리기'),
-            ),
+          ToolDialogButton(label: check.ok ? '취소' : '닫기', onPressed: () => Navigator.pop(ctx, false)),
+          if (check.ok) ToolDialogButton(label: '그래도 올리기', primary: true, onPressed: () => Navigator.pop(ctx, true)),
         ],
       ),
     );
@@ -1127,18 +1104,19 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
     final rounds = (targets.length / _bulkChunk).ceil();
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('소요시간을 BGG 시간으로 바꿀까요?'),
-        content: Text('geek ID가 있는 게임 ${targets.length}개의 소요시간을 BGG 플레이 시간(박스 기준)으로 바꿔요.\n'
-            '지금 적힌 소요시간은 덮어써요. geek ID가 없는 $noId개와 BGG에 시간이 없는 게임은 그대로 둬요.\n\n'
-            '약 ${(rounds * 5 / 60).ceil()}분 걸려요. 그동안 이 화면을 닫지 마세요.'),
+      builder: (ctx) => ToolDialogShell(
+        icon: Icons.timer_outlined,
+        title: '소요시간을 BGG 시간으로 바꿀까요?',
+        width: 500,
+        children: [
+          Text('geek ID가 있는 게임 ${targets.length}개의 소요시간을 BGG 플레이 시간(박스 기준)으로 바꿔요.\n'
+              '지금 적힌 소요시간은 덮어써요. geek ID가 없는 $noId개와 BGG에 시간이 없는 게임은 그대로 둬요.',
+              style: const TextStyle(height: 1.5)),
+          ToolNotice(text: '약 ${(rounds * 5 / 60).ceil()}분 걸려요. 그동안 이 화면을 닫지 마세요.', kind: ToolNoticeKind.warn),
+        ],
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: kAdminNavy, foregroundColor: Colors.white),
-            child: const Text('바꾸기'),
-          ),
+          ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
+          ToolDialogButton(label: '바꾸기', primary: true, onPressed: () => Navigator.pop(ctx, true)),
         ],
       ),
     );

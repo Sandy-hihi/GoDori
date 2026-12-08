@@ -5,6 +5,8 @@ import 'package:boardpad/widgets/app_network_image.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:boardpad/widgets/admin_dialog_width.dart';
+import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'package:boardpad/services/bgg_service.dart';
@@ -854,14 +856,13 @@ class _BggSearchDialogState extends State<BggSearchDialog> {
         },
       );
     }
-    return AlertDialog(
-      title: const Text('BGG(보드게임긱)에서 찾기', style: TextStyle(fontWeight: FontWeight.bold)),
-      content: SizedBox(
-        width: adminDialogWidth(context, 520),
-        height: math.min(480, MediaQuery.sizeOf(context).height - 160),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+    return ToolDialogShell(
+      icon: Icons.travel_explore_rounded,
+      title: 'BGG(보드게임긱)에서 찾기',
+      width: adminDialogWidth(context, 600),
+      fixedHeight: math.min(640, MediaQuery.sizeOf(context).height - 80),
+      scrollBody: false,
+      children: [
             const Text('이름이 비슷한 확장판·재판이 있을 수 있어요. 목록에서 정확한 게임을 골라 주세요.', style: TextStyle(color: Colors.black54, fontSize: 13)),
             const SizedBox(height: 12),
             Row(
@@ -870,25 +871,18 @@ class _BggSearchDialogState extends State<BggSearchDialog> {
                   child: TextField(
                     controller: _q,
                     autofocus: true,
-                    decoration: adminInput('게임 이름'),
+                    decoration: toolInput(label: '게임 이름'),
                     onSubmitted: (_) => _search(),
                   ),
                 ),
                 const SizedBox(width: 8),
-                ElevatedButton.icon(
-                  onPressed: _loading ? null : _search,
-                  icon: const Icon(Icons.search),
-                  label: const Text('검색'),
-                  style: ElevatedButton.styleFrom(backgroundColor: kAdminAccent, foregroundColor: Colors.white),
-                ),
+                AdminPrimaryButton(icon: Icons.search, label: '검색', onPressed: _loading ? null : _search),
               ],
             ),
             const SizedBox(height: 12),
             Expanded(child: body),
-          ],
-        ),
-      ),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('닫기'))],
+      ],
+      actions: [ToolDialogButton(label: '닫기', onPressed: () => Navigator.pop(context))],
     );
   }
 }

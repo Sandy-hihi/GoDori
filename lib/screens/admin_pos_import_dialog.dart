@@ -4,8 +4,9 @@ import 'package:boardpad/services/option_library.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/toss_pos_service.dart';
 import 'package:boardpad/services/translate_sync.dart';
-import 'package:boardpad/widgets/admin_busy_dialog.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
+import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:boardpad/widgets/admin_dialog_width.dart';
 
 /// 113차: 포스 메뉴를 고도리 메뉴로 가져오기 (관리자 웹 '토스 POS 연동 > 메뉴 연결')
@@ -122,25 +123,24 @@ class _PosImportDialogState extends State<PosImportDialog> {
     final pickable = [for (final i in _candidates) if (!_sameName(i)) i];
     return PopScope(
       canPop: !_busy,
-      child: AlertDialog(
-        title: const Text('포스 메뉴 가져오기', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: SizedBox(
-          width: adminDialogWidth(context, 640),
-          height: 520,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                '아직 고도리 메뉴와 연결되지 않은 포스 상품이에요. 고르면 같은 이름·값·옵션으로 고도리 메뉴를 만들고 바로 연결해요.\n'
-                '카테고리는 포스 카테고리 이름을 그대로 써요. 사진은 메뉴 관리에서 넣어 주세요. '
-                '같은 이름 메뉴가 이미 있으면 못 골라요 — 아래 메뉴 연결에서 그 메뉴에 연결해 주세요.',
-                style: TextStyle(color: Colors.black54, fontSize: 13, height: 1.5),
+      child: ToolDialogShell(
+        icon: Icons.download_rounded,
+        title: '포스 메뉴 가져오기',
+        width: adminDialogWidth(context, 720),
+        fixedHeight: 680,
+        scrollBody: false,
+        children: [
+              const ToolNotice(
+                text: '아직 고도리 메뉴와 연결되지 않은 포스 상품이에요. 고르면 같은 이름·값·옵션으로 고도리 메뉴를 만들고 바로 연결해요.\n'
+                    '카테고리는 포스 카테고리 이름을 그대로 써요. 사진은 메뉴 관리에서 넣어 주세요. '
+                    '같은 이름 메뉴가 이미 있으면 못 골라요 — 아래 메뉴 연결에서 그 메뉴에 연결해 주세요.',
               ),
-              const SizedBox(height: 8),
               Row(children: [
-                Text('고른 상품 ${_picked.length}개', style: const TextStyle(fontWeight: FontWeight.bold)),
+                Text('고른 상품 ${_picked.length}개', style: const TextStyle(fontWeight: FontWeight.w800)),
                 const Spacer(),
-                TextButton(
+                AdminToolGroup(children: [AdminToolButton(
+                  icon: Icons.done_all_rounded,
+                  label: _picked.length == pickable.length && pickable.isNotEmpty ? '모두 풀기' : '모두 고르기',
                   onPressed: _busy || pickable.isEmpty
                       ? null
                       : () => setState(() {
@@ -150,10 +150,8 @@ class _PosImportDialogState extends State<PosImportDialog> {
                               _picked.addAll(pickable.map((i) => i.id));
                             }
                           }),
-                  child: Text(_picked.length == pickable.length && pickable.isNotEmpty ? '모두 풀기' : '모두 고르기'),
-                ),
+                )]),
               ]),
-              const Divider(height: 8),
               Expanded(
                 child: _candidates.isEmpty
                     ? const Center(
@@ -168,7 +166,9 @@ class _PosImportDialogState extends State<PosImportDialog> {
                                 const SizedBox(width: 6),
                                 Text('${g.value.length}', style: const TextStyle(color: Colors.black45)),
                                 const Spacer(),
-                                TextButton(
+                                AdminToolGroup(children: [AdminToolButton(
+                                  icon: Icons.done_all_rounded,
+                                  label: '이 카테고리 모두',
                                   onPressed: _busy
                                       ? null
                                       : () => setState(() {
@@ -179,8 +179,7 @@ class _PosImportDialogState extends State<PosImportDialog> {
                                               _picked.addAll(ids);
                                             }
                                           }),
-                                  child: const Text('이 카테고리 모두', style: TextStyle(fontSize: 12)),
-                                ),
+                                )]),
                               ]),
                             ),
                             for (final i in g.value)
@@ -211,19 +210,10 @@ class _PosImportDialogState extends State<PosImportDialog> {
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(_error!, style: const TextStyle(color: Colors.redAccent)),
                 ),
-            ],
-          ),
-        ),
+        ],
         actions: [
-          TextButton(
-            onPressed: _busy ? null : () => Navigator.of(context).pop(),
-            child: const Text('닫기', style: TextStyle(color: Colors.grey)),
-          ),
-          ElevatedButton(
-            onPressed: _busy || _picked.isEmpty ? null : _import,
-            style: busyButtonStyle(kAdminAccent),
-            child: Text('${_picked.length}개 가져오기', style: const TextStyle(fontWeight: FontWeight.bold)),
-          ),
+          ToolDialogButton(label: '닫기', onPressed: _busy ? null : () => Navigator.of(context).pop()),
+          ToolDialogButton(label: _busy ? '가져오는 중…' : '${_picked.length}개 가져오기', primary: true, onPressed: _busy || _picked.isEmpty ? null : _import),
         ],
       ),
     );

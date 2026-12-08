@@ -1,4 +1,5 @@
 import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -41,6 +42,7 @@ const _navy = Color(0xFF1E2B3C);
 class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
   int? _saved;
   int _count = RoomSettingsService.defaultCount;
+  static int? _lastCount; // 302차: 방 개수 마지막 값(탭 옮길 때 빈 화면 방지)
   bool _saving = false;
 
   // 섹션 바로가기 (110차): 넓은 화면은 오른쪽 '지금 설정' 요약 칸, 좁은 화면은 위쪽 칩.
@@ -115,7 +117,13 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    // 302차: 탭을 옮겼다 돌아올 때 빈 화면 없이 마지막 값으로 바로 그림 (읽기 횟수는 그대로)
+    if (_lastCount != null) {
+      _saved = _lastCount;
+      _count = _lastCount!;
+    }
     RoomSettingsService.loadCount().then((n) {
+      _lastCount = n;
       if (mounted) {
         setState(() {
           _saved = n;
@@ -150,13 +158,20 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
     if (_count < saved) {
       final ok = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('방 개수를 줄일까요?', style: TextStyle(fontWeight: FontWeight.bold)),
-          content: Text('${_count + 1}번 ~ $saved번 방으로는 패드 로그인이 안 되고, '
-              '이미 그 방으로 로그인해 둔 패드에서는 주문과 직원 호출이 안 돼요.'),
+        builder: (ctx) => ToolDialogShell(
+          icon: Icons.meeting_room_outlined,
+          title: '방 개수를 줄일까요?',
+          width: 460,
+          children: [
+            ToolNotice(
+              text: '${_count + 1}번 ~ $saved번 방으로는 패드 로그인이 안 되고, '
+                  '이미 그 방으로 로그인해 둔 패드에서는 주문과 직원 호출이 안 돼요.',
+              kind: ToolNoticeKind.warn,
+            ),
+          ],
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('줄이기')),
+            ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
+            ToolDialogButton(label: '줄이기', primary: true, onPressed: () => Navigator.pop(ctx, true)),
           ],
         ),
       );

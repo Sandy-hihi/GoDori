@@ -15,6 +15,7 @@ import 'package:boardpad/utils/image_helper.dart';
 import 'package:boardpad/widgets/admin_dialog_width.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
 import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:boardpad/widgets/app_network_image.dart';
 import 'package:boardpad/widgets/home/grid_edit_overlay.dart';
 import 'package:boardpad/widgets/home/home_view.dart';
@@ -164,12 +165,16 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
   Future<void> _resetToDefault() async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('기본 배치로 되돌릴까요?', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: const Text('지금 편집 중인 배치가 기본 배치로 바뀌어요. 저장을 눌러야 손님 패드에 적용돼요.'),
+      builder: (ctx) => ToolDialogShell(
+        icon: Icons.restart_alt_rounded,
+        title: '기본 배치로 되돌릴까요?',
+        width: 460,
+        children: const [
+          ToolNotice(text: '지금 편집 중인 배치가 기본 배치로 바뀌어요. 저장을 눌러야 손님 패드에 적용돼요.', kind: ToolNoticeKind.warn),
+        ],
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('되돌리기')),
+          ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
+          ToolDialogButton(label: '되돌리기', primary: true, onPressed: () => Navigator.pop(ctx, true)),
         ],
       ),
     );
@@ -186,12 +191,13 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
     final cardWidth = math.min(444.0, dialogWidth);
     final picked = await showDialog<HomeLayoutPreset>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('예시 배치 고르기', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: SizedBox(
-          width: dialogWidth,
-          child: SingleChildScrollView(
-            child: Wrap(
+      builder: (ctx) => ToolDialogShell(
+        icon: Icons.dashboard_customize_outlined,
+        title: '예시 배치 고르기',
+        subtitle: '미리보기를 보고 하나를 고르면 편집 화면에 불러와요. 저장해야 매장에 적용돼요.',
+        width: dialogWidth + 56,
+        children: [
+            Wrap(
               spacing: 16,
               runSpacing: 16,
               children: [
@@ -231,21 +237,24 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
                   ),
               ],
             ),
-          ),
-        ),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('닫기'))],
+        ],
+        actions: [ToolDialogButton(label: '닫기', onPressed: () => Navigator.pop(ctx))],
       ),
     );
     if (picked == null || !mounted) return;
     if (_dirty) {
       final ok = await showDialog<bool>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('지금 편집 중인 배치를 바꿀까요?', style: TextStyle(fontWeight: FontWeight.bold)),
-          content: Text('저장하지 않은 변경 사항이 있어요. "${picked.name}" 배치로 바꾸면 사라져요.'),
+        builder: (ctx) => ToolDialogShell(
+          icon: Icons.swap_horiz_rounded,
+          title: '지금 편집 중인 배치를 바꿀까요?',
+          width: 460,
+          children: [
+            ToolNotice(text: '저장하지 않은 변경 사항이 있어요. "${picked.name}" 배치로 바꾸면 사라져요.', kind: ToolNoticeKind.warn),
+          ],
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('바꾸기')),
+            ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
+            ToolDialogButton(label: '바꾸기', primary: true, onPressed: () => Navigator.pop(ctx, true)),
           ],
         ),
       );
@@ -497,39 +506,36 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
     // 고른 값: 색 → 그 색, Colors.transparent → 원래 색으로, null → 취소
     final picked = await showDialog<Color>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${spec?.name ?? item.type} 배경색', style: const TextStyle(fontWeight: FontWeight.bold)),
-        content: SizedBox(
-          width: adminDialogWidth(ctx, 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+      builder: (ctx) => ToolDialogShell(
+        icon: Icons.palette_outlined,
+        title: '${spec?.name ?? item.type} 배경색',
+        width: 460,
+        children: [
+          ToolNotice(
+            text: item.type == 'room' || item.type == 'staffCall'
+                ? '글자가 흰색인 위젯이라 짙은 색만 고를 수 있어요.'
+                : '글자가 잘 보이도록 밝은 색만 고를 수 있어요.',
+          ),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
             children: [
-              Text(
-                item.type == 'room' || item.type == 'staffCall'
-                    ? '글자가 흰색인 위젯이라 짙은 색만 고를 수 있어요.'
-                    : '글자가 잘 보이도록 밝은 색만 고를 수 있어요.',
-                style: const TextStyle(fontSize: 12, color: Colors.black54),
-              ),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: [
-                  for (final c in choices)
-                    _colorSwatch(c, selected: current?.toARGB32() == c.toARGB32(), onTap: () => Navigator.pop(ctx, c)),
-                ],
-              ),
-              const SizedBox(height: 14),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.pop(ctx, Colors.transparent),
-                icon: const Icon(Icons.restart_alt, size: 18),
-                label: Text(current == null ? '원래 색 (지금)' : '원래 색으로'),
-              ),
+              for (final c in choices)
+                _colorSwatch(c, selected: current?.toARGB32() == c.toARGB32(), onTap: () => Navigator.pop(ctx, c)),
             ],
           ),
-        ),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('닫기'))],
+          Align(
+            alignment: Alignment.centerLeft,
+            child: AdminToolGroup(children: [
+              AdminToolButton(
+                icon: Icons.restart_alt,
+                label: current == null ? '원래 색 (지금)' : '원래 색으로',
+                onPressed: () => Navigator.pop(ctx, Colors.transparent),
+              ),
+            ]),
+          ),
+        ],
+        actions: [ToolDialogButton(label: '닫기', onPressed: () => Navigator.pop(ctx))],
       ),
     );
     if (picked == null || !mounted) return;
@@ -1804,12 +1810,16 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
               body = const Text('설정할 것이 없어요.');
           }
 
-          return AlertDialog(
-            title: Text('$title 설정', style: const TextStyle(fontWeight: FontWeight.bold)),
-            content: SizedBox(width: adminDialogWidth(ctx, 460), child: SingleChildScrollView(child: body)),
+          return ToolDialogShell(
+            icon: Icons.tune_rounded,
+            title: '$title 설정',
+            width: adminDialogWidth(ctx, 520),
+            children: [body],
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
-              FilledButton(
+              ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx)),
+              ToolDialogButton(
+                label: '적용',
+                primary: true,
                 onPressed: () {
                   switch (type) {
                     case 'wifi':
@@ -1868,7 +1878,6 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
                   }
                   Navigator.pop(ctx, o);
                 },
-                child: const Text('적용'),
               ),
             ],
           );
@@ -1916,27 +1925,30 @@ class _WidgetPickerDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final a = area;
-    return AlertDialog(
-      title: Text(a == null ? '위젯 추가' : '이 자리(${WidgetSize(a.w, a.h).label})에 위젯 넣기',
-          style: const TextStyle(fontWeight: FontWeight.bold)),
-      content: SizedBox(
-        width: adminDialogWidth(context, 560),
-        // 낮은 화면(폰 가로 등)에서는 제목·버튼 자리를 빼고 남는 만큼만
-        height: math.max(200.0, math.min(560.0, MediaQuery.sizeOf(context).height - 240)),
-        child: ListView(
-          children: [
-            for (final cat in WidgetCategory.values) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 12, 4, 6),
-                child: Text(widgetCategoryNames[cat]!, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-              ),
-              for (final spec in widgetCatalog.where((s) => s.category == cat && specOf(s.type) != null))
-                _tile(context, spec),
+    return ToolDialogShell(
+      icon: Icons.widgets_outlined,
+      title: a == null ? '위젯 추가' : '이 자리(${WidgetSize(a.w, a.h).label})에 위젯 넣기',
+      width: adminDialogWidth(context, 620),
+      // 낮은 화면(폰 가로 등)에서는 제목·버튼 자리를 빼고 남는 만큼만
+      fixedHeight: math.max(320.0, math.min(680.0, MediaQuery.sizeOf(context).height - 120)),
+      scrollBody: false,
+      children: [
+        Expanded(
+          child: ListView(
+            children: [
+              for (final cat in WidgetCategory.values) ...[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 12, 4, 6),
+                  child: Text(widgetCategoryNames[cat]!, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                ),
+                for (final spec in widgetCatalog.where((s) => s.category == cat && specOf(s.type) != null))
+                  _tile(context, spec),
+              ],
             ],
-          ],
+          ),
         ),
-      ),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('닫기'))],
+      ],
+      actions: [ToolDialogButton(label: '닫기', onPressed: () => Navigator.pop(context))],
     );
   }
 

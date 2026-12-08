@@ -82,18 +82,19 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
       builder: (context) => StatefulBuilder(
         builder: (context, setDialog) => PopScope(
           canPop: !saving,
-          child: AlertDialog(
-            title: const Text('카테고리 수정'),
-            content: TextField(
-              controller: editController,
-              decoration: const InputDecoration(border: OutlineInputBorder()),
-            ),
+          child: ToolDialogShell(
+            icon: Icons.edit_outlined,
+            title: '카테고리 수정',
+            subtitle: '이름을 바꾸면 이 카테고리의 메뉴도 함께 바뀌어요.',
+            width: 440,
+            children: [
+              TextField(controller: editController, autofocus: true, decoration: toolInput(label: '카테고리 이름')),
+            ],
             actions: [
-              TextButton(
-                onPressed: saving ? null : () => Navigator.pop(context),
-                child: const Text('취소'),
-              ),
-              ElevatedButton(
+              ToolDialogButton(label: '취소', onPressed: saving ? null : () => Navigator.pop(context)),
+              ToolDialogButton(
+                label: saving ? '저장 중…' : '수정 완료',
+                primary: true,
                 onPressed: saving
                     ? null
                     : () async {
@@ -130,8 +131,6 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                         }
                         if (context.mounted) Navigator.pop(context);
                       },
-                style: busyButtonStyle(kAdminAccent),
-                child: const Text('수정 완료'),
               ),
             ],
           ),
@@ -170,24 +169,21 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
       context: context,
       barrierDismissible: false,
       builder: (BuildContext dialogContext) => StatefulBuilder(
-        builder: (context, setDialog) => AlertDialog(
-          title: const Text(
-            '메뉴 삭제',
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              color: Colors.redAccent,
+        builder: (context, setDialog) => ToolDialogShell(
+          icon: Icons.delete_outline_rounded,
+          title: '메뉴 삭제',
+          width: 440,
+          children: [
+            ToolNotice(
+              text: '\'$menuName\' 메뉴를 정말 삭제하시겠습니까?\n삭제된 데이터는 복구할 수 없습니다.',
+              kind: ToolNoticeKind.danger,
             ),
-          ),
-          content: Text('\'$menuName\' 메뉴를 정말 삭제하시겠습니까?\n삭제된 데이터는 복구할 수 없습니다.'),
+          ],
           actions: [
-            TextButton(
-              onPressed: busy ? null : () => Navigator.pop(context),
-              child: const Text(
-                '취소',
-                style: TextStyle(color: Colors.grey, fontSize: 16),
-              ),
-            ),
-            ElevatedButton(
+            ToolDialogButton(label: '취소', onPressed: busy ? null : () => Navigator.pop(context)),
+            ToolDialogButton(
+              label: busy ? '지우는 중…' : '삭제하기',
+              primary: true,
               // 100차: 누르면 바로 흐리게 + 다시 안 눌림. 예전엔 사진 지우는 동안 다시 누를 수 있어서
               //        '닫기'가 두 번 → 메뉴 관리 화면까지 닫혀 하얀 화면이 됨
               onPressed: busy
@@ -206,16 +202,6 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                       unawaited(_deleteStorageImage(imageUrl)); // 사진은 뒤에서 지움 (기다리지 않음)
                       if (context.mounted) Navigator.pop(context);
                     },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.redAccent,
-                foregroundColor: Colors.white,
-                disabledBackgroundColor: Colors.redAccent.withValues(alpha: 0.45),
-                disabledForegroundColor: Colors.white.withValues(alpha: 0.85),
-              ),
-              child: const Text(
-                '삭제하기',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
             ),
           ],
         ),
@@ -460,38 +446,22 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setGroupState) {
-            return AlertDialog(
-              title: const Text(
-                '옵션 카테고리 만들기',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              content: SizedBox(
-                width: 400,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
+            return ToolDialogShell(
+              icon: Icons.tune_rounded,
+              title: '옵션 카테고리 만들기',
+              subtitle: '온도·사이즈처럼 손님이 고르는 옵션 묶음이에요.',
+              width: 520,
+              children: [
                     TextField(
                       controller: groupNameController,
-                      decoration: const InputDecoration(
-                        labelText: '옵션 카테고리명 (예: 온도 선택, 당도 추가)',
-                        border: OutlineInputBorder(),
-                      ),
+                      decoration: toolInput(label: '옵션 카테고리명 (예: 온도 선택, 당도 추가)'),
                     ),
                     const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Checkbox(
-                          value: isRequired,
-                          onChanged: (val) =>
-                              setGroupState(() => isRequired = val ?? false),
-                          activeColor: kAdminAccent,
-                        ),
-                        const Text(
-                          '손님이 반드시 선택해야 하는 필수 옵션입니다.',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                      ],
+                    ToolCheckTile(
+                      value: isRequired,
+                      title: '필수 옵션',
+                      subtitle: '손님이 반드시 선택해야 해요.',
+                      onChanged: (val) => setGroupState(() => isRequired = val),
                     ),
                     Row(
                       children: [
@@ -523,11 +493,7 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                           flex: 2,
                           child: TextField(
                             controller: optNameController,
-                            decoration: const InputDecoration(
-                              labelText: '선택지명 (예: ICE)',
-                              border: OutlineInputBorder(),
-                              isDense: true,
-                            ),
+                            decoration: toolInput(label: '선택지명 (예: ICE)', isDense: true),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -535,11 +501,7 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                           flex: 1,
                           child: TextField(
                             controller: optPriceController,
-                            decoration: const InputDecoration(
-                              labelText: '추가금(+)',
-                              border: OutlineInputBorder(),
-                              isDense: true,
-                            ),
+                            decoration: toolInput(label: '추가금(+)', isDense: true),
                             keyboardType: TextInputType.number,
                           ),
                         ),
@@ -561,6 +523,11 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                               });
                             }
                           },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: kAdminAccent,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                          ),
                           child: const Text('담기'),
                         ),
                       ],
@@ -622,15 +589,12 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                               .toList(),
                         ),
                       ),
-                  ],
-                ),
-              ),
+              ],
               actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('취소', style: TextStyle(color: Colors.grey)),
-                ),
-                ElevatedButton(
+                ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context)),
+                ToolDialogButton(
+                  label: '그룹 완성하기',
+                  primary: true,
                   onPressed: () {
                     if (groupNameController.text.isEmpty || tempOptions.isEmpty) {
                       return;
@@ -649,14 +613,6 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                     });
                     Navigator.pop(context);
                   },
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: kAdminAccent,
-                    foregroundColor: Colors.white,
-                  ),
-                  child: const Text(
-                    '그룹 완성하기',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
                 ),
               ],
             );
@@ -750,17 +706,11 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                   }
                 }
 
-                return AlertDialog(
-                  title: Text(
-                    isEditMode ? '메뉴 수정' : '새 음식 메뉴 추가',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  content: SingleChildScrollView(
-                    child: SizedBox(
-                      width: 450,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
+                return ToolDialogShell(
+                  icon: Icons.restaurant_menu,
+                  title: isEditMode ? '메뉴 수정' : '새 음식 메뉴 추가',
+                  width: 540,
+                  children: [
                           GestureDetector(
                             onTap: pickImage,
                             child: Container(
@@ -812,10 +762,7 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                           const SizedBox(height: 18),
                           DropdownButtonFormField<String>(
                             initialValue: dialogSelectedCategory,
-                            decoration: const InputDecoration(
-                              labelText: '카테고리',
-                              border: OutlineInputBorder(),
-                            ),
+                            decoration: toolInput(label: '카테고리'),
                             items: categories
                                 .map(
                                   (e) => DropdownMenuItem(
@@ -830,18 +777,12 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                           const SizedBox(height: 16),
                           TextField(
                             controller: nameController,
-                            decoration: const InputDecoration(
-                              labelText: '메뉴 이름',
-                              border: OutlineInputBorder(),
-                            ),
+                            decoration: toolInput(label: '메뉴 이름'),
                           ),
                           const SizedBox(height: 16),
                           TextField(
                             controller: priceController,
-                            decoration: const InputDecoration(
-                              labelText: '기본 가격 (원)',
-                              border: OutlineInputBorder(),
-                            ),
+                            decoration: toolInput(label: '기본 가격 (원)'),
                             keyboardType: TextInputType.number,
                           ),
                           const SizedBox(height: 24),
@@ -1051,21 +992,15 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                                 ),
                               ),
                             ),
-                        ],
-                      ),
-                    ),
-                  ),
+                  ],
                   actions: [
-                    TextButton(
-                      onPressed: isUploading
-                          ? null
-                          : () => Navigator.pop(context),
-                      child: const Text(
-                        '취소',
-                        style: TextStyle(color: Colors.grey, fontSize: 16),
-                      ),
+                    ToolDialogButton(
+                      label: '취소',
+                      onPressed: isUploading ? null : () => Navigator.pop(context),
                     ),
-                    ElevatedButton(
+                    ToolDialogButton(
+                      label: isUploading ? '저장 중…' : (isEditMode ? '수정하기' : '추가하기'),
+                      primary: true,
                       onPressed: isUploading
                           ? null
                           : () async {
@@ -1149,26 +1084,6 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                                 }
                               }
                             },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: kAdminAccent,
-                        foregroundColor: Colors.white,
-                      ),
-                      child: isUploading
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                color: Colors.white,
-                                strokeWidth: 2,
-                              ),
-                            )
-                          : Text(
-                              isEditMode ? '수정하기' : '추가하기',
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
                     ),
                   ],
                 );
