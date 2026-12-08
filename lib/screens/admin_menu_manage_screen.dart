@@ -20,6 +20,7 @@ import 'package:boardpad/services/sold_out_schedule.dart';
 import 'admin_sold_out_schedule_dialog.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/utils/menu_bulk_text.dart';
@@ -230,89 +231,151 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
     var parsed = parseMenuBulkText('');
     var saving = false;
     var overwrite = false; // 113차: 같은 이름이면 덮어쓰기
+    // 301차: 쓰는 법을 바로 보여 주는 예시 (누르면 입력칸에 넣어 줌)
+    const example = '# 커피\n'
+        '아메리카노 | 3500 | 온도*: ICE, HOT; 추가: 샷 추가+500\n'
+        '카페라떼 | 4000 | 온도*: ICE, HOT\n'
+        '# 디저트\n'
+        '치즈케이크 | 5500\n';
     showDialog(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (ctx, setDialog) => AlertDialog(
-          title: const Text('메뉴 한꺼번에 추가'),
-          content: SizedBox(
-            width: 760,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '한 줄에 메뉴 하나:  이름 | 가격 | 옵션\n'
-                  '"# 카테고리" 줄 아래 메뉴는 그 카테고리로 들어가요. 옵션은  그룹*: 선택, 선택+500; 그룹2: 선택  (* = 필수)\n'
-                  '이미 같은 이름의 메뉴가 있으면 건너뛰어요(아래에서 덮어쓰기를 켤 수 있어요). 사진은 나중에 메뉴마다 넣어 주세요.',
-                  style: TextStyle(color: Colors.black54, height: 1.5, fontSize: 13),
+        builder: (ctx, setDialog) {
+          // 미리보기: 카테고리별로 묶어서 이름·가격·옵션 수
+          final byCat = <String, List<MenuBulkLine>>{};
+          for (final m in parsed.menus) {
+            byCat.putIfAbsent(m.category, () => []).add(m);
+          }
+          final canSave = !saving && parsed.menus.isNotEmpty && parsed.errors.isEmpty;
+          return ToolDialogShell(
+            icon: Icons.playlist_add_rounded,
+            title: '메뉴 한꺼번에 추가',
+            subtitle: '메뉴 여러 개를 글로 써서 한 번에 넣어요',
+            width: 780,
+            children: [
+              const ToolPoints(items: [
+                (Icons.edit_note_rounded, '한 줄에 메뉴 하나: 이름 | 가격 | 옵션  (옵션은 없어도 돼요)'),
+                (Icons.folder_outlined, '"# 카테고리" 줄을 쓰면 그 아래 메뉴는 그 카테고리로 들어가요. 없는 카테고리는 새로 만들어요.'),
+                (Icons.tune_rounded, '옵션은  그룹*: 선택, 선택+500; 그룹2: 선택  — * 는 필수, +숫자는 추가 금액이에요.'),
+                (Icons.copy_all_rounded, '이미 같은 이름의 메뉴는 건너뛰어요. 사진은 나중에 메뉴마다 넣어 주세요.'),
+              ]),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: saving
+                      ? null
+                      : () => setDialog(() {
+                            controller.text = example;
+                            parsed = parseMenuBulkText(example);
+                          }),
+                  icon: const Icon(Icons.lightbulb_outline_rounded, size: 18),
+                  label: const Text('예시 넣어 보기', style: TextStyle(fontWeight: FontWeight.w700)),
                 ),
+              ),
+              const SizedBox(height: 4),
+              TextField(
+                controller: controller,
+                readOnly: saving,
+                minLines: 9,
+                maxLines: 14,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 13, height: 1.5),
+                decoration: InputDecoration(
+                  filled: true,
+                  fillColor: const Color(0xFFF8F9FB),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kAdminBorder)),
+                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kAdminBorder)),
+                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kAdminAccent, width: 1.5)),
+                  hintText: '# 커피\n아메리카노 | 3500 | 온도*: ICE, HOT; 추가: 샷 추가+500',
+                ),
+                onChanged: (v) => setDialog(() => parsed = parseMenuBulkText(v)),
+              ),
+              const SizedBox(height: 14),
+              ToolStatRow(stats: [
+                ToolStat(label: '메뉴', value: '${parsed.menus.length}개'),
+                ToolStat(label: '카테고리', value: '${byCat.length}개'),
+                ToolStat(label: '고칠 줄', value: '${parsed.errors.length}개', color: parsed.errors.isEmpty ? kAdminOk : kAdminDanger),
+              ]),
+              if (parsed.errors.isNotEmpty) ...[
                 const SizedBox(height: 12),
-                TextField(
-                  controller: controller,
-                  minLines: 12,
-                  maxLines: 18,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
-                  decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
-                    hintText: '# 커피\n아메리카노 | 3500 | 온도*: ICE, HOT; 추가: 샷 추가+500',
-                  ),
-                  onChanged: (v) => setDialog(() => parsed = parseMenuBulkText(v)),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  '메뉴 ${parsed.menus.length}개'
-                  '${parsed.menus.isEmpty ? '' : ' · 카테고리 ${parsed.menus.map((m) => m.category).toSet().length}개'}'
-                  '${parsed.errors.isEmpty ? '' : ' · 고칠 줄 ${parsed.errors.length}개'}',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                // 113차: 같은 이름(띄어쓰기 무시)이면 카테고리·가격·옵션을 글대로 바꿈 — 사진·품절·번역은 그대로
-                CheckboxListTile(
-                  value: overwrite,
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  activeColor: kAdminAccent,
-                  title: const Text('같은 이름이면 덮어쓰기', style: TextStyle(fontWeight: FontWeight.bold)),
-                  subtitle: const Text('카테고리·가격·옵션을 이 글대로 바꿔요. 사진·품절·번역·토스 메뉴 연결은 그대로예요.'),
-                  onChanged: saving ? null : (v) => setDialog(() => overwrite = v ?? false),
-                ),
-                if (parsed.errors.isNotEmpty)
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 110),
+                ToolNotice(
+                  kind: ToolNoticeKind.danger,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 120),
                     child: SingleChildScrollView(
-                      child: Text(parsed.errors.join('\n'), style: const TextStyle(color: Colors.red, fontSize: 13)),
+                      child: Text(parsed.errors.join('\n'), style: const TextStyle(color: Color(0xFFB71C1C), fontSize: 13, height: 1.5)),
                     ),
                   ),
+                ),
               ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.pop(dialogContext),
-              child: const Text('닫기', style: TextStyle(color: Colors.grey, fontSize: 16)),
-            ),
-            ElevatedButton(
-              onPressed: saving || parsed.menus.isEmpty || parsed.errors.isNotEmpty
-                  ? null
-                  : () async {
-                      setDialog(() => saving = true);
-                      try {
-                        final msg = await _bulkAddMenus(parsed.menus, overwrite: overwrite);
-                        if (dialogContext.mounted) Navigator.pop(dialogContext);
-                        messenger.showSnackBar(SnackBar(content: Text(msg)));
-                      } catch (e) {
-                        setDialog(() => saving = false);
-                        messenger.showSnackBar(SnackBar(content: Text('추가하지 못했어요: $e')));
-                      }
-                    },
-              // 처리 중엔 글자는 그대로, 버튼만 흐리게 (100차) — 113차에 고침
-              style: busyButtonStyle(kAdminAccent),
-              child: Text(overwrite ? '${parsed.menus.length}개 추가·덮어쓰기' : '${parsed.menus.length}개 추가'),
-            ),
-          ],
-        ),
+              // 301차: 읽은 결과 미리보기 — 올리기 전에 카테고리·가격·옵션이 맞게 읽혔는지 확인
+              if (parsed.menus.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                const ToolHeading('이렇게 읽었어요'),
+                const SizedBox(height: 8),
+                Container(
+                  constraints: const BoxConstraints(maxHeight: 220),
+                  decoration: BoxDecoration(color: const Color(0xFFF8F9FB), borderRadius: BorderRadius.circular(12), border: Border.all(color: kAdminBorder)),
+                  child: ListView(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.all(12),
+                    children: [
+                      for (final e in byCat.entries) ...[
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4, bottom: 4),
+                          child: Text('${e.key} · ${e.value.length}개', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: kAdminAccent)),
+                        ),
+                        for (final m in e.value)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Row(
+                              children: [
+                                Expanded(child: Text(m.name, style: const TextStyle(fontSize: 13), overflow: TextOverflow.ellipsis)),
+                                if (m.optionGroups.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 10),
+                                    child: Text('옵션 ${m.optionGroups.length}개', style: const TextStyle(fontSize: 12, color: kAdminMuted)),
+                                  ),
+                                Text('${m.price}원', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              // 113차: 같은 이름(띄어쓰기 무시)이면 카테고리·가격·옵션을 글대로 바꿈 — 사진·품절·번역은 그대로
+              ToolCheckTile(
+                value: overwrite,
+                title: '같은 이름이면 덮어쓰기',
+                subtitle: '카테고리·가격·옵션을 이 글대로 바꿔요. 사진·품절·번역·토스 메뉴 연결은 그대로예요.',
+                onChanged: saving ? null : (v) => setDialog(() => overwrite = v),
+              ),
+            ],
+            actions: [
+              ToolDialogButton(label: '닫기', onPressed: saving ? null : () => Navigator.pop(dialogContext)),
+              ToolDialogButton(
+                primary: true,
+                label: saving ? '추가하는 중…' : (overwrite ? '${parsed.menus.length}개 추가·덮어쓰기' : '${parsed.menus.length}개 추가'),
+                onPressed: !canSave
+                    ? null
+                    : () async {
+                        setDialog(() => saving = true);
+                        try {
+                          final msg = await _bulkAddMenus(parsed.menus, overwrite: overwrite);
+                          if (dialogContext.mounted) Navigator.pop(dialogContext);
+                          messenger.showSnackBar(SnackBar(content: Text(msg)));
+                        } catch (e) {
+                          setDialog(() => saving = false);
+                          messenger.showSnackBar(SnackBar(content: Text('추가하지 못했어요: $e')));
+                        }
+                      },
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1654,6 +1717,8 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
 }
 
 // ── 카테고리 관리 다이얼로그 전용 위젯 (컨트롤러·구독 lifecycle 보장) ─────────
+// 301차: ⋮⋮ 손잡이를 잡고 끌어서 순서 바꾸기 — 놓는 순간 바로 보이고(서버 응답을 기다리지 않음) 새 순서만 저장.
+//        이 순서대로 관리자 웹 카테고리 칩·손님 패드 메뉴 탭이 나옴
 class _CategoryManageDialog extends StatefulWidget {
   final void Function(List<dynamic> categories, int index) onEditCategory;
 
@@ -1665,24 +1730,38 @@ class _CategoryManageDialog extends StatefulWidget {
 
 class _CategoryManageDialogState extends State<_CategoryManageDialog> {
   final TextEditingController _newCategoryController = TextEditingController();
-  // 구독은 한 번만 (100차 메뉴 목록과 같은 이유 — build마다 새로 만들면 화살표를 누를 때마다 깜빡임)
+  // 구독은 한 번만 (100차 메뉴 목록과 같은 이유 — build마다 새로 만들면 깜빡임)
   late final Stream<DocumentSnapshot> _stream = StoreScope.col('settings').doc('categories').snapshots();
-  bool _moving = false; // 저장 중엔 화살표를 흐리게(연달아 눌러 순서가 꼬이지 않게)
+  List<dynamic>? _local; // 끌어서 바꾼 직후의 순서 (서버에서 새 순서가 오면 비움)
 
-  Future<void> _move(List<dynamic> categories, int index, int delta) async {
-    final to = index + delta;
-    if (to < 0 || to >= categories.length) return;
+  Future<void> _reorder(List<dynamic> categories, int oldIndex, int newIndex) async {
+    if (newIndex > oldIndex) newIndex -= 1;
+    if (newIndex == oldIndex) return;
     final list = List<dynamic>.from(categories);
-    final item = list.removeAt(index);
-    list.insert(to, item);
-    setState(() => _moving = true);
+    final item = list.removeAt(oldIndex);
+    list.insert(newIndex, item);
+    setState(() => _local = list);
     try {
       await StoreScope.col('settings').doc('categories').set({'list': list}, SetOptions(merge: true)); // 순서만 — 번역 유지 (104차)
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('순서를 바꾸지 못했어요: $e')));
-    } finally {
-      if (mounted) setState(() => _moving = false);
+      if (mounted) {
+        setState(() => _local = null);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('순서를 바꾸지 못했어요: $e')));
+      }
     }
+  }
+
+  Future<void> _add(List<dynamic> categories) async {
+    final text = _newCategoryController.text.trim();
+    if (text.isEmpty) return;
+    if (categories.contains(text)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('이미 있는 카테고리예요.')));
+      return;
+    }
+    final next = [...categories, text];
+    await StoreScope.col('settings').doc('categories').set({'list': next}, SetOptions(merge: true));
+    TranslateSync.kick(); // 카테고리 번역 (104차)
+    _newCategoryController.clear();
   }
 
   @override
@@ -1693,157 +1772,142 @@ class _CategoryManageDialogState extends State<_CategoryManageDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text(
-        '카테고리 관리',
-        style: TextStyle(fontWeight: FontWeight.bold),
-      ),
-      content: SizedBox(
-        width: 480,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+    return StreamBuilder<DocumentSnapshot>(
+      stream: _stream,
+      builder: (context, snapshot) {
+        List<dynamic> server = [];
+        if (snapshot.hasData && snapshot.data!.exists) {
+          server = List<dynamic>.from((snapshot.data!.data() as Map? ?? {})['list'] ?? []);
+        }
+        // 서버 순서가 내가 끈 순서와 같아지면 서버 것을 따름
+        if (_local != null && _local.toString() == server.toString()) _local = null;
+        final categories = _local ?? server;
+        return ToolDialogShell(
+          icon: Icons.category_outlined,
+          title: '카테고리 관리',
+          subtitle: '손님 패드 메뉴 탭과 관리자 웹 카테고리 칩이 이 순서로 나와요',
+          width: 520,
           children: [
-            StreamBuilder<DocumentSnapshot>(
-              stream: _stream,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const CircularProgressIndicator();
-                }
-
-                List<dynamic> categories = [];
-                if (snapshot.hasData && snapshot.data!.exists) {
-                  categories = List<dynamic>.from(
-                    (snapshot.data!.data() as Map? ?? {})['list'] ?? [],
-                  );
-                }
-
-                return Column(
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _newCategoryController,
-                            decoration: const InputDecoration(
-                              labelText: '새 카테고리명',
-                              border: OutlineInputBorder(),
-                              isDense: true,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        ElevatedButton(
-                          onPressed: () async {
-                            final text = _newCategoryController.text.trim();
-                            if (text.isNotEmpty && !categories.contains(text)) {
-                              categories.add(text);
-                              await StoreScope.col('settings')
-                                  .doc('categories')
-                                  .set({'list': categories}, SetOptions(merge: true));
-                              TranslateSync.kick(); // 카테고리 번역 (104차)
-                              _newCategoryController.clear();
-                            }
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: kAdminAccent,
-                            foregroundColor: Colors.white,
-                          ),
-                          child: const Text('추가'),
-                        ),
-                      ],
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _newCategoryController,
+                    onSubmitted: (_) => _add(categories),
+                    decoration: InputDecoration(
+                      labelText: '새 카테고리 이름',
+                      isDense: true,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    const SizedBox(height: 16),
-                    categories.isEmpty
-                        ? const Text(
-                            '등록된 카테고리가 없습니다.',
-                            style: TextStyle(color: Colors.grey),
-                          )
-                        : Container(
-                            constraints: const BoxConstraints(maxHeight: 300),
-                            decoration: BoxDecoration(
-                              border: Border.all(color: Colors.grey.shade300),
-                              borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: () => _add(categories),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('추가', style: TextStyle(fontWeight: FontWeight.w800)),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: kAdminAccent,
+                    minimumSize: const Size(0, 46),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            if (snapshot.connectionState == ConnectionState.waiting)
+              const Center(child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator()))
+            else if (categories.isEmpty)
+              const ToolNotice(text: '등록된 카테고리가 없어요. 위에서 이름을 쓰고 [추가]를 눌러 주세요.')
+            else ...[
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text('카테고리 ${categories.length}개 · 왼쪽 ⋮⋮ 손잡이를 잡고 끌어서 순서를 바꿔요',
+                    style: const TextStyle(fontSize: 12, color: kAdminMuted)),
+              ),
+              ReorderableListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                buildDefaultDragHandles: false,
+                itemCount: categories.length,
+                onReorder: (o, n) => _reorder(categories, o, n),
+                proxyDecorator: (child, index, animation) => AnimatedBuilder(
+                  animation: animation,
+                  builder: (context, c) => Material(
+                    color: Colors.transparent,
+                    elevation: 6 * Curves.easeOut.transform(animation.value),
+                    shadowColor: Colors.black38,
+                    borderRadius: BorderRadius.circular(12),
+                    child: c,
+                  ),
+                  child: child,
+                ),
+                itemBuilder: (context, index) {
+                  final cat = '${categories[index]}';
+                  return Padding(
+                    key: ValueKey('cat-$cat'),
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8F9FB),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: kAdminBorder),
+                      ),
+                      child: Row(
+                        children: [
+                          ReorderableDragStartListener(
+                            index: index,
+                            child: const MouseRegion(
+                              cursor: SystemMouseCursors.grab,
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                                child: Icon(Icons.drag_indicator_rounded, color: kAdminMuted),
+                              ),
                             ),
-                            child: ListView.separated(
-                              shrinkWrap: true,
-                              itemCount: categories.length,
-                              separatorBuilder: (_, _) =>
-                                  const Divider(height: 1),
-                              itemBuilder: (context, index) {
-                                final cat = categories[index];
-                                return ListTile(
-                                  title: Text(cat),
-                                  trailing: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      // 101차: 순서 바꾸기 — 이 순서대로 관리자 웹 카테고리 칩·손님 패드 메뉴 탭이 나옴
-                                      IconButton(
-                                        tooltip: '위로',
-                                        icon: const Icon(Icons.arrow_upward, size: 20),
-                                        color: kAdminAccent,
-                                        onPressed: _moving || index == 0 ? null : () => _move(categories, index, -1),
-                                      ),
-                                      IconButton(
-                                        tooltip: '아래로',
-                                        icon: const Icon(Icons.arrow_downward, size: 20),
-                                        color: kAdminAccent,
-                                        onPressed: _moving || index == categories.length - 1
-                                            ? null
-                                            : () => _move(categories, index, 1),
-                                      ),
-                                      IconButton(
-                                        icon: const Icon(
-                                          Icons.edit,
-                                          color: Colors.blue,
-                                        ),
-                                        onPressed: () => widget.onEditCategory(
-                                          categories,
-                                          index,
-                                        ),
-                                      ),
-                                      IconButton(
-                                        icon: const Icon(
-                                          Icons.delete,
-                                          color: Colors.redAccent,
-                                        ),
-                                        // 112차: 확인 창을 거쳐 지움 — 지우는 동안 버튼 잠금 (100차 규칙)
-                                        onPressed: () => showBusyConfirm(
-                                          context,
-                                          title: '카테고리 삭제',
-                                          message: "'$cat' 카테고리를 목록에서 지울까요?\n"
-                                              '이 카테고리의 메뉴는 지워지지 않지만, 다른 카테고리로 옮기기 전까지 손님 패드에 안 보여요.',
-                                          errorText: '지우지 못했어요',
-                                          action: () async {
-                                            final next = List<dynamic>.of(categories)..removeAt(index);
-                                            await StoreScope.col('settings')
-                                                .doc('categories')
-                                                .set({'list': next}, SetOptions(merge: true));
-                                            TranslateSync.kick(); // 카테고리 번역 (104차)
-                                          },
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                );
+                          ),
+                          Container(
+                            width: 26,
+                            height: 26,
+                            alignment: Alignment.center,
+                            decoration: const BoxDecoration(color: kAdminAccent, shape: BoxShape.circle),
+                            child: Text('${index + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 12)),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(child: Text(cat, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15), overflow: TextOverflow.ellipsis)),
+                          IconButton(
+                            tooltip: '이름 바꾸기',
+                            icon: const Icon(Icons.edit_outlined, color: kAdminInfo, size: 20),
+                            onPressed: () => widget.onEditCategory(categories, index),
+                          ),
+                          IconButton(
+                            tooltip: '지우기',
+                            icon: const Icon(Icons.delete_outline_rounded, color: kAdminDanger, size: 20),
+                            // 112차: 확인 창을 거쳐 지움 — 지우는 동안 버튼 잠금 (100차 규칙)
+                            onPressed: () => showBusyConfirm(
+                              context,
+                              title: '카테고리 삭제',
+                              message: "'$cat' 카테고리를 목록에서 지울까요?\n"
+                                  '이 카테고리의 메뉴는 지워지지 않지만, 다른 카테고리로 옮기기 전까지 손님 패드에 안 보여요.',
+                              errorText: '지우지 못했어요',
+                              action: () async {
+                                final next = List<dynamic>.of(categories)..removeAt(index);
+                                await StoreScope.col('settings').doc('categories').set({'list': next}, SetOptions(merge: true));
+                                TranslateSync.kick(); // 카테고리 번역 (104차)
                               },
                             ),
                           ),
-                  ],
-                );
-              },
-            ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ],
           ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text(
-            '닫기',
-            style: TextStyle(color: Colors.grey, fontSize: 16),
-          ),
-        ),
-      ],
+          actions: [ToolDialogButton(label: '닫기', onPressed: () => Navigator.pop(context))],
+        );
+      },
     );
   }
 }

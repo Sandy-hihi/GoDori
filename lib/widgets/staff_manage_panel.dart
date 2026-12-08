@@ -5,6 +5,7 @@ import 'package:boardpad/services/staff_service.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 /// 247차: 관리자 웹 직원 명단 — 256차부터 사이드바 '직원 관리' 화면(admin_staff_screen.dart)에만
 ///   직원 추가(이름 + 재고 앱 아이디·처음 비밀번호), 이름 바꾸기, 아이디·비밀번호 초기화, 그만둠/다시 쓰기, 명단에서 빼기
@@ -59,11 +60,10 @@ class _StaffManagePanelState extends State<StaffManagePanel> {
             icon: Icons.badge_outlined,
             title: '직원 ${on.length}명',
             subtitle: '매장 패드 업무 [완료] 때 이 이름 중에서 골라요. 재고 앱 아이디를 주면 휴대폰 재고 앱에 각자 로그인해요.',
-            trailing: FilledButton.icon(
+            trailing: AdminPrimaryButton(
+              icon: Icons.person_add_alt_1_rounded,
+              label: '직원 추가',
               onPressed: _busy || all.length >= StaffService.maxStaff ? null : () => _edit(all, null),
-              style: FilledButton.styleFrom(backgroundColor: kAdminAccent),
-              icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
-              label: const Text('직원 추가'),
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               _howTo(),
@@ -80,11 +80,13 @@ class _StaffManagePanelState extends State<StaffManagePanel> {
                 const SizedBox(height: 8),
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () => setState(() => _showOff = !_showOff),
-                    icon: Icon(_showOff ? Icons.expand_less : Icons.expand_more),
-                    label: Text('그만둔 직원 ${off.length}명'),
-                  ),
+                  child: AdminToolGroup(children: [
+                    AdminToolButton(
+                      icon: _showOff ? Icons.expand_less : Icons.expand_more,
+                      label: '그만둔 직원 ${off.length}명',
+                      onPressed: () => setState(() => _showOff = !_showOff),
+                    ),
+                  ]),
                 ),
                 if (_showOff) for (final m in off) _row(all, m),
               ],
@@ -140,10 +142,14 @@ class _StaffManagePanelState extends State<StaffManagePanel> {
           ]),
         ),
         if (!m.hasLogin && m.active)
-          TextButton(onPressed: _busy ? null : () => _login(all, m), child: const Text('아이디 만들기')),
+          AdminToolGroup(children: [AdminToolButton(icon: Icons.key_rounded, label: '아이디 만들기', onPressed: _busy ? null : () => _login(all, m))]),
+        const SizedBox(width: 4),
         PopupMenuButton<String>(
           tooltip: '더 보기',
           enabled: !_busy,
+          color: Colors.white,
+          elevation: 6,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: kAdminBorder)),
           onSelected: (v) => switch (v) {
             'rename' => _edit(all, m),
             'login' => _login(all, m),
@@ -153,18 +159,28 @@ class _StaffManagePanelState extends State<StaffManagePanel> {
             _ => null,
           },
           itemBuilder: (_) => [
-            const PopupMenuItem(value: 'rename', child: Text('이름 바꾸기')),
-            PopupMenuItem(value: 'login', child: Text(m.hasLogin ? '아이디·비밀번호 초기화' : '재고 앱 아이디 만들기')),
+            _menuItem('rename', Icons.edit_outlined, '이름 바꾸기'),
+            _menuItem('login', Icons.key_rounded, m.hasLogin ? '아이디·비밀번호 초기화' : '재고 앱 아이디 만들기'),
             if (m.active)
-              const PopupMenuItem(value: 'off', child: Text('그만둠 (로그인 막기)'))
+              _menuItem('off', Icons.block, '그만둠 (로그인 막기)')
             else
-              const PopupMenuItem(value: 'on', child: Text('다시 쓰기')),
-            const PopupMenuItem(value: 'remove', child: Text('명단에서 빼기', style: TextStyle(color: _red))),
+              _menuItem('on', Icons.replay_rounded, '다시 쓰기'),
+            _menuItem('remove', Icons.person_remove_outlined, '명단에서 빼기', color: _red),
           ],
         ),
       ]),
     );
   }
+
+  PopupMenuItem<String> _menuItem(String v, IconData icon, String label, {Color color = const Color(0xFF334155)}) => PopupMenuItem<String>(
+        value: v,
+        height: 44,
+        child: Row(children: [
+          Icon(icon, size: 19, color: color),
+          const SizedBox(width: 10),
+          Text(label, style: TextStyle(fontWeight: FontWeight.w700, color: color)),
+        ]),
+      );
 
   Widget _chip(IconData icon, String text, Color color) => Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(icon, size: 14, color: color),
@@ -217,13 +233,20 @@ class _StaffManagePanelState extends State<StaffManagePanel> {
   Future<void> _setActive(StaffMember m, bool active) async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
-        title: Text('${m.name} 님 그만둠'),
-        content: const Text('재고 앱 로그인이 막히고(쓰던 휴대폰도 곧 로그아웃), 매장 패드 [완료] 이름 목록에서도 빠져요.\n'
-            '지난 재고·업무 기록의 이름은 그대로 남아요. 나중에 [다시 쓰기]로 되돌릴 수 있어요.'),
+      builder: (_) => ToolDialogShell(
+        icon: Icons.block,
+        title: '${m.name} 님 그만둠',
+        width: 440,
+        children: const [
+          ToolPoints(items: [
+            (Icons.phonelink_erase_rounded, '재고 앱 로그인이 막히고(쓰던 휴대폰도 곧 로그아웃), 매장 패드 [완료] 이름 목록에서도 빠져요.'),
+            (Icons.history_rounded, '지난 재고·업무 기록의 이름은 그대로 남아요.'),
+            (Icons.replay_rounded, '나중에 [다시 쓰기]로 되돌릴 수 있어요.'),
+          ]),
+        ],
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('취소')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('그만둠')),
+          ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context, false)),
+          ToolDialogButton(label: '그만둠', primary: true, onPressed: () => Navigator.pop(context, true)),
         ],
       ),
     );
@@ -233,16 +256,27 @@ class _StaffManagePanelState extends State<StaffManagePanel> {
   Future<void> _remove(StaffMember m) async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
-        title: Text('${m.name} 님을 명단에서 빼기'),
-        content: Text('${m.hasLogin ? '재고 앱 아이디(${m.id})도 같이 없어져요. ' : ''}'
-            '지난 기록의 이름은 그대로 남아요.\n그만둔 직원이면 [그만둠]을 쓰면 나중에 되돌릴 수 있어요.'),
+      builder: (_) => ToolDialogShell(
+        icon: Icons.person_remove_outlined,
+        title: '${m.name} 님을 명단에서 빼기',
+        width: 440,
+        children: [
+          ToolNotice(
+            kind: ToolNoticeKind.warn,
+            text: '${m.hasLogin ? '재고 앱 아이디(${m.id})도 같이 없어져요. ' : ''}지난 기록의 이름은 그대로 남아요.\n그만둔 직원이면 [그만둠]을 쓰면 나중에 되돌릴 수 있어요.',
+          ),
+        ],
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('취소')),
+          ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context, false)),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: _red),
+            style: FilledButton.styleFrom(
+              backgroundColor: _red,
+              minimumSize: const Size(0, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 22),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('빼기'),
+            child: const Text('빼기', style: TextStyle(fontWeight: FontWeight.w800)),
           ),
         ],
       ),
@@ -324,61 +358,49 @@ class _StaffDialogState extends State<_StaffDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.title, style: const TextStyle(fontWeight: FontWeight.bold)),
-      content: SizedBox(
-        width: 380,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (widget.askName)
-            TextField(
-              controller: _name,
-              autofocus: true,
-              maxLength: 20,
-              decoration: const InputDecoration(labelText: '이름 (기록에 남는 이름)', border: OutlineInputBorder()),
-            ),
-          if (widget.askLogin) ...[
-            if (widget.askName) ...[
-              const SizedBox(height: 4),
-              Text(widget.loginRequired ? '재고 앱 로그인' : '재고 앱 로그인 (나중에 만들어도 돼요)',
-                  style: const TextStyle(fontWeight: FontWeight.w700, color: kAdminMuted)),
-              const SizedBox(height: 8),
-            ],
-            TextField(
-              controller: _id,
-              autofocus: !widget.askName,
-              maxLength: 20,
-              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9_]'))],
-              decoration: const InputDecoration(labelText: '아이디', hintText: '예: minsu', border: OutlineInputBorder()),
-            ),
-            const SizedBox(height: 4),
-            TextField(
-              controller: _pw,
-              maxLength: 50,
-              onSubmitted: (_) => _ok(),
-              decoration: const InputDecoration(
-                labelText: '처음 비밀번호',
-                helperText: '직원에게 알려 주면, 앱에서 각자 바꿀 수 있어요.',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-          if (widget.note != null) ...[
-            const SizedBox(height: 8),
-            Text(widget.note!, style: const TextStyle(color: kAdminMuted, fontSize: 13)),
-          ],
-          if (_error != null) ...[
-            const SizedBox(height: 8),
-            Text(_error!, style: const TextStyle(color: Color(0xFFDC2626))),
-          ],
-        ]),
-      ),
+    return ToolDialogShell(
+      icon: Icons.badge_outlined,
+      title: widget.title,
+      subtitle: widget.askName ? '매장 패드 [완료] 이름 목록과 재고 앱 로그인에 써요.' : null,
+      width: 420,
+      children: [
+        if (widget.askName) ...[
+          const ToolFieldLabel('이름 (기록에 남는 이름)'),
+          TextField(controller: _name, autofocus: true, maxLength: 20, decoration: toolInput().copyWith(counterText: '')),
+          const SizedBox(height: 16),
+        ],
+        if (widget.askLogin) ...[
+          if (widget.askName) ToolHeading(widget.loginRequired ? '재고 앱 로그인' : '재고 앱 로그인 (나중에 만들어도 돼요)'),
+          const ToolFieldLabel('아이디'),
+          TextField(
+            controller: _id,
+            autofocus: !widget.askName,
+            maxLength: 20,
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9_]'))],
+            decoration: toolInput(hint: '예: minsu').copyWith(counterText: ''),
+          ),
+          const SizedBox(height: 14),
+          const ToolFieldLabel('처음 비밀번호'),
+          TextField(
+            controller: _pw,
+            maxLength: 50,
+            onSubmitted: (_) => _ok(),
+            decoration: toolInput().copyWith(counterText: ''),
+          ),
+          const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text('직원에게 알려 주면, 앱에서 각자 바꿀 수 있어요.', style: TextStyle(color: kAdminMuted, fontSize: 12.5)),
+          ),
+        ],
+        if (widget.note != null) ...[
+          const SizedBox(height: 10),
+          ToolNotice(text: widget.note!, kind: ToolNoticeKind.warn),
+        ],
+        if (_error != null) ToolNotice(text: _error!, kind: ToolNoticeKind.danger),
+      ],
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
-        FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: kAdminAccent),
-          onPressed: _ok,
-          child: const Text('저장'),
-        ),
+        ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context)),
+        ToolDialogButton(label: '저장', primary: true, onPressed: _ok),
       ],
     );
   }

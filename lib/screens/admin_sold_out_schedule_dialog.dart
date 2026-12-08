@@ -3,7 +3,8 @@ import 'package:boardpad/services/sold_out_schedule.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/widgets/admin_busy_dialog.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
-import 'package:boardpad/widgets/admin_dialog_width.dart';
+import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 /// 메뉴 관리 [자동 품절] 창 (112차) — 정해 둔 시간에 손님 패드에서 메뉴를 품절로 보여 줌
 /// 저장 모양·계산은 lib/services/sold_out_schedule.dart
@@ -206,11 +207,13 @@ class _SoldOutScheduleDialogState extends State<SoldOutScheduleDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('자동 품절 시간', style: TextStyle(fontWeight: FontWeight.bold)),
-      content: SizedBox(
-        width: adminDialogWidth(context, 620),
-        child: StreamBuilder<List<SoldOutRule>>(
+    return ToolDialogShell(
+      icon: Icons.timer_off_outlined,
+      title: '자동 품절 시간',
+      subtitle: '정해 둔 시간에 메뉴가 저절로 품절로 보여요.',
+      width: 640,
+      children: [
+        StreamBuilder<List<SoldOutRule>>(
           stream: _rulesStream,
           builder: (context, snap) {
             final rules = snap.data ?? const <SoldOutRule>[];
@@ -219,43 +222,38 @@ class _SoldOutScheduleDialogState extends State<SoldOutScheduleDialog> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text(
-                  '정해 둔 시간에는 손님 패드에서 메뉴가 저절로 품절로 보이고, 시간이 지나면 다시 팔아요.\n'
-                  '예: 주방 마감(22:00 ~ 다음 날 11:00) 음식 카테고리 품절. 메뉴의 품절 스위치는 따로 그대로 써요.',
-                  style: TextStyle(color: Colors.black54, fontSize: 13),
-                ),
+                const ToolPoints(items: [
+                  (Icons.timer_off_outlined, '정해 둔 시간에는 손님 패드에서 메뉴가 저절로 품절로 보이고, 시간이 지나면 다시 팔아요.'),
+                  (Icons.restaurant_outlined, '예: 주방 마감(22:00 ~ 다음 날 11:00) 음식 카테고리 품절.'),
+                  (Icons.toggle_on_outlined, '메뉴의 품절 스위치는 따로 그대로 써요.'),
+                ]),
                 const SizedBox(height: 16),
                 if (!snap.hasData || !_loaded)
                   const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()))
                 else if (rules.isEmpty)
                   Container(
                     padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(color: Colors.grey.shade50, borderRadius: BorderRadius.circular(10)),
+                    decoration: BoxDecoration(color: const Color(0xFFF6F7F9), borderRadius: BorderRadius.circular(12), border: Border.all(color: kAdminBorder)),
                     child: const Text('아직 자동 품절이 없어요. 아래 [자동 품절 추가]로 만들어 주세요.',
-                        textAlign: TextAlign.center, style: TextStyle(color: Colors.black54)),
+                        textAlign: TextAlign.center, style: TextStyle(color: kAdminMuted)),
                   )
                 else
-                  Flexible(
-                    child: SingleChildScrollView(
-                      child: Column(children: [for (final r in rules) _ruleCard(rules, r, now)]),
-                    ),
-                  ),
-                const SizedBox(height: 8),
+                  Column(children: [for (final r in rules) _ruleCard(rules, r, now)]),
+                const SizedBox(height: 10),
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
+                  child: AdminPrimaryButton(
+                    icon: Icons.add,
+                    label: '자동 품절 추가',
                     onPressed: !_loaded || !snap.hasData ? null : () => _edit(rules, null),
-                    icon: const Icon(Icons.add, color: kAdminAccent),
-                    label: const Text('자동 품절 추가', style: TextStyle(color: kAdminAccent, fontWeight: FontWeight.bold)),
-                    style: OutlinedButton.styleFrom(side: const BorderSide(color: kAdminAccent, width: 1.5)),
                   ),
                 ),
               ],
             );
           },
         ),
-      ),
-      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('닫기'))],
+      ],
+      actions: [ToolDialogButton(label: '닫기', onPressed: () => Navigator.pop(context))],
     );
   }
 }
@@ -383,8 +381,8 @@ class _RuleEditorState extends State<_RuleEditor> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-            if (hint != null) Text(hint, style: const TextStyle(color: Colors.black45, fontSize: 12)),
+            Text(title, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+            if (hint != null) Text(hint, style: const TextStyle(color: kAdminMuted, fontSize: 12)),
             const SizedBox(height: 8),
             child,
           ],
@@ -400,7 +398,11 @@ class _RuleEditorState extends State<_RuleEditor> {
         '${!start && _from > _to ? '다음 날 ' : ''}${SoldOutRule.formatTime(v)}',
         style: const TextStyle(color: kAdminAccent, fontWeight: FontWeight.bold, fontSize: 16),
       ),
-      style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14)),
+      style: OutlinedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        side: const BorderSide(color: kAdminBorder),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
     );
   }
 
@@ -411,23 +413,17 @@ class _RuleEditorState extends State<_RuleEditor> {
     final pickedMenus = [for (final m in widget.menus) if (_menuIds.contains(m.id)) m];
     return PopScope(
       canPop: !_saving,
-      child: AlertDialog(
-        title: Text(widget.isNew ? '자동 품절 추가' : '자동 품절 수정', style: const TextStyle(fontWeight: FontWeight.bold)),
-        content: SizedBox(
-          width: adminDialogWidth(context, 560),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+      child: ToolDialogShell(
+        icon: Icons.timer_off_outlined,
+        title: widget.isNew ? '자동 품절 추가' : '자동 품절 수정',
+        subtitle: '언제, 무엇을 품절로 보이게 할지 정해요.',
+        width: 600,
+        children: [
+                const ToolFieldLabel('이름 (예: 주방 마감)'),
                 TextField(
                   controller: _name,
                   readOnly: _saving,
-                  decoration: const InputDecoration(
-                    labelText: '이름 (예: 주방 마감)',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                  ),
+                  decoration: toolInput(),
                 ),
                 _section(
                   '시간',
@@ -455,14 +451,13 @@ class _RuleEditorState extends State<_RuleEditor> {
                     runSpacing: 6,
                     children: [
                       for (var d = 1; d <= 7; d++)
-                        FilterChip(
-                          label: Text(_dayNames[d - 1]),
+                        ToolChip(
+                          label: _dayNames[d - 1],
                           selected: _days.isEmpty || _days.contains(d),
-                          selectedColor: kAdminAccentSoft,
-                          checkmarkColor: kAdminAccent,
-                          onSelected: _saving
+                          onTap: _saving
                               ? null
-                              : (on) => setState(() {
+                              : () => setState(() {
+                                    final on = !(_days.isEmpty || _days.contains(d));
                                     if (_days.isEmpty) _days.addAll([1, 2, 3, 4, 5, 6, 7]);
                                     on ? _days.add(d) : _days.remove(d);
                                     if (_days.isEmpty) _days.add(d); // 하나도 안 고르면 안 됨
@@ -475,9 +470,11 @@ class _RuleEditorState extends State<_RuleEditor> {
                         ('평일', {1, 2, 3, 4, 5}),
                         ('주말', {6, 7}),
                       ])
-                        ActionChip(
-                          label: Text(label, style: const TextStyle(fontSize: 12)),
-                          onPressed: _saving
+                        ToolChip(
+                          label: label,
+                          selected: false,
+                          icon: Icons.bolt_rounded,
+                          onTap: _saving
                               ? null
                               : () => setState(() {
                                     _days
@@ -498,12 +495,10 @@ class _RuleEditorState extends State<_RuleEditor> {
                           runSpacing: 6,
                           children: [
                             for (final c in widget.categories)
-                              FilterChip(
-                                label: Text(c),
+                              ToolChip(
+                                label: c,
                                 selected: _cats.contains(c),
-                                selectedColor: kAdminAccentSoft,
-                                checkmarkColor: kAdminAccent,
-                                onSelected: _saving ? null : (on) => setState(() => on ? _cats.add(c) : _cats.remove(c)),
+                                onTap: _saving ? null : () => setState(() => _cats.contains(c) ? _cats.remove(c) : _cats.add(c)),
                               ),
                           ],
                         ),
@@ -521,11 +516,7 @@ class _RuleEditorState extends State<_RuleEditor> {
                           label: Text(m.name),
                           onDeleted: _saving ? null : () => setState(() => _menuIds.remove(m.id)),
                         ),
-                      TextButton.icon(
-                        onPressed: _saving ? null : _pickMenus,
-                        icon: const Icon(Icons.playlist_add, size: 18),
-                        label: const Text('메뉴 고르기'),
-                      ),
+                      AdminToolGroup(children: [AdminToolButton(icon: Icons.playlist_add, label: '메뉴 고르기', onPressed: _saving ? null : _pickMenus)]),
                     ],
                   ),
                 ),
@@ -539,57 +530,32 @@ class _RuleEditorState extends State<_RuleEditor> {
                           runSpacing: 6,
                           children: [
                             for (final o in _optionChoices)
-                              FilterChip(
-                                label: Text(o),
+                              ToolChip(
+                                label: o,
                                 selected: _options.contains(o),
-                                selectedColor: kAdminAccentSoft,
-                                checkmarkColor: kAdminAccent,
-                                onSelected: _saving ? null : (on) => setState(() => on ? _options.add(o) : _options.remove(o)),
+                                onTap: _saving ? null : () => setState(() => _options.contains(o) ? _options.remove(o) : _options.add(o)),
                               ),
                           ],
                         ),
                   hint: '모든 메뉴에서 이 이름의 선택지가 그 시간에 품절돼요(손님이 못 골라요). 메뉴는 그대로 팔려요.',
                 ),
                 const SizedBox(height: 16),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: kAdminAccentSoft, borderRadius: BorderRadius.circular(8)),
-                  child: Text(
-                    '${r.timeLabel} · ${r.daysLabel} · 메뉴 $count개${r.options.isEmpty ? '' : ' · 옵션 ${r.options.length}개'}가 품절돼요.'
-                    '${r.activeAt(DateTime.now()) ? '\n지금 시간 안이라 저장하면 바로 품절로 보여요.' : ''}',
-                    style: const TextStyle(color: kAdminAccent, fontWeight: FontWeight.w600),
-                  ),
+                ToolNotice(
+                  text: '${r.timeLabel} · ${r.daysLabel} · 메뉴 $count개${r.options.isEmpty ? '' : ' · 옵션 ${r.options.length}개'}가 품절돼요.'
+                      '${r.activeAt(DateTime.now()) ? '\n지금 시간 안이라 저장하면 바로 품절로 보여요.' : ''}',
                 ),
-                Row(
-                  children: [
-                    Switch(
-                      value: _enabled,
-                      activeTrackColor: kAdminAccent,
-                      onChanged: _saving ? null : (v) => setState(() => _enabled = v),
-                    ),
-                    Text(_enabled ? '켜짐' : '꺼짐 (저장만 해 두고 쓰지 않음)'),
-                  ],
+                const SizedBox(height: 8),
+                ToolCheckTile(
+                  value: _enabled,
+                  title: _enabled ? '켜짐' : '꺼짐',
+                  subtitle: _enabled ? null : '저장만 해 두고 쓰지 않아요',
+                  onChanged: _saving ? null : (v) => setState(() => _enabled = v),
                 ),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(_error!, style: const TextStyle(color: Colors.redAccent)),
-                  ),
-              ],
-            ),
-          ),
-        ),
+                if (_error != null) ToolNotice(text: _error!, kind: ToolNoticeKind.danger),
+        ],
         actions: [
-          TextButton(
-            onPressed: _saving ? null : () => Navigator.pop(context, false),
-            child: const Text('취소', style: TextStyle(color: Colors.grey)),
-          ),
-          ElevatedButton(
-            onPressed: _saving ? null : _save,
-            style: busyButtonStyle(kAdminAccent),
-            child: const Text('저장', style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
+          ToolDialogButton(label: '취소', onPressed: _saving ? null : () => Navigator.pop(context, false)),
+          ToolDialogButton(label: _saving ? '저장 중…' : '저장', primary: true, onPressed: _saving ? null : _save),
         ],
       ),
     );
@@ -618,54 +584,43 @@ class _MenuPickerState extends State<_MenuPicker> {
     final list = widget.menus
         .where((m) => q.isEmpty || '${m.name}${m.category}'.replaceAll(' ', '').toLowerCase().contains(q))
         .toList();
-    return AlertDialog(
-      title: const Text('메뉴 고르기', style: TextStyle(fontWeight: FontWeight.bold)),
-      content: SizedBox(
-        width: adminDialogWidth(context, 440),
-        height: 460,
-        child: Column(
-          children: [
-            TextField(
-              autofocus: true,
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.search),
-                hintText: '메뉴 이름·카테고리 찾기',
-                border: OutlineInputBorder(),
-                isDense: true,
-              ),
-              onChanged: (v) => setState(() => _q = v),
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: list.isEmpty
-                  ? const Center(child: Text('맞는 메뉴가 없어요.', style: TextStyle(color: Colors.black45)))
-                  : ListView.builder(
-                      itemCount: list.length,
-                      itemBuilder: (_, i) {
-                        final m = list[i];
-                        final covered = widget.coveredCategories.contains(m.category);
-                        return CheckboxListTile(
-                          dense: true,
-                          value: covered || _sel.contains(m.id),
-                          activeColor: kAdminAccent,
-                          title: Text(m.name, style: TextStyle(color: covered ? Colors.black38 : null)),
-                          subtitle: Text(covered ? '${m.category} — 카테고리로 이미 들어가요' : m.category,
-                              style: const TextStyle(fontSize: 12)),
-                          onChanged: covered ? null : (v) => setState(() => v == true ? _sel.add(m.id) : _sel.remove(m.id)),
-                        );
-                      },
-                    ),
-            ),
-          ],
+    return ToolDialogShell(
+      icon: Icons.playlist_add_check_rounded,
+      title: '메뉴 고르기',
+      subtitle: '자동 품절로 만들 메뉴를 골라요.',
+      width: 460,
+      fixedHeight: 600,
+      scrollBody: false,
+      children: [
+        TextField(
+          autofocus: true,
+          decoration: toolInput(hint: '메뉴 이름·카테고리 찾기').copyWith(prefixIcon: const Icon(Icons.search)),
+          onChanged: (v) => setState(() => _q = v),
         ),
-      ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: list.isEmpty
+              ? const Center(child: Text('맞는 메뉴가 없어요.', style: TextStyle(color: kAdminMuted)))
+              : ListView.builder(
+                  itemCount: list.length,
+                  itemBuilder: (_, i) {
+                    final m = list[i];
+                    final covered = widget.coveredCategories.contains(m.category);
+                    return CheckboxListTile(
+                      dense: true,
+                      value: covered || _sel.contains(m.id),
+                      activeColor: kAdminAccent,
+                      title: Text(m.name, style: TextStyle(fontWeight: FontWeight.w700, color: covered ? Colors.black38 : null)),
+                      subtitle: Text(covered ? '${m.category} — 카테고리로 이미 들어가요' : m.category, style: const TextStyle(fontSize: 12)),
+                      onChanged: covered ? null : (v) => setState(() => v == true ? _sel.add(m.id) : _sel.remove(m.id)),
+                    );
+                  },
+                ),
+        ),
+      ],
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소', style: TextStyle(color: Colors.grey))),
-        ElevatedButton(
-          onPressed: () => Navigator.pop(context, _sel),
-          style: busyButtonStyle(kAdminAccent),
-          child: Text('${_sel.length}개 고르기'),
-        ),
+        ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context)),
+        ToolDialogButton(label: '${_sel.length}개 고르기', primary: true, onPressed: () => Navigator.pop(context, _sel)),
       ],
     );
   }

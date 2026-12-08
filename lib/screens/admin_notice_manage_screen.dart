@@ -1,9 +1,9 @@
 import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'dart:typed_data';
 
 import 'package:boardpad/services/translate_sync.dart';
 import 'package:flutter/material.dart';
-import 'package:boardpad/widgets/admin_dialog_width.dart';
 import 'admin_store_settings_screen.dart';
 import 'admin_home_layout_screen.dart';
 import 'package:image_picker/image_picker.dart';
@@ -55,86 +55,40 @@ class _AdminNoticeManageScreenState extends State<AdminNoticeManageScreen> {
         // 112차: 저장 중엔 바깥 누르기·뒤로 가기로 안 닫힘(PopScope), [취소]도 흐리게
         builder: (context, setDialogState) => PopScope(
           canPop: !isUploading,
-          child: AlertDialog(
-          title: Text(
-            existing != null ? '공지 수정' : '공지 추가',
-            style: const TextStyle(fontWeight: FontWeight.bold),
-          ),
-          content: SizedBox(
-            width: adminDialogWidth(context, 500),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    '표시 방식',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+          child: ToolDialogShell(
+          icon: Icons.info_outline_rounded,
+          title: existing != null ? '공지 수정' : '공지 추가',
+          subtitle: '손님 패드 공지 화면에 보여요. 저장하면 영어·중국어·일본어로 자동 번역돼요.',
+          width: 520,
+          children: [
+                  const ToolFieldLabel('표시 방식'),
+                  ToolSegment<String>(
+                    value: selectedType,
+                    onChanged: isUploading ? null : (v) => setDialogState(() => selectedType = v),
+                    options: const [
+                      ('text', '텍스트', Icons.notes_rounded),
+                      ('image', '이미지', Icons.image_outlined),
+                    ],
                   ),
-                  const SizedBox(height: 8),
-                  RadioGroup<String>(
-                    groupValue: selectedType,
-                    onChanged: (value) {
-                      if (value != null) {
-                        setDialogState(() => selectedType = value);
-                      }
-                    },
-                    child: Row(
-                      children: [
-                        Radio<String>(
-                          value: 'text',
-                          activeColor: kAdminAccent,
-                        ),
-                        const Text('텍스트'),
-                        const SizedBox(width: 24),
-                        Radio<String>(
-                          value: 'image',
-                          activeColor: kAdminAccent,
-                        ),
-                        const Text('이미지'),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    '제목',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
-                  ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 18),
+                  const ToolFieldLabel('제목'),
                   TextField(
                     controller: titleController,
-                    decoration: const InputDecoration(
-                      border: OutlineInputBorder(),
-                      hintText: '공지 제목 입력',
-                      isDense: true,
-                    ),
+                    readOnly: isUploading,
+                    decoration: toolInput(hint: '공지 제목 입력'),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 18),
                   if (selectedType == 'text') ...[
-                    const Text(
-                      '내용',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
+                    const ToolFieldLabel('내용'),
                     TextField(
                       controller: contentController,
-                      maxLines: 6,
-                      decoration: const InputDecoration(
-                        border: OutlineInputBorder(),
-                        hintText: '공지 내용을 입력하세요',
-                      ),
+                      readOnly: isUploading,
+                      minLines: 6,
+                      maxLines: 10,
+                      decoration: toolInput(hint: '공지 내용을 입력하세요'),
                     ),
                   ] else ...[
-                    const Text(
-                      '이미지',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                      ),
-                    ),
+                    const ToolFieldLabel('이미지'),
                     // 228차: 권장 사진 크기
                     const ImageSizeHint(ImageSizes.post),
                     const SizedBox(height: 6),
@@ -157,9 +111,9 @@ class _AdminNoticeManageScreenState extends State<AdminNoticeManageScreen> {
                         width: double.infinity,
                         height: 220,
                         decoration: BoxDecoration(
-                          border: Border.all(color: Colors.grey.shade400),
-                          borderRadius: BorderRadius.circular(8),
-                          color: Colors.grey.shade100,
+                          border: Border.all(color: kAdminBorder, width: 1.5),
+                          borderRadius: BorderRadius.circular(14),
+                          color: const Color(0xFFF8F9FB),
                         ),
                         child: selectedImageBytes != null
                             ? ClipRRect(
@@ -206,17 +160,13 @@ class _AdminNoticeManageScreenState extends State<AdminNoticeManageScreen> {
                       ),
                     ),
                   ],
-                ],
-              ),
-            ),
-          ),
+          ],
           actions: [
-            TextButton(
-              onPressed: isUploading ? null : () => Navigator.pop(context),
-              child: const Text('취소', style: TextStyle(color: Colors.grey)),
-            ),
+            ToolDialogButton(label: '취소', onPressed: isUploading ? null : () => Navigator.pop(context)),
             Builder(
-              builder: (context) => ElevatedButton(
+              builder: (context) => ToolDialogButton(
+                primary: true,
+                label: isUploading ? '저장하는 중…' : (existing != null ? '수정하기' : '추가하기'),
                 onPressed: isUploading
                     ? null
                     : () async {
@@ -293,12 +243,6 @@ class _AdminNoticeManageScreenState extends State<AdminNoticeManageScreen> {
                           }
                         }
                       },
-                // 처리 중엔 글자는 그대로, 버튼만 흐리게 (100차)
-                style: busyButtonStyle(kAdminAccent),
-                child: Text(
-                  existing != null ? '수정하기' : '추가하기',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
               ),
             ),
           ],

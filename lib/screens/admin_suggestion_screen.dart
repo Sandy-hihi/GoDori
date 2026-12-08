@@ -4,6 +4,7 @@ import 'package:boardpad/services/suggestion_service.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 /// 221차: 관리자 웹 '건의함' — 고도리 운영자에게 원하는 기능·불편한 점을 보내고, 운영자 답장을 봄
 /// 보낸 건의는 운영자 페이지 '건의함'에 모든 매장 것이 모임 (서버 functions/src/suggestions.js)
@@ -165,13 +166,10 @@ class _AdminSuggestionScreenState extends State<AdminSuggestionScreen> {
             child: Text('한 건에 하나씩 적어 주면 처리 상황을 따로 알려 드릴 수 있어요.',
                 style: TextStyle(fontSize: 12.5, color: kAdminMuted)),
           ),
-          FilledButton.icon(
+          AdminPrimaryButton(
+            icon: Icons.send_rounded,
+            label: _sending ? '보내는 중…' : '보내기',
             onPressed: _sending || _text.text.trim().isEmpty ? null : _send,
-            style: FilledButton.styleFrom(backgroundColor: kAdminAccent, minimumSize: const Size(140, 48)),
-            icon: _sending
-                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : const Icon(Icons.send_rounded),
-            label: const Text('보내기', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ]),
       ]),
@@ -258,11 +256,10 @@ class _AdminSuggestionScreenState extends State<AdminSuggestionScreen> {
     final pages = shown.isEmpty ? 1 : (shown.length + _perPage - 1) ~/ _perPage;
     final page = _page.clamp(0, pages - 1);
     final part = shown.skip(page * _perPage).take(_perPage).toList();
-    Widget chip(String key, String label, int n) => ChoiceChip(
-          label: Text('$label $n'),
+    Widget chip(String key, String label, int n) => ToolChip(
+          label: '$label $n',
           selected: _filter == key,
-          selectedColor: kAdminAccentSoft,
-          onSelected: (_) => setState(() {
+          onTap: () => setState(() {
             _filter = key;
             _page = 0;
           }),
@@ -271,11 +268,9 @@ class _AdminSuggestionScreenState extends State<AdminSuggestionScreen> {
       icon: Icons.forum_outlined,
       title: '보낸 건의',
       subtitle: '운영자가 확인하면 상태가 바뀌고 답장이 붙어요.',
-      trailing: TextButton.icon(
-        onPressed: () => setState(() => _list = SuggestionService.mine()),
-        icon: const Icon(Icons.refresh_rounded, size: 18),
-        label: const Text('새로 보기'),
-      ),
+      trailing: AdminToolGroup(children: [
+        AdminToolButton(icon: Icons.refresh_rounded, label: '새로 보기', onPressed: () => setState(() => _list = SuggestionService.mine())),
+      ]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Wrap(spacing: 8, runSpacing: 8, children: [
           chip('all', '전체', items.length),

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 /// 처리 중 버튼 잠그는 확인 창 (112차 — 100차 메뉴 삭제 규칙을 다른 확인 창에도)
 ///
@@ -100,36 +102,30 @@ class _BusyConfirmDialogState extends State<_BusyConfirmDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final color = widget.danger ? Colors.redAccent : const Color(0xFF1E2B3C);
+    final color = widget.danger ? kAdminDanger : const Color(0xFF1E2B3C);
     return PopScope(
       canPop: !_busy,
-      child: AlertDialog(
-        title: Text(widget.title,
-            style: TextStyle(fontWeight: FontWeight.bold, color: widget.danger ? Colors.redAccent : null)),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(widget.message),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Text(_error!, style: const TextStyle(color: Colors.redAccent, fontSize: 13)),
-                ),
-            ],
-          ),
-        ),
+      child: ToolDialogShell(
+        icon: widget.danger ? Icons.delete_outline_rounded : Icons.help_outline_rounded,
+        title: widget.title,
+        width: 440,
+        children: [
+          Text(widget.message, style: const TextStyle(fontSize: 14.5, height: 1.55, color: Color(0xFF334155))),
+          if (_error != null) ToolNotice(text: _error!, kind: ToolNoticeKind.danger),
+        ],
         actions: [
-          TextButton(
-            onPressed: _busy ? null : () => _close(false),
-            child: Text(widget.cancelLabel, style: TextStyle(color: _busy ? Colors.grey.shade300 : Colors.grey)),
-          ),
-          ElevatedButton(
+          ToolDialogButton(label: widget.cancelLabel, onPressed: _busy ? null : () => _close(false)),
+          FilledButton(
             onPressed: _busy ? null : _run,
-            style: busyButtonStyle(color),
-            child: Text(widget.confirmLabel, style: const TextStyle(fontWeight: FontWeight.bold)),
+            style: FilledButton.styleFrom(
+              backgroundColor: color,
+              disabledBackgroundColor: color.withValues(alpha: 0.45),
+              disabledForegroundColor: Colors.white.withValues(alpha: 0.85),
+              minimumSize: const Size(0, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 22),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            child: Text(widget.confirmLabel, style: const TextStyle(fontWeight: FontWeight.w800)),
           ),
         ],
       ),

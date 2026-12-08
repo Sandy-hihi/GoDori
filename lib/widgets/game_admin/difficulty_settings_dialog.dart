@@ -331,7 +331,7 @@ class _DifficultyDialogState extends State<_DifficultyDialog> {
         TextButton.icon(
           onPressed: _saving ? null : _resetToDefault,
           icon: const Icon(Icons.restart_alt, size: 18),
-          label: const Text('기본값으로 되돌리기 (플랫폼6 기준)'),
+          label: const Text('기본값으로 되돌리기'),
         ),
         Row(mainAxisSize: MainAxisSize.min, children: [
           TextButton(onPressed: _saving ? null : () => Navigator.pop(context), child: const Text('취소')),

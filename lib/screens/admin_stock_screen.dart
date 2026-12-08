@@ -7,9 +7,9 @@ import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/widgets/admin_busy_dialog.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
-import 'package:boardpad/widgets/admin_dialog_width.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:boardpad/widgets/stock_admin_extra.dart';
 import 'package:boardpad/widgets/stock_board.dart';
 import 'package:boardpad/widgets/stock_menu_link.dart';
@@ -314,49 +314,53 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
           ],
           const SizedBox(height: 12),
           Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            ChoiceChip(label: Text('전체 ${rows.length}'), selected: _filter == 'all', onSelected: (_) => setState(() => _filter = 'all')),
-            ChoiceChip(
-              label: Text('부족 $lowCount'),
-              selected: _filter == 'low',
-              labelStyle: TextStyle(color: lowCount > 0 ? _red : null, fontWeight: FontWeight.w600),
-              onSelected: (_) => setState(() => _filter = 'low'),
+            ToolSegment<String>(
+              compact: true,
+              value: _filter,
+              onChanged: (v) => setState(() => _filter = v),
+              options: [
+                ('all', '전체 ${rows.length}', null),
+                ('low', '부족 $lowCount', null),
+                ('empty', '안 센 것 $emptyCount', null),
+              ],
             ),
-            ChoiceChip(label: Text('안 센 것 $emptyCount'), selected: _filter == 'empty', onSelected: (_) => setState(() => _filter = 'empty')),
-            const SizedBox(width: 8),
-            OutlinedButton.icon(
-              icon: const Icon(Icons.copy_all_outlined, size: 18),
-              label: const Text('엑셀용 복사'),
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: stockCountTable(c, _items!, previous: prev)));
-                _toast('복사했어요. 엑셀·구글 시트에 붙여넣기(Ctrl+V) 하세요.');
-              },
-            ),
-            if (!c.isOpen)
-              TextButton.icon(
-                icon: const Icon(Icons.undo, size: 18),
-                label: const Text('다시 열기'),
-                onPressed: () => showBusyConfirm(
-                  context,
-                  title: '조사를 다시 열까요?',
-                  message: '직원 재고 앱에서 이 조사의 숫자를 다시 고칠 수 있게 돼요. 다 고친 뒤 앱에서 [조사 끝내기]를 다시 눌러 주세요.',
-                  confirmLabel: '다시 열기',
-                  danger: false,
-                  action: () => StockService.reopen(c.id),
-                ),
+            AdminToolGroup(children: [
+              AdminToolButton(
+                icon: Icons.copy_all_outlined,
+                label: '엑셀용 복사',
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: stockCountTable(c, _items!, previous: prev)));
+                  _toast('복사했어요. 엑셀·구글 시트에 붙여넣기(Ctrl+V) 하세요.');
+                },
               ),
-            TextButton.icon(
-              icon: const Icon(Icons.delete_outline, size: 18, color: _red),
-              label: const Text('지우기', style: TextStyle(color: _red)),
-              onPressed: () async {
-                final ok = await showBusyConfirm(
-                  context,
-                  title: '이 조사 기록을 지울까요?',
-                  message: '${c.title}의 숫자 ${c.counts.length}개가 모두 지워지고 되돌릴 수 없어요.',
-                  action: () => StockService.deleteCount(c.id),
-                );
-                if (ok && mounted) setState(() => _selectedId = null);
-              },
-            ),
+              if (!c.isOpen)
+                AdminToolButton(
+                  icon: Icons.undo,
+                  label: '다시 열기',
+                  onPressed: () => showBusyConfirm(
+                    context,
+                    title: '조사를 다시 열까요?',
+                    message: '직원 재고 앱에서 이 조사의 숫자를 다시 고칠 수 있게 돼요. 다 고친 뒤 앱에서 [조사 끝내기]를 다시 눌러 주세요.',
+                    confirmLabel: '다시 열기',
+                    danger: false,
+                    action: () => StockService.reopen(c.id),
+                  ),
+                ),
+              AdminToolButton(
+                icon: Icons.delete_outline,
+                label: '지우기',
+                color: _red,
+                onPressed: () async {
+                  final ok = await showBusyConfirm(
+                    context,
+                    title: '이 조사 기록을 지울까요?',
+                    message: '${c.title}의 숫자 ${c.counts.length}개가 모두 지워지고 되돌릴 수 없어요.',
+                    action: () => StockService.deleteCount(c.id),
+                  );
+                  if (ok && mounted) setState(() => _selectedId = null);
+                },
+              ),
+            ]),
           ]),
           const Divider(height: 24),
           Expanded(
@@ -481,13 +485,10 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
           _appInfoCard(),
           const SizedBox(height: 12),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(backgroundColor: kAdminAccent, foregroundColor: Colors.white),
-              icon: const Icon(Icons.add),
-              label: const Text('항목 추가'),
-              onPressed: () => _editItem(null),
-            ),
-            OutlinedButton.icon(icon: const Icon(Icons.playlist_add), label: const Text('한꺼번에 추가'), onPressed: _bulkAdd),
+            AdminPrimaryButton(icon: Icons.add, label: '항목 추가', onPressed: () => _editItem(null)),
+            AdminToolGroup(children: [
+              AdminToolButton(icon: Icons.playlist_add, label: '한꺼번에 추가', onPressed: _bulkAdd),
+            ]),
           ]),
           const SizedBox(height: 12),
           if (items.isEmpty)
@@ -656,76 +657,58 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
 
         return PopScope(
           canPop: !busy,
-          child: AlertDialog(
-            title: Text(it == null ? '재고 항목 추가' : '재고 항목 고치기', style: const TextStyle(fontWeight: FontWeight.bold)),
-            content: SizedBox(
-              width: adminDialogWidth(ctx, 460),
-              child: SingleChildScrollView(
-                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  TextField(
-                    controller: name,
-                    readOnly: busy,
-                    decoration: const InputDecoration(labelText: '이름 *', hintText: '예: 콜라 355ml', border: OutlineInputBorder()),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: category,
-                    readOnly: busy,
-                    decoration: const InputDecoration(labelText: '카테고리 (창고 위치·종류)', hintText: '예: 음료 냉장고', border: OutlineInputBorder()),
-                  ),
-                  if (categories.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Wrap(spacing: 6, runSpacing: 6, children: [
-                      for (final c in categories)
-                        ActionChip(label: Text(c), onPressed: busy ? null : () => setD(() => category.text = c)),
-                    ]),
-                  ],
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: unit,
-                    readOnly: busy,
-                    decoration: const InputDecoration(labelText: '단위', border: OutlineInputBorder()),
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(spacing: 6, runSpacing: 6, children: [
-                    for (final u in _units) ActionChip(label: Text(u), onPressed: busy ? null : () => setD(() => unit.text = u)),
-                  ]),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: min,
-                    readOnly: busy,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(
-                      labelText: '적정 재고 (선택)',
-                      helperText: '센 숫자가 이보다 적으면 \'부족\'으로 빨갛게 보여요.',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: memo,
-                    readOnly: busy,
-                    decoration: const InputDecoration(labelText: '메모 (선택)', hintText: '예: 창고 왼쪽 선반 2칸', border: OutlineInputBorder()),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: active,
-                    activeTrackColor: kAdminAccent,
-                    title: const Text('재고 앱에 보이기'),
-                    subtitle: const Text('끄면 앱 목록에서 빠져요 (지우지 않고 잠깐 빼 둘 때)'),
-                    onChanged: busy ? null : (v) => setD(() => active = v),
-                  ),
-                  if (error != null) Text(error!, style: const TextStyle(color: _red, fontSize: 13)),
+          child: ToolDialogShell(
+            icon: Icons.inventory_2_outlined,
+            title: it == null ? '재고 항목 추가' : '재고 항목 고치기',
+            subtitle: '직원 재고 앱에서 셀 물건 하나를 만들어요.',
+            width: 480,
+            children: [
+              const ToolFieldLabel('이름 *'),
+              TextField(controller: name, readOnly: busy, decoration: toolInput(hint: '예: 콜라 355ml')),
+              const SizedBox(height: 14),
+              const ToolFieldLabel('카테고리 (창고 위치·종류)'),
+              TextField(controller: category, readOnly: busy, decoration: toolInput(hint: '예: 음료 냉장고')),
+              if (categories.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final c in categories)
+                    ActionChip(label: Text(c), onPressed: busy ? null : () => setD(() => category.text = c)),
                 ]),
+              ],
+              const SizedBox(height: 14),
+              const ToolFieldLabel('단위'),
+              TextField(controller: unit, readOnly: busy, decoration: toolInput()),
+              const SizedBox(height: 8),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final u in _units) ActionChip(label: Text(u), onPressed: busy ? null : () => setD(() => unit.text = u)),
+              ]),
+              const SizedBox(height: 14),
+              const ToolFieldLabel('적정 재고 (선택)'),
+              TextField(
+                controller: min,
+                readOnly: busy,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: toolInput(hint: '예: 24'),
               ),
-            ),
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text('센 숫자가 이보다 적으면 \'부족\'으로 빨갛게 보여요.', style: TextStyle(color: kAdminMuted, fontSize: 12.5)),
+              ),
+              const SizedBox(height: 14),
+              const ToolFieldLabel('메모 (선택)'),
+              TextField(controller: memo, readOnly: busy, decoration: toolInput(hint: '예: 창고 왼쪽 선반 2칸')),
+              const SizedBox(height: 10),
+              ToolCheckTile(
+                value: active,
+                title: '재고 앱에 보이기',
+                subtitle: '끄면 앱 목록에서 빠져요 (지우지 않고 잠깐 빼 둘 때)',
+                onChanged: busy ? (_) {} : (v) => setD(() => active = v),
+              ),
+              if (error != null) ToolNotice(text: error!, kind: ToolNoticeKind.danger),
+            ],
             actions: [
-              TextButton(onPressed: busy ? null : () => Navigator.pop(ctx), child: const Text('취소')),
-              ElevatedButton(
-                onPressed: busy ? null : save,
-                style: busyButtonStyle(kAdminAccent),
-                child: const Text('저장', style: TextStyle(fontWeight: FontWeight.bold)),
-              ),
+              ToolDialogButton(label: '취소', onPressed: busy ? null : () => Navigator.pop(ctx)),
+              ToolDialogButton(label: busy ? '저장 중…' : '저장', primary: true, onPressed: busy ? null : save),
             ],
           ),
         );
@@ -762,44 +745,34 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
 
         return PopScope(
           canPop: !busy,
-          child: AlertDialog(
-            title: const Text('재고 항목 한꺼번에 추가', style: TextStyle(fontWeight: FontWeight.bold)),
-            content: SizedBox(
-              width: adminDialogWidth(ctx, 560),
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text(
-                  '한 줄에 하나씩: 이름 | 단위 | 적정 재고 (단위·적정 재고는 빼도 돼요)\n'
-                  '\'# 카테고리\' 줄 아래 항목은 그 카테고리로 들어가요. \'//\'로 시작하면 메모.',
-                  style: TextStyle(color: Colors.black54, height: 1.5),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: text,
-                  readOnly: busy,
-                  minLines: 10,
-                  maxLines: 16,
-                  onChanged: (_) => setD(() {}),
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
-                  decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
-                    hintText: '# 음료 냉장고\n콜라 | 캔 | 24\n사이다 | 캔 | 24\n\n# 소모품\n종이컵 | 줄 | 5\n물티슈 | 팩',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text('읽은 항목 ${rows.length}개', style: const TextStyle(fontWeight: FontWeight.w600)),
-                if (error != null) Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(error!, style: const TextStyle(color: _red, fontSize: 13)),
-                ),
+          child: ToolDialogShell(
+            icon: Icons.playlist_add,
+            title: '재고 항목 한꺼번에 추가',
+            subtitle: '엑셀·메모장에서 복사해 붙여넣으면 한 번에 만들어요.',
+            width: 580,
+            children: [
+              const ToolPoints(items: [
+                (Icons.edit_note_rounded, '한 줄에 하나씩: 이름 | 단위 | 적정 재고 (단위·적정 재고는 빼도 돼요)'),
+                (Icons.folder_outlined, '\'# 카테고리\' 줄 아래 항목은 그 카테고리로 들어가요'),
+                (Icons.notes_rounded, '\'//\'로 시작하면 메모예요'),
               ]),
-            ),
-            actions: [
-              TextButton(onPressed: busy ? null : () => Navigator.pop(ctx), child: const Text('취소')),
-              ElevatedButton(
-                onPressed: busy || rows.isEmpty ? null : run,
-                style: busyButtonStyle(kAdminAccent),
-                child: Text('${rows.length}개 추가', style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: text,
+                readOnly: busy,
+                minLines: 9,
+                maxLines: 14,
+                onChanged: (_) => setD(() {}),
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 14),
+                decoration: toolInput(hint: '# 음료 냉장고\n콜라 | 캔 | 24\n사이다 | 캔 | 24\n\n# 소모품\n종이컵 | 줄 | 5\n물티슈 | 팩'),
               ),
+              const SizedBox(height: 12),
+              ToolStatRow(stats: [ToolStat(label: '읽은 항목', value: '${rows.length}개')]),
+              if (error != null) ToolNotice(text: error!, kind: ToolNoticeKind.danger),
+            ],
+            actions: [
+              ToolDialogButton(label: '취소', onPressed: busy ? null : () => Navigator.pop(ctx)),
+              ToolDialogButton(label: busy ? '추가 중…' : '${rows.length}개 추가', primary: true, onPressed: busy || rows.isEmpty ? null : run),
             ],
           ),
         );

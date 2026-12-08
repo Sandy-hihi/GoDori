@@ -11,6 +11,7 @@ import 'package:boardpad/utils/csv_export.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:boardpad/widgets/parked_cars_panel.dart';
 
 /// 233차 관리자 웹 '주차 관리' (claude/매장패드-업그레이드-계획.md 2단계)
@@ -227,11 +228,7 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
             ]),
           ),
           const SizedBox(width: 12),
-          OutlinedButton.icon(
-            onPressed: () => _cancel(open),
-            icon: const Icon(Icons.close_rounded, size: 18),
-            label: const Text('요청 취소'),
-          ),
+          AdminToolGroup(children: [AdminToolButton(icon: Icons.close_rounded, label: '요청 취소', color: kAdminDanger, onPressed: () => _cancel(open))]),
         ]),
       );
     }
@@ -259,7 +256,7 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
             onPressed: _sending ? null : _request,
             style: FilledButton.styleFrom(
               backgroundColor: kAdminAccent,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             ),
             icon: _sending
                 ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
@@ -339,16 +336,7 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
         icon: Icons.directions_car_rounded,
         title: '주차 현황',
         subtitle: '우리 매장 자리에 주차한 손님 차예요. 매장용 패드 [주차] 탭에서도 같이 보고 고칠 수 있어요.',
-        trailing: FilledButton.icon(
-          onPressed: () => showParkedCarForm(context, by: 'web'),
-          style: FilledButton.styleFrom(
-            backgroundColor: kAdminAccent,
-            minimumSize: const Size(0, 44),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-          icon: const Icon(Icons.add_rounded),
-          label: const Text('차 등록', style: TextStyle(fontWeight: FontWeight.bold)),
-        ),
+        trailing: AdminPrimaryButton(icon: Icons.add_rounded, label: '차 등록', onPressed: () => showParkedCarForm(context, by: 'web')),
         child: ParkedCarsView(cars: _cars, spaces: _spaces, error: _carsError, by: 'web', showHeader: false),
       );
 
@@ -491,38 +479,37 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
           setD(() {});
         }
 
-        Widget chip(String key, String label) => ChoiceChip(
-              label: Text(label),
-              selected: _preset == key,
-              selectedColor: kAdminAccentSoft,
-              onSelected: (_) => pick(key),
-            );
-        return AlertDialog(
-          title: const Text('확인 요청 기록 내려받기', style: TextStyle(fontWeight: FontWeight.bold)),
-          content: SizedBox(
-            width: 440,
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              const Text('엑셀·구글 시트에서 열 수 있는 CSV예요. 요청 시각·메모·결과·답한 시각·걸린 시간이 들어가요. '
-                  '차량 번호는 개인정보라 넣지 않아요.',
-                  style: TextStyle(color: kAdminMuted, fontSize: 13, height: 1.45)),
-              const SizedBox(height: 16),
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                chip('today', '오늘'),
-                chip('7d', '최근 7일'),
-                chip('30d', '최근 30일'),
-                chip('custom', _preset == 'custom' && _custom != null ? '${day(from)} ~ ${day(last)}' : '기간 고르기'),
-              ]),
-              const SizedBox(height: 12),
-              Row(children: [
-                const Icon(Icons.date_range_rounded, size: 18, color: kAdminMuted),
-                const SizedBox(width: 6),
-                Text('${day(from)} ~ ${day(last)}', style: const TextStyle(color: kAdminMuted)),
-              ]),
+        Widget chip(String key, String label) => ToolChip(label: label, selected: _preset == key, onTap: () => pick(key));
+        return ToolDialogShell(
+          icon: Icons.download_rounded,
+          title: '확인 요청 기록 내려받기',
+          subtitle: '엑셀·구글 시트에서 열 수 있는 CSV예요.',
+          width: 460,
+          children: [
+            const ToolPoints(items: [
+              (Icons.list_alt_rounded, '요청 시각·메모·결과·답한 시각·걸린 시간이 들어가요.'),
+              (Icons.shield_outlined, '차량 번호는 개인정보라 넣지 않아요.'),
             ]),
-          ),
+            const SizedBox(height: 16),
+            const ToolFieldLabel('기간'),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              chip('today', '오늘'),
+              chip('7d', '최근 7일'),
+              chip('30d', '최근 30일'),
+              chip('custom', _preset == 'custom' && _custom != null ? '${day(from)} ~ ${day(last)}' : '기간 고르기'),
+            ]),
+            const SizedBox(height: 12),
+            Row(children: [
+              const Icon(Icons.date_range_rounded, size: 18, color: kAdminMuted),
+              const SizedBox(width: 6),
+              Text('${day(from)} ~ ${day(last)}', style: const TextStyle(color: kAdminMuted, fontWeight: FontWeight.w600)),
+            ]),
+          ],
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('닫기')),
-            FilledButton.icon(
+            ToolDialogButton(label: '닫기', onPressed: () => Navigator.pop(ctx)),
+            ToolDialogButton(
+              label: _downloading ? '내려받는 중…' : 'CSV 내려받기',
+              primary: true,
               onPressed: _downloading
                   ? null
                   : () async {
@@ -530,9 +517,6 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
                       await _download();
                       if (ctx.mounted) Navigator.pop(ctx);
                     },
-              style: FilledButton.styleFrom(backgroundColor: kAdminAccent),
-              icon: const Icon(Icons.download_rounded),
-              label: const Text('CSV 내려받기'),
             ),
           ],
         );
@@ -564,12 +548,9 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
                         subtitle: '주차한 손님 차를 기록하고, 알바에게 주차 자리가 있는지 물어봐요.',
                         actions: [
                           if (_on == true)
-                            OutlinedButton.icon(
-                              onPressed: _downloading ? null : _openCsv,
-                              style: OutlinedButton.styleFrom(minimumSize: const Size(0, 44)),
-                              icon: const Icon(Icons.download_rounded, size: 18),
-                              label: const Text('기록 내려받기'),
-                            ),
+                            AdminToolGroup(children: [
+                              AdminToolButton(icon: Icons.download_rounded, label: '기록 내려받기', onPressed: _downloading ? null : _openCsv),
+                            ]),
                         ],
                       ),
                       const SizedBox(height: 22),

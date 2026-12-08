@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 import 'package:boardpad/services/parked_car_service.dart';
 import 'package:boardpad/services/room_settings_service.dart';
@@ -145,15 +146,24 @@ class _ParkedCarsViewState extends State<ParkedCarsView> {
   Future<void> _confirmRemove(ParkedCar c) async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('이 기록을 지울까요?', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: Text('${c.plate} 기록이 바로 지워지고 되돌릴 수 없어요.\n차가 나간 거라면 [출차]를 눌러 주세요.'),
+      builder: (ctx) => ToolDialogShell(
+        icon: Icons.delete_outline_rounded,
+        title: '이 기록을 지울까요?',
+        width: 440,
+        children: [
+          ToolNotice(text: '${c.plate} 기록이 바로 지워지고 되돌릴 수 없어요.\n차가 나간 거라면 [출차]를 눌러 주세요.', kind: ToolNoticeKind.warn),
+        ],
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
+          ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: _red),
+            style: FilledButton.styleFrom(
+              backgroundColor: _red,
+              minimumSize: const Size(0, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 22),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('지우기'),
+            child: const Text('지우기', style: TextStyle(fontWeight: FontWeight.w800)),
           ),
         ],
       ),
@@ -581,96 +591,74 @@ class _CarFormState extends State<_CarForm> {
     final rooms = _roomCount.clamp(1, RoomSettingsService.maxCount);
     // 예전 방 번호가 지금 방 개수보다 크면 목록에 같이 둠 (고치기 창이 깨지지 않게)
     final roomItems = {0, for (var n = 1; n <= rooms; n++) n, _room}.toList()..sort();
-    return AlertDialog(
-      title: Text(widget.car == null ? '주차 차량 등록' : '주차 차량 고치기',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20 * _f)),
-      content: SizedBox(
-        width: 420 * _f,
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            TextField(
-              controller: _plate,
-              autofocus: true,
-              enabled: !_saving,
-              maxLength: ParkedCarService.maxPlate,
-              style: TextStyle(fontSize: 20 * _f, fontWeight: FontWeight.w700),
-              decoration: const InputDecoration(
-                labelText: '차량 번호',
-                hintText: '예: 12가3456',
-                prefixIcon: Icon(Icons.directions_car_outlined),
-                border: OutlineInputBorder(),
-              ),
-              onSubmitted: (_) => _save(),
-            ),
-            const SizedBox(height: 8),
-            RoomNamesBuilder(
-              builder: (context, names) => DropdownButtonFormField<int>(
-                key: ValueKey(roomItems.length), // 방 개수를 읽은 뒤 목록이 바뀌면 다시 그림
-                initialValue: _room,
-                decoration: const InputDecoration(
-                  labelText: '방',
-                  helperText: '방을 정해 두면 그 방이 퇴실하고 10분 뒤 자동으로 출차돼요',
-                  prefixIcon: Icon(Icons.meeting_room_outlined),
-                  border: OutlineInputBorder(),
-                ),
-                items: [
-                  for (final n in roomItems)
-                    DropdownMenuItem(value: n, child: Text(n == 0 ? '정하지 않음' : names.label(n))),
-                ],
-                onChanged: _saving ? null : (v) => setState(() => _room = v ?? 0),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Row(children: [
-              const Icon(Icons.group_outlined, color: _muted),
-              const SizedBox(width: 10),
-              Text('인원', style: TextStyle(fontSize: 16 * _f)),
-              const Spacer(),
-              IconButton.outlined(
-                iconSize: 22 * _f,
-                onPressed: _saving || _people <= 0 ? null : () => setState(() => _people--),
-                icon: const Icon(Icons.remove_rounded),
-              ),
-              SizedBox(
-                width: 72 * _f,
-                child: Text(_people == 0 ? '-' : '$_people명',
-                    textAlign: TextAlign.center, style: TextStyle(fontSize: 18 * _f, fontWeight: FontWeight.bold)),
-              ),
-              IconButton.outlined(
-                iconSize: 22 * _f,
-                onPressed: _saving || _people >= ParkedCarService.maxPeople ? null : () => setState(() => _people++),
-                icon: const Icon(Icons.add_rounded),
-              ),
-            ]),
-            const SizedBox(height: 16),
-            TextField(
-              controller: _note,
-              enabled: !_saving,
-              maxLength: ParkedCarService.maxNote,
-              decoration: const InputDecoration(
-                labelText: '메모 (선택)',
-                hintText: '예: 흰색 SUV, 2시간 이용 예정',
-                prefixIcon: Icon(Icons.sticky_note_2_outlined),
-                border: OutlineInputBorder(),
-              ),
-            ),
-            if (_error != null)
-              Text(_error!, style: const TextStyle(color: _red, fontWeight: FontWeight.w600)),
-          ]),
+    return ToolDialogShell(
+      icon: Icons.directions_car_outlined,
+      title: widget.car == null ? '주차 차량 등록' : '주차 차량 고치기',
+      subtitle: '손님 차를 적어 두면 주차 현황에 나와요.',
+      width: 440 * _f,
+      children: [
+        const ToolFieldLabel('차량 번호'),
+        TextField(
+          controller: _plate,
+          autofocus: true,
+          enabled: !_saving,
+          maxLength: ParkedCarService.maxPlate,
+          style: TextStyle(fontSize: 20 * _f, fontWeight: FontWeight.w700),
+          decoration: toolInput(hint: '예: 12가3456').copyWith(counterText: '', prefixIcon: const Icon(Icons.directions_car_outlined)),
+          onSubmitted: (_) => _save(),
         ),
-      ),
+        const SizedBox(height: 14),
+        const ToolFieldLabel('방'),
+        RoomNamesBuilder(
+          builder: (context, names) => DropdownButtonFormField<int>(
+            key: ValueKey(roomItems.length), // 방 개수를 읽은 뒤 목록이 바뀌면 다시 그림
+            initialValue: _room,
+            decoration: toolInput().copyWith(prefixIcon: const Icon(Icons.meeting_room_outlined)),
+            items: [
+              for (final n in roomItems) DropdownMenuItem(value: n, child: Text(n == 0 ? '정하지 않음' : names.label(n))),
+            ],
+            onChanged: _saving ? null : (v) => setState(() => _room = v ?? 0),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text('방을 정해 두면 그 방이 퇴실하고 10분 뒤 자동으로 출차돼요', style: TextStyle(color: _muted, fontSize: 12.5 * _f)),
+        ),
+        const SizedBox(height: 14),
+        Row(children: [
+          const Icon(Icons.group_outlined, color: _muted),
+          const SizedBox(width: 10),
+          Text('인원', style: TextStyle(fontSize: 16 * _f, fontWeight: FontWeight.w700)),
+          const Spacer(),
+          IconButton.outlined(
+            iconSize: 22 * _f,
+            onPressed: _saving || _people <= 0 ? null : () => setState(() => _people--),
+            icon: const Icon(Icons.remove_rounded),
+          ),
+          SizedBox(
+            width: 72 * _f,
+            child: Text(_people == 0 ? '-' : '$_people명',
+                textAlign: TextAlign.center, style: TextStyle(fontSize: 18 * _f, fontWeight: FontWeight.bold)),
+          ),
+          IconButton.outlined(
+            iconSize: 22 * _f,
+            onPressed: _saving || _people >= ParkedCarService.maxPeople ? null : () => setState(() => _people++),
+            icon: const Icon(Icons.add_rounded),
+          ),
+        ]),
+        const SizedBox(height: 14),
+        const ToolFieldLabel('메모 (선택)'),
+        TextField(
+          controller: _note,
+          enabled: !_saving,
+          maxLength: ParkedCarService.maxNote,
+          decoration: toolInput(hint: '예: 흰색 SUV, 2시간 이용 예정').copyWith(counterText: '', prefixIcon: const Icon(Icons.sticky_note_2_outlined)),
+        ),
+        if (_error != null) ToolNotice(text: _error!, kind: ToolNoticeKind.danger),
+      ],
       actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context, false),
-          child: Text('취소', style: TextStyle(fontSize: 15 * _f)),
-        ),
-        FilledButton(
-          onPressed: _saving ? null : _save,
-          style: FilledButton.styleFrom(backgroundColor: _navy, minimumSize: Size(96, 44 * _f)),
-          child: _saving
-              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-              : Text(widget.car == null ? '등록' : '저장', style: TextStyle(fontSize: 15 * _f, fontWeight: FontWeight.bold)),
-        ),
+        ToolDialogButton(label: '취소', onPressed: _saving ? null : () => Navigator.pop(context, false)),
+        ToolDialogButton(label: _saving ? '저장 중…' : (widget.car == null ? '등록' : '저장'), primary: true, onPressed: _saving ? null : _save),
       ],
     );
   }

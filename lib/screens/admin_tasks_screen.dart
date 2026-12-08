@@ -11,6 +11,7 @@ import 'package:boardpad/utils/csv_export.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 /// 237차 관리자 웹 '업무 분배' (claude/매장패드-업그레이드-계획.md 3단계)
 ///   [현황] 날짜를 골라 타임별 할 일 완료/남음·누가·몇 시·입력한 것
@@ -369,7 +370,7 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
                 ),
               ),
               if (!isToday)
-                TextButton(onPressed: () => setState(() => _day = _todayKst()), child: const Text('오늘로')),
+                AdminToolGroup(children: [AdminToolButton(icon: Icons.today_rounded, label: '오늘로', onPressed: () => setState(() => _day = _todayKst()))]),
               IconButton(
                 tooltip: '다음 날',
                 onPressed: _day.isBefore(_todayKst()) ? () => setState(() => _day = _day.add(const Duration(days: 1))) : null,
@@ -383,11 +384,7 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
                 icon: Icons.schedule_rounded,
                 title: '아직 타임이 없어요',
                 message: '[타임·할 일]에서 알바 타임(예: 주말 오픈)과 그 타임의 할 일을 만들어 주세요.',
-                action: OutlinedButton.icon(
-                  onPressed: () => setState(() => _tab = 1),
-                  icon: const Icon(Icons.add),
-                  label: const Text('타임 만들러 가기'),
-                ),
+                action: AdminPrimaryButton(icon: Icons.add, label: '타임 만들러 가기', onPressed: () => setState(() => _tab = 1)),
               ),
             )
           else ...[
@@ -510,11 +507,10 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
           child: Text('타임마다 할 일을 정해 두면 매장용 패드 [업무] 탭에 지금 타임의 할 일이 나와요.',
               style: TextStyle(color: Colors.black54)),
         ),
-        FilledButton.icon(
+        AdminPrimaryButton(
+          icon: Icons.add,
+          label: '타임 추가',
           onPressed: shifts.length >= TaskService.maxShifts ? null : () => _editShift(null, shifts.length),
-          style: FilledButton.styleFrom(backgroundColor: kAdminAccent),
-          icon: const Icon(Icons.add),
-          label: const Text('타임 추가'),
         ),
       ]),
       const SizedBox(height: 14),
@@ -564,11 +560,7 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
             onPressed: i == shifts.length - 1 ? null : () => _swapShift(shifts, i, i + 1),
             icon: const Icon(Icons.arrow_downward_rounded),
           ),
-          OutlinedButton.icon(
-            onPressed: () => _editShift(s, i),
-            icon: const Icon(Icons.edit_outlined, size: 18),
-            label: const Text('타임 수정'),
-          ),
+          AdminToolGroup(children: [AdminToolButton(icon: Icons.edit_outlined, label: '타임 수정', onPressed: () => _editShift(s, i))]),
           IconButton(
             tooltip: '타임 지우기',
             onPressed: () => _deleteShift(s),
@@ -634,10 +626,15 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
             ]),
           ),
         const SizedBox(height: 4),
-        TextButton.icon(
-          onPressed: s.tasks.length >= TaskService.maxTasks ? null : () => _editTask(s, null),
-          icon: const Icon(Icons.add_circle_outline_rounded),
-          label: const Text('할 일 추가'),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: AdminToolGroup(children: [
+            AdminToolButton(
+              icon: Icons.add_circle_outline_rounded,
+              label: '할 일 추가',
+              onPressed: s.tasks.length >= TaskService.maxTasks ? null : () => _editTask(s, null),
+            ),
+          ]),
         ),
       ]),
     );
@@ -680,15 +677,24 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
   Future<void> _deleteShift(TaskShift s) async {
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('\'${s.name}\' 타임을 지울까요?'),
-        content: Text('할 일 ${s.tasks.length}개도 같이 지워져요. 지난 완료 기록은 남아요.'),
+      builder: (ctx) => ToolDialogShell(
+        icon: Icons.delete_outline_rounded,
+        title: '\'${s.name}\' 타임을 지울까요?',
+        width: 440,
+        children: [
+          ToolNotice(text: '할 일 ${s.tasks.length}개도 같이 지워져요. 지난 완료 기록은 남아요.', kind: ToolNoticeKind.warn),
+        ],
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
+          ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-            child: const Text('지우기'),
+            style: FilledButton.styleFrom(
+              backgroundColor: kAdminDanger,
+              minimumSize: const Size(0, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 22),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            child: const Text('지우기', style: TextStyle(fontWeight: FontWeight.w800)),
           ),
         ],
       ),
@@ -766,11 +772,10 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
 
   Widget _csvTab() {
     final (from, to) = _range;
-    Widget chip(String key, String label) => ChoiceChip(
-          label: Text(label),
+    Widget chip(String key, String label) => ToolChip(
+          label: label,
           selected: _preset == key,
-          selectedColor: kAdminAccentSoft,
-          onSelected: (_) async {
+          onTap: () async {
             if (key != 'custom') return setState(() => _preset = key);
             final now = DateTime.now();
             final picked = await showDateRangePicker(
@@ -803,13 +808,10 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
           const SizedBox(height: 12),
           Row(children: [
             Expanded(child: Text('${dateKey(from)} ~ ${dateKey(to)}', style: const TextStyle(color: Colors.black54))),
-            FilledButton.icon(
+            AdminPrimaryButton(
+              icon: Icons.download_rounded,
+              label: _downloading ? '내려받는 중…' : 'CSV 내려받기',
               onPressed: _downloading ? null : _download,
-              style: FilledButton.styleFrom(backgroundColor: kAdminAccent, minimumSize: const Size(160, 46)),
-              icon: _downloading
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.download_rounded),
-              label: const Text('CSV 내려받기'),
             ),
           ]),
         ]),
@@ -917,55 +919,61 @@ class _ShiftDialogState extends State<_ShiftDialog> {
 
   @override
   Widget build(BuildContext context) {
-    Widget quick(String label, Set<int> d) => ActionChip(label: Text(label), onPressed: () => setState(() => _days = {...d}));
-    return AlertDialog(
-      title: Text(widget.shift.name.isEmpty ? '타임 추가' : '타임 수정', style: const TextStyle(fontWeight: FontWeight.bold)),
-      content: SizedBox(
-        width: 460,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          TextField(
-            controller: _name,
-            maxLength: 30,
-            decoration: const InputDecoration(labelText: '타임 이름', hintText: '예: 주말 오픈', border: OutlineInputBorder()),
+    Widget quick(String label, Set<int> d) => ToolChip(label: label, selected: false, icon: Icons.bolt_rounded, onTap: () => setState(() => _days = {...d}));
+    Widget timeBtn(String v, bool start) => OutlinedButton.icon(
+          onPressed: () => _pick(start),
+          icon: const Icon(Icons.schedule, size: 18),
+          label: Text(v, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(0, 48),
+            foregroundColor: kAdminAccent,
+            side: const BorderSide(color: kAdminBorder),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
-          const Text('요일', style: TextStyle(fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
-          Wrap(spacing: 6, runSpacing: 6, children: [
-            for (var d = 1; d <= 7; d++)
-              FilterChip(
-                label: Text(TaskShift.dayNames[d - 1]),
-                selected: _days.contains(d),
-                onSelected: (v) => setState(() => v ? _days.add(d) : _days.remove(d)),
-              ),
-          ]),
-          const SizedBox(height: 6),
-          Wrap(spacing: 6, children: [
-            quick('평일', {1, 2, 3, 4, 5}),
-            quick('주말', {6, 7}),
-            quick('매일', {1, 2, 3, 4, 5, 6, 7}),
-          ]),
-          const SizedBox(height: 14),
-          const Text('시간', style: TextStyle(fontWeight: FontWeight.bold)),
-          const SizedBox(height: 6),
-          Row(children: [
-            OutlinedButton(onPressed: () => _pick(true), child: Text(_start, style: const TextStyle(fontSize: 18))),
-            const Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('~')),
-            OutlinedButton(onPressed: () => _pick(false), child: Text(_end, style: const TextStyle(fontSize: 18))),
-          ]),
-          if (TaskShift.minutes(_end) <= TaskShift.minutes(_start))
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
-              child: Text('끝 시각이 시작보다 빨라서 다음 날까지 이어지는 타임이에요. (기록은 시작한 날짜로)',
-                  style: TextStyle(fontSize: 12, color: Colors.black54)),
+        );
+    return ToolDialogShell(
+      icon: Icons.schedule_rounded,
+      title: widget.shift.name.isEmpty ? '타임 추가' : '타임 수정',
+      subtitle: '알바 타임의 이름·요일·시간을 정해요.',
+      width: 480,
+      children: [
+        const ToolFieldLabel('타임 이름'),
+        TextField(controller: _name, maxLength: 30, decoration: toolInput(hint: '예: 주말 오픈').copyWith(counterText: '')),
+        const SizedBox(height: 16),
+        const ToolFieldLabel('요일'),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          for (var d = 1; d <= 7; d++)
+            ToolChip(
+              label: TaskShift.dayNames[d - 1],
+              selected: _days.contains(d),
+              onTap: () => setState(() => _days.contains(d) ? _days.remove(d) : _days.add(d)),
             ),
-          if (_error != null)
-            Padding(padding: const EdgeInsets.only(top: 8), child: Text(_error!, style: const TextStyle(color: Colors.redAccent))),
         ]),
-      ),
+        const SizedBox(height: 8),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          quick('평일', {1, 2, 3, 4, 5}),
+          quick('주말', {6, 7}),
+          quick('매일', {1, 2, 3, 4, 5, 6, 7}),
+        ]),
+        const SizedBox(height: 16),
+        const ToolFieldLabel('시간'),
+        Row(children: [
+          timeBtn(_start, true),
+          const Padding(padding: EdgeInsets.symmetric(horizontal: 12), child: Text('~', style: TextStyle(fontSize: 18, color: kAdminMuted))),
+          timeBtn(_end, false),
+        ]),
+        if (TaskShift.minutes(_end) <= TaskShift.minutes(_start))
+          const Padding(
+            padding: EdgeInsets.only(top: 10),
+            child: ToolNotice(text: '끝 시각이 시작보다 빨라서 다음 날까지 이어지는 타임이에요. (기록은 시작한 날짜로)'),
+          ),
+        if (_error != null) ToolNotice(text: _error!, kind: ToolNoticeKind.danger),
+      ],
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
-        FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: kAdminAccent),
+        ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context)),
+        ToolDialogButton(
+          label: '저장',
+          primary: true,
           onPressed: () {
             final name = _name.text.trim();
             if (name.isEmpty) return setState(() => _error = '타임 이름을 써 주세요.');
@@ -973,7 +981,6 @@ class _ShiftDialogState extends State<_ShiftDialog> {
             if (_start == _end) return setState(() => _error = '시작과 끝 시각이 같아요.');
             Navigator.pop(context, widget.shift.copyWith(name: name, days: _days.toList()..sort(), start: _start, end: _end));
           },
-          child: const Text('저장'),
         ),
       ],
     );
@@ -1020,7 +1027,7 @@ class _TaskDialogState extends State<_TaskDialog> {
             DropdownButtonFormField<String>(
               initialValue: known ? _stockId : '',
               isExpanded: true,
-              decoration: const InputDecoration(labelText: '재고 품목 잇기 (선택)', border: OutlineInputBorder(), isDense: true),
+              decoration: toolInput(label: '재고 품목 잇기 (선택)'),
               items: [
                 const DropdownMenuItem(value: '', child: Text('잇지 않음 — 기록만')),
                 for (final e in items) DropdownMenuItem(value: e.id, child: Text('${e.name} (${e.categoryLabel})')),
@@ -1035,14 +1042,10 @@ class _TaskDialogState extends State<_TaskDialog> {
             if (_stockId.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
-                child: SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'use', label: Text('쓴 만큼 재고에서 빼기')),
-                    ButtonSegment(value: 'set', label: Text('그 숫자를 지금 수량으로')),
-                  ],
-                  selected: {_stockMode},
-                  showSelectedIcon: false,
-                  onSelectionChanged: (v) => setState(() => _stockMode = v.first),
+                child: ToolSegment<String>(
+                  value: _stockMode,
+                  onChanged: (v) => setState(() => _stockMode = v),
+                  options: const [('use', '쓴 만큼 재고에서 빼기', null), ('set', '그 숫자를 지금 수량으로', null)],
                 ),
               ),
             const SizedBox(height: 8),
@@ -1053,17 +1056,19 @@ class _TaskDialogState extends State<_TaskDialog> {
   @override
   Widget build(BuildContext context) {
     InputDecoration deco(String label, [String? hint]) =>
-        InputDecoration(labelText: label, hintText: hint, border: const OutlineInputBorder(), isDense: true);
-    return AlertDialog(
-      title: Text(widget.task.title.isEmpty ? '할 일 추가' : '할 일 수정', style: const TextStyle(fontWeight: FontWeight.bold)),
-      content: SizedBox(
-        width: 520,
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            TextField(controller: _title, maxLength: 60, decoration: deco('할 일', '예: 시럽 소분하기')),
+        toolInput(label: label, hint: hint).copyWith(counterText: '');
+    return ToolDialogShell(
+      icon: Icons.checklist_rounded,
+      title: widget.task.title.isEmpty ? '할 일 추가' : '할 일 수정',
+      subtitle: '타임마다 매장 패드 [업무] 탭에 나와요.',
+      width: 540,
+      children: [
+            const ToolFieldLabel('할 일'),
+            TextField(controller: _title, maxLength: 60, decoration: deco('', '예: 시럽 소분하기')),
+            const SizedBox(height: 12),
             TextField(controller: _memo, maxLength: 100, decoration: deco('설명 (선택)', '예: 냉장고 2번 칸, 소분 통에 날짜 스티커')),
             const SizedBox(height: 4),
-            const Text('[완료]를 누르면', style: TextStyle(fontWeight: FontWeight.bold)),
+            const ToolFieldLabel('[완료]를 누르면'),
             const SizedBox(height: 4),
             RadioGroup<String>(
               groupValue: _kind,
@@ -1093,14 +1098,13 @@ class _TaskDialogState extends State<_TaskDialog> {
                 maxLength: 300,
                 decoration: deco('소분 품목 (선택 — 쉼표로)', '예: 바닐라 시럽, 우유, 휘핑크림'),
               ),
-            if (_error != null) Text(_error!, style: const TextStyle(color: Colors.redAccent)),
-          ]),
-        ),
-      ),
+            if (_error != null) ToolNotice(text: _error!, kind: ToolNoticeKind.danger),
+      ],
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('취소')),
-        FilledButton(
-          style: FilledButton.styleFrom(backgroundColor: kAdminAccent),
+        ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context)),
+        ToolDialogButton(
+          label: '저장',
+          primary: true,
           onPressed: () {
             final title = _title.text.trim();
             if (title.isEmpty) return setState(() => _error = '할 일을 써 주세요.');
@@ -1123,7 +1127,6 @@ class _TaskDialogState extends State<_TaskDialog> {
               ),
             );
           },
-          child: const Text('저장'),
         ),
       ],
     );

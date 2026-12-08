@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:boardpad/services/stock_live_service.dart';
+import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:boardpad/services/stock_service.dart';
 
 /// 239차 재고 '지금 수량' 화면 — 토스 POS 재고관리처럼 왼쪽 품목 목록 + 오른쪽 품목 상세(입출고 기록 표)
@@ -306,27 +308,30 @@ class _StockDetailState extends State<_StockDetail> {
         Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, runSpacing: 8, children: [
           Text(it.name, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
           if (widget.admin) ...[
-            FilterChip(
-              label: Text(it.active ? '사용 중' : '숨김'),
-              selected: it.active,
-              selectedColor: const Color(0xFFDCE7FB),
-              onSelected: (v) => _toggle(() => StockService.saveItem(
+            _StatePill(
+              icon: it.active ? Icons.check_rounded : Icons.visibility_off_outlined,
+              label: it.active ? '사용 중' : '숨김',
+              on: it.active,
+              onColor: const Color(0xFFDCE7FB),
+              onTap: () => _toggle(() => StockService.saveItem(
                     id: it.id,
                     name: it.name,
                     category: it.category,
                     unit: it.unit,
                     minQty: it.minQty,
-                    active: v,
+                    active: !it.active,
                     memo: it.memo,
                   )),
             ),
-            FilterChip(
-              avatar: Icon(it.alertOn ? Icons.notifications_active : Icons.notifications_off_outlined, size: 18),
-              label: const Text('부족 알림'),
-              selected: it.alertOn,
-              selectedColor: const Color(0xFFFFE9C7),
-              tooltip: '적정 재고보다 적어지면 사장님 휴대폰으로 알림 (하루 한 번)',
-              onSelected: (v) => _toggle(() => StockLiveService.setAlertOn(it.id, v)),
+            Tooltip(
+              message: '적정 재고보다 적어지면 사장님 휴대폰으로 알림 (하루 한 번)',
+              child: _StatePill(
+                icon: it.alertOn ? Icons.notifications_active : Icons.notifications_off_outlined,
+                label: '부족 알림',
+                on: it.alertOn,
+                onColor: const Color(0xFFFFE9C7),
+                onTap: () => _toggle(() => StockLiveService.setAlertOn(it.id, !it.alertOn)),
+              ),
             ),
           ],
         ]),
@@ -348,39 +353,47 @@ class _StockDetailState extends State<_StockDetail> {
           ),
           FilledButton.icon(
             onPressed: () => _adjust(it),
-            style: FilledButton.styleFrom(backgroundColor: _navy, minimumSize: const Size(150, 52)),
+            style: FilledButton.styleFrom(
+              backgroundColor: _navy,
+              minimumSize: const Size(150, 52),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
             icon: const Icon(Icons.tune),
-            label: const Text('수량 조정', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+            label: const Text('수량 조정', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           ),
         ]),
         const Divider(height: 28),
         Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: '7', label: Text('7일')),
-              ButtonSegment(value: '30', label: Text('30일')),
-              ButtonSegment(value: 'all', label: Text('전체')),
-            ],
-            selected: {_days},
-            showSelectedIcon: false,
-            onSelectionChanged: (v) => setState(() => _days = v.first),
+          ToolSegment<String>(
+            compact: true,
+            value: _days,
+            onChanged: (v) => setState(() => _days = v),
+            options: const [('7', '7일', null), ('30', '30일', null), ('all', '전체', null)],
           ),
-          DropdownButton<String>(
-            value: _io,
-            items: const [
-              DropdownMenuItem(value: '', child: Text('입출고 전체')),
-              DropdownMenuItem(value: 'in', child: Text('입고')),
-              DropdownMenuItem(value: 'out', child: Text('출고')),
-            ],
-            onChanged: (v) => setState(() => _io = v ?? ''),
+          _FilterDrop(
+            child: DropdownButton<String>(
+              value: _io,
+              underline: const SizedBox.shrink(),
+              borderRadius: BorderRadius.circular(12),
+              items: const [
+                DropdownMenuItem(value: '', child: Text('입출고 전체')),
+                DropdownMenuItem(value: 'in', child: Text('입고')),
+                DropdownMenuItem(value: 'out', child: Text('출고')),
+              ],
+              onChanged: (v) => setState(() => _io = v ?? ''),
+            ),
           ),
-          DropdownButton<String>(
-            value: _reason,
-            items: [
-              const DropdownMenuItem(value: '', child: Text('조정 사유 전체')),
-              for (final e in StockReason.names.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
-            ],
-            onChanged: (v) => setState(() => _reason = v ?? ''),
+          _FilterDrop(
+            child: DropdownButton<String>(
+              value: _reason,
+              underline: const SizedBox.shrink(),
+              borderRadius: BorderRadius.circular(12),
+              items: [
+                const DropdownMenuItem(value: '', child: Text('조정 사유 전체')),
+                for (final e in StockReason.names.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+              ],
+              onChanged: (v) => setState(() => _reason = v ?? ''),
+            ),
           ),
         ]),
         const SizedBox(height: 8),
@@ -526,106 +539,140 @@ class _StockAdjustDialogState extends State<StockAdjustDialog> {
     // 257차: 휴대폰(폭 500 미만)에서 버튼 글자가 세로로 깨지고, 키보드가 뜨면 [저장]이 입력 칸을 덮던 것
     //   → 창 여백을 줄이고(scrollable — 키보드가 떠도 밀려 올라감), 입고·출고 버튼은 아이콘 없이 짧은 글자로, 숫자 칸 자동 키보드 끔
     final phone = MediaQuery.sizeOf(context).width < 500;
-    return AlertDialog(
-      scrollable: true,
+    final unit = it.unit;
+    return ToolDialogShell(
+      icon: Icons.tune_rounded,
+      title: '${it.name} 수량 조정',
+      subtitle: '지금 ${stockNum(it.qty)}${it.qty == null ? '' : unit}',
+      width: 460,
       insetPadding: phone ? const EdgeInsets.symmetric(horizontal: 14, vertical: 20) : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
-      titlePadding: phone ? const EdgeInsets.fromLTRB(20, 20, 20, 0) : null,
-      contentPadding: phone ? const EdgeInsets.fromLTRB(20, 14, 20, 8) : null,
-      actionsPadding: phone ? const EdgeInsets.fromLTRB(16, 0, 16, 14) : null,
-      title: Text('${it.name} 수량 조정',
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: phone ? 20 : null)),
-      content: SizedBox(
-        width: 440,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('지금 ${stockNum(it.qty)}${it.qty == null ? '' : it.unit}', style: const TextStyle(color: Colors.black54)),
-          const SizedBox(height: 12),
-          SegmentedButton<String>(
-            segments: phone
-                ? const [
-                    ButtonSegment(value: 'in', label: Text('+ 입고', maxLines: 1, softWrap: false)),
-                    ButtonSegment(value: 'out', label: Text('− 출고', maxLines: 1, softWrap: false)),
-                    ButtonSegment(value: 'set', label: Text('수량 입력', maxLines: 1, softWrap: false)),
-                  ]
-                : const [
-                    ButtonSegment(value: 'in', icon: Icon(Icons.add), label: Text('입고')),
-                    ButtonSegment(value: 'out', icon: Icon(Icons.remove), label: Text('출고')),
-                    ButtonSegment(value: 'set', icon: Icon(Icons.edit), label: Text('지금 수량으로')),
-                  ],
-            selected: {_mode},
-            showSelectedIcon: false,
-            style: phone
-                ? const ButtonStyle(
-                    visualDensity: VisualDensity.compact,
-                    padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 4)),
-                  )
-                : null,
-            onSelectionChanged: _busy ? null : (v) => _setMode(v.first),
-          ),
-          const SizedBox(height: 14),
-          Row(children: [
-            IconButton.filledTonal(
-              iconSize: phone ? 24 : 28,
-              onPressed: _busy ? null : () => setState(() => _value.text = _plain(((n ?? 0) - 1).clamp(0, 1000000))),
-              icon: const Icon(Icons.remove),
-            ),
-            SizedBox(width: phone ? 6 : 10),
-            Expanded(
-              child: TextField(
-                controller: _value,
-                enabled: !_busy,
-                autofocus: !phone, // 257차: 휴대폰은 +/− 버튼을 주로 써서 키보드를 바로 띄우지 않음
-                textAlign: TextAlign.center,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
-                onChanged: (_) => setState(() {}),
-                style: TextStyle(fontSize: phone ? 24 : 28, fontWeight: FontWeight.bold),
-                decoration: InputDecoration(
-                  suffixText: it.unit,
-                  border: const OutlineInputBorder(),
-                  isDense: phone,
-                  contentPadding: phone ? const EdgeInsets.symmetric(horizontal: 8, vertical: 12) : null,
-                ),
-              ),
-            ),
-            SizedBox(width: phone ? 6 : 10),
-            IconButton.filledTonal(
-              iconSize: phone ? 24 : 28,
-              onPressed: _busy ? null : () => setState(() => _value.text = _plain((n ?? 0) + 1)),
-              icon: const Icon(Icons.add),
-            ),
-          ]),
-          const SizedBox(height: 8),
-          Text('조정 후 재고 ${stockNum(_after)}${it.unit}',
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: _navy)),
-          const SizedBox(height: 12),
-          Wrap(spacing: 8, children: [
-            for (final r in _reasons[_mode]!)
-              ChoiceChip(
-                label: Text(StockReason.name(r)),
-                selected: _reason == r,
-                onSelected: _busy ? null : (_) => setState(() => _reason = r),
-              ),
-          ]),
-          const SizedBox(height: 10),
-          TextField(
-            controller: _note,
-            enabled: !_busy,
-            maxLength: 100,
-            decoration: const InputDecoration(labelText: '메모 (선택)', border: OutlineInputBorder(), isDense: true),
-          ),
-          if (_error != null) Text(_error!, style: const TextStyle(color: _red)),
-        ]),
-      ),
-      actions: [
-        TextButton(onPressed: _busy ? null : () => Navigator.pop(context), child: const Text('닫기')),
-        FilledButton(
-          onPressed: _busy ? null : _save,
-          style: FilledButton.styleFrom(backgroundColor: _navy, minimumSize: Size(phone ? 96 : 120, 48)),
-          child: _busy
-              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-              : const Text('저장', style: TextStyle(fontWeight: FontWeight.bold)),
+      children: [
+        // 301차: 입고 · 출고 · 지금 수량으로 — 다른 관리자 창과 같은 고르기 모양
+        ToolSegment<String>(
+          value: _mode,
+          onChanged: _busy ? null : _setMode,
+          options: phone
+              ? const [
+                  ('in', '+ 입고', null),
+                  ('out', '− 출고', null),
+                  ('set', '수량 입력', null),
+                ]
+              : const [
+                  ('in', '입고', Icons.add_rounded),
+                  ('out', '출고', Icons.remove_rounded),
+                  ('set', '지금 수량으로', Icons.edit_outlined),
+                ],
         ),
+        const SizedBox(height: 18),
+        Row(children: [
+          IconButton.filledTonal(
+            iconSize: phone ? 24 : 28,
+            onPressed: _busy ? null : () => setState(() => _value.text = _plain(((n ?? 0) - 1).clamp(0, 1000000))),
+            icon: const Icon(Icons.remove),
+          ),
+          SizedBox(width: phone ? 6 : 10),
+          Expanded(
+            child: TextField(
+              controller: _value,
+              enabled: !_busy,
+              autofocus: !phone, // 257차: 휴대폰은 +/− 버튼을 주로 써서 키보드를 바로 띄우지 않음
+              textAlign: TextAlign.center,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+              onChanged: (_) => setState(() {}),
+              style: TextStyle(fontSize: phone ? 24 : 28, fontWeight: FontWeight.w800),
+              decoration: toolInput(suffix: unit, isDense: phone),
+            ),
+          ),
+          SizedBox(width: phone ? 6 : 10),
+          IconButton.filledTonal(
+            iconSize: phone ? 24 : 28,
+            onPressed: _busy ? null : () => setState(() => _value.text = _plain((n ?? 0) + 1)),
+            icon: const Icon(Icons.add),
+          ),
+        ]),
+        const SizedBox(height: 12),
+        // 조정하면 얼마가 되는지 한눈에
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(color: const Color(0xFFF1F4F8), borderRadius: BorderRadius.circular(12)),
+          child: Row(children: [
+            const Text('조정 후 재고', style: TextStyle(fontSize: 13, color: Color(0xFF445064), fontWeight: FontWeight.w600)),
+            const Spacer(),
+            Text('${stockNum(_after)}$unit', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: _navy)),
+          ]),
+        ),
+        const SizedBox(height: 18),
+        const ToolFieldLabel('이유'),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final r in _reasons[_mode]!)
+            ChoiceChip(
+              label: Text(StockReason.name(r)),
+              selected: _reason == r,
+              showCheckmark: false,
+              selectedColor: _navy,
+              labelStyle: TextStyle(fontWeight: FontWeight.w700, color: _reason == r ? Colors.white : const Color(0xFF445064)),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: _reason == r ? _navy : const Color(0xFFE6E9EE))),
+              onSelected: _busy ? null : (_) => setState(() => _reason = r),
+            ),
+        ]),
+        const SizedBox(height: 16),
+        TextField(
+          controller: _note,
+          enabled: !_busy,
+          maxLength: 100,
+          decoration: toolInput(label: '메모 (선택)'),
+        ),
+        if (_error != null) ToolNotice(kind: ToolNoticeKind.danger, text: _error!),
+      ],
+      actions: [
+        ToolDialogButton(label: '닫기', onPressed: _busy ? null : () => Navigator.pop(context)),
+        ToolDialogButton(primary: true, label: _busy ? '저장하는 중…' : '저장', onPressed: _busy ? null : _save),
       ],
     );
   }
+}
+
+/// 상세 위 상태 알약 (사용 중 / 부족 알림) — 켜짐은 색이 칠해지고 꺼짐은 흰색
+class _StatePill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool on;
+  final Color onColor;
+  final VoidCallback onTap;
+  const _StatePill({required this.icon, required this.label, required this.on, required this.onColor, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          height: 40,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: on ? onColor : Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: on ? Colors.transparent : kAdminBorder),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 17, color: const Color(0xFF334155)),
+            const SizedBox(width: 6),
+            Text(label, style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF334155))),
+          ]),
+        ),
+      );
+}
+
+/// 기록 필터 드롭다운 — 둥근 테두리 상자
+class _FilterDrop extends StatelessWidget {
+  final Widget child;
+  const _FilterDrop({required this.child});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        height: 40,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: kAdminBorder)),
+        child: DropdownButtonHideUnderline(child: child),
+      );
 }

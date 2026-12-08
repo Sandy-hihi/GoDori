@@ -24,6 +24,7 @@ import 'package:boardpad/widgets/game_admin/game_form.dart';
 import 'package:boardpad/widgets/game_admin/p6_sync_dialog.dart';
 import 'package:boardpad/widgets/game_admin/game_info_fill_dialog.dart';
 import 'package:boardpad/widgets/game_admin/game_hd_image_dialog.dart';
+import 'package:boardpad/widgets/game_admin/picks_order_panel.dart';
 import 'package:boardpad/services/game_info_service.dart';
 import 'package:boardpad/services/translate_sync.dart';
 import 'package:boardpad/services/store_features.dart';
@@ -1024,32 +1025,46 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
     return picks;
   }
 
-  Future<void> _movePick(List<GameDoc> picks, int index, int delta) async {
-    final j = index + delta;
-    if (j < 0 || j >= picks.length) return;
-    final list = List<GameDoc>.of(picks);
-    final tmp = list[index];
-    list[index] = list[j];
-    list[j] = tmp;
+  /// 300차: 끌어서 바꾼 새 순서를 저장 — 번호가 달라진 게임만 씀 (손잡이로 하나 옮기면 보통 몇 개)
+  Future<void> _reorderPicks(List<GameDoc> ordered) async {
     final batch = FirebaseFirestore.instance.batch();
-    for (var i = 0; i < list.length; i++) {
-      batch.update(list[i].reference, {'pickRank': i + 1});
+    var n = 0;
+    for (var i = 0; i < ordered.length; i++) {
+      if (asInt(ordered[i].data()['pickRank']) != i + 1) {
+        batch.update(ordered[i].reference, {'pickRank': i + 1});
+        n++;
+      }
     }
-    await batch.commit();
+    if (n > 0) await batch.commit();
   }
 
   // ───────────────────────── 화면 ─────────────────────────
-  Widget _card({required String title, String? subtitle, required List<Widget> children}) {
+  // 301차: 더보기·추가 창 안 카드 — 아이콘 머리 + 제목 + 설명 (매장 추천 순서·고화질 사진 창과 같은 모양)
+  Widget _card({required String title, String? subtitle, IconData? icon, required List<Widget> children}) {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.grey.shade200)),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16), border: Border.all(color: kAdminBorder)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          if (subtitle != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(subtitle, style: const TextStyle(color: Colors.black54, fontSize: 13))),
-          const SizedBox(height: 14),
+          Row(
+            children: [
+              if (icon != null) ...[
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(color: kAdminAccent, borderRadius: BorderRadius.circular(10)),
+                  child: Icon(icon, color: Colors.white, size: 20),
+                ),
+                const SizedBox(width: 12),
+              ],
+              Expanded(child: Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800))),
+            ],
+          ),
+          if (subtitle != null)
+            Padding(padding: const EdgeInsets.only(top: 8), child: Text(subtitle, style: const TextStyle(color: kAdminMuted, fontSize: 13, height: 1.5))),
+          const SizedBox(height: 16),
           ...children,
         ],
       ),
@@ -1059,6 +1074,7 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
   Widget _buildAddCard(Set<String> registeredGeekIds) {
     return _card(
       title: '게임 추가 (1개)',
+      icon: Icons.add_rounded,
       subtitle: 'BGG geek ID를 알면 바로 조회하고, 모르면 이름으로 검색해서 골라 주세요. 인원·추천 인원·난이도·사진이 자동으로 채워져요. (직접 입력해도 돼요)',
       children: [
         GeekIdRow(
@@ -1200,27 +1216,45 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
   Widget _buildTimeFillCard(List<GameDoc> all) {
     return _card(
       title: '소요시간 BGG로 채우기',
-      subtitle: 'geek ID가 있는 모든 게임의 소요시간을 BGG 플레이 시간(박스 기준, 예: 30~60분)으로 바꿔요. '
-          '새로 추가하거나 BGG로 다시 불러온 게임은 자동으로 채워져요.',
+      icon: Icons.timer_outlined,
+      subtitle: 'BGG 번호(geek ID)가 있는 모든 게임의 소요시간을 BGG 플레이 시간(박스 기준, 예: 30~60분)으로 바꿔요. '
+          '새로 추가하거나 BGG로 다시 불러온 게임은 자동으로 채워지니, 예전 게임을 한꺼번에 맞출 때만 눌러 주세요.',
       children: [
         Row(
           children: [
-            if (_timeFillRunning && _timeFillProgress != null)
-              Text('바꾸는 중… $_timeFillProgress', style: const TextStyle(fontWeight: FontWeight.bold)),
-            const Spacer(),
-            ElevatedButton(
+            Expanded(
+              child: _timeFillRunning && _timeFillProgress != null
+                  ? Text('바꾸는 중… $_timeFillProgress', style: const TextStyle(fontWeight: FontWeight.w700))
+                  : const SizedBox.shrink(),
+            ),
+            FilledButton.icon(
               onPressed: _timeFillRunning ? null : () => _fillAllTimes(all),
-              style: ElevatedButton.styleFrom(backgroundColor: kAdminNavy, foregroundColor: Colors.white),
-              child: _timeFillRunning
-                  ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                  : const Text('전체 채우기'),
+              icon: _timeFillRunning
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                  : const Icon(Icons.timer_outlined, size: 18),
+              label: Text(_timeFillRunning ? '채우는 중…' : '전체 채우기', style: const TextStyle(fontWeight: FontWeight.w800)),
+              style: FilledButton.styleFrom(
+                backgroundColor: kAdminNavy,
+                minimumSize: const Size(0, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
             ),
           ],
         ),
         if (_timeFillResult != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Text(_timeFillResult!, style: const TextStyle(fontSize: 13, color: Colors.black87)),
+          Container(
+            margin: const EdgeInsets.only(top: 12),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: const Color(0xFFF1F4F8), borderRadius: BorderRadius.circular(12)),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.info_outline_rounded, size: 18, color: Color(0xFF445064)),
+                const SizedBox(width: 10),
+                Expanded(child: Text(_timeFillResult!, style: const TextStyle(fontSize: 13, height: 1.5, color: Color(0xFF445064)))),
+              ],
+            ),
           ),
       ],
     );
@@ -1230,6 +1264,7 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
     final okCount = _bulkResults.where((r) => r.ok).length;
     return _card(
       title: '게임 대용량 추가',
+      icon: Icons.playlist_add_rounded,
       subtitle: '엑셀에서 geekId 열을 복사해 붙여넣거나, CSV 내용을 그대로 붙여넣어 주세요. (첫 줄에 geekId 열 이름이 있으면 그 열을, 없으면 각 줄의 첫 칸을 써요. 한 번에 최대 $_bulkMax개)',
       children: [
         TextField(
@@ -1286,46 +1321,21 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
     );
   }
 
-  Widget _buildPicksCard(List<GameDoc> picks) {
-    return _card(
-      title: '매장 추천 순서',
-      subtitle: picks.isEmpty
-          ? '게임 목록에서 ★ 버튼을 누르면 매장 추천에 올라가요. (손님 앱 "추천" 탭)'
-          : '위에 있을수록 먼저 보여요. 화살표로 순서를 바꿔 주세요.',
-      children: [
-        for (var i = 0; i < picks.length; i++)
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Colors.grey.shade100))),
-            child: Row(
-              children: [
-                SizedBox(width: 28, child: Text('${i + 1}', style: const TextStyle(fontWeight: FontWeight.bold, color: kAdminAccent))),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text((picks[i].data()['title'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
-                      if ((picks[i].data()['pickNote'] ?? '').toString().isNotEmpty)
-                        Text(picks[i].data()['pickNote'].toString(), style: const TextStyle(fontSize: 12, color: Colors.black54)),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.arrow_upward, size: 18),
-                  tooltip: '위로',
-                  onPressed: i == 0 ? null : () => _movePick(picks, i, -1),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.arrow_downward, size: 18),
-                  tooltip: '아래로',
-                  onPressed: i == picks.length - 1 ? null : () => _movePick(picks, i, 1),
-                ),
-              ],
-            ),
-          ),
-      ],
-    );
-  }
+  Widget _buildPicksCard(List<GameDoc> picks) => PicksOrderPanel(picks: picks, onReorder: _reorderPicks);
+
+  Widget _moreItem(IconData icon, String label, VoidCallback onTap) => MenuItemButton(
+        onPressed: onTap,
+        leadingIcon: Icon(icon, size: 20, color: kAdminAccent),
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(Size(268, 46)),
+          padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)),
+          foregroundColor: const WidgetStatePropertyAll(Color(0xFF1E2B3C)),
+          textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+          overlayColor: WidgetStatePropertyAll(kAdminAccent.withValues(alpha: 0.08)),
+        ),
+        child: Text(label),
+      );
 
   Widget _badge(String text, Color color) => Container(
         margin: const EdgeInsets.only(left: 6),
@@ -1657,25 +1667,29 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                             if (showP6) AdminToolButton(icon: Icons.sync, label: '정액권 앱과 맞추기', onPressed: () => showP6SyncDialog(context)),
                             // 109차: 같은 모양에 메뉴만 붙임
                             MenuAnchor(
+                              // 300차: 더보기 메뉴 — 흰 둥근 카드, 항목마다 아이콘, 폭 고정
+                              alignmentOffset: const Offset(0, 8),
+                              style: MenuStyle(
+                                backgroundColor: const WidgetStatePropertyAll(Colors.white),
+                                surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+                                elevation: const WidgetStatePropertyAll(8),
+                                shadowColor: const WidgetStatePropertyAll(Colors.black26),
+                                padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(vertical: 8, horizontal: 6)),
+                                minimumSize: const WidgetStatePropertyAll(Size(280, 0)),
+                                shape: WidgetStatePropertyAll(RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  side: const BorderSide(color: kAdminBorder),
+                                )),
+                              ),
                               menuChildren: [
-                                MenuItemButton(
-                                  onPressed: () => _openPanel(() => _buildPicksCard(_sortedPicks(_lastAll))),
-                                  child: const Text('매장 추천 순서'),
-                                ),
-                                MenuItemButton(
-                                  onPressed: () => _openPanel(() => _buildTimeFillCard(_lastAll)),
-                                  child: const Text('소요시간 BGG로 채우기'),
-                                ),
+                                _moreItem(Icons.star_outline_rounded, '매장 추천 순서', () => _openPanel(() => _buildPicksCard(_sortedPicks(_lastAll)))),
+                                _moreItem(Icons.timer_outlined, '소요시간 BGG로 채우기', () => _openPanel(() => _buildTimeFillCard(_lastAll))),
                                 // 159차: 영어 이름(외국어 화면) + 자세한 설명(AI 요약) + 설명 번역
-                                MenuItemButton(
-                                  onPressed: () => showGameInfoFillDialog(context, [for (final d in _lastAll) (d.id, d.data())]),
-                                  child: const Text('영어 이름·설명 채우기 (AI)'),
-                                ),
+                                _moreItem(Icons.auto_awesome_outlined, '영어 이름·설명 채우기 (AI)',
+                                    () => showGameInfoFillDialog(context, [for (final d in _lastAll) (d.id, d.data())])),
                                 // 168차: 손님 패드 게임 상세 화면용 고화질 사진 (BGG)
-                                MenuItemButton(
-                                  onPressed: () => showGameHdImageDialog(context, [for (final d in _lastAll) (d.id, d.data())]),
-                                  child: const Text('상세 화면 고화질 사진 받기 (BGG)'),
-                                ),
+                                _moreItem(Icons.hd_outlined, '상세 화면 고화질 사진 받기 (BGG)',
+                                    () => showGameHdImageDialog(context, [for (final d in _lastAll) (d.id, d.data())])),
                               ],
                               builder: (context, controller, child) => AdminToolButton(
                                 icon: Icons.more_horiz,

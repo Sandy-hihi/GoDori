@@ -709,37 +709,26 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
   }
 
   List<Widget> _headerButtons(List<String> errors) {
+    // 300차: 보조 버튼 3개는 흰 칸 한 묶음(AdminToolGroup), 저장은 대표 버튼으로 — 다른 관리자 탭과 같은 모양
     return [
-      Tooltip(
-        message: '방금 한 변경 되돌리기 (Ctrl+Z)',
-        // 아이콘 없이 글자만 가운데 (아이콘 자리가 비어 보여서 글자가 한쪽으로 쏠려 보였음)
-        child: OutlinedButton(
-          onPressed: _history.isEmpty ? null : _undo,
-          style: OutlinedButton.styleFrom(
-            minimumSize: const Size(0, 46),
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            alignment: Alignment.center,
-            foregroundColor: _adminNavy,
-            disabledForegroundColor: Colors.black38,
-            side: BorderSide(color: _history.isEmpty ? const Color(0xFFDDDDDD) : const Color(0xFF8A94A3)),
+      AdminToolGroup(children: [
+        Tooltip(
+          message: '방금 한 변경 되돌리기 (Ctrl+Z)',
+          child: AdminToolButton(
+            icon: Icons.undo_rounded,
+            label: '실행 취소',
+            color: _adminNavy,
+            onPressed: _history.isEmpty ? null : _undo,
           ),
-          child: const Text('실행 취소', textAlign: TextAlign.center),
         ),
-      ),
-      OutlinedButton.icon(
-        onPressed: _pickPreset,
-        icon: const Icon(Icons.dashboard_customize_outlined, size: 18),
-        label: const Text('예시 배치 고르기'),
-        style: OutlinedButton.styleFrom(minimumSize: const Size(0, 46)),
-      ),
-      TextButton(onPressed: _resetToDefault, child: const Text('기본 배치로 되돌리기')),
-      FilledButton.icon(
+        AdminToolButton(icon: Icons.dashboard_customize_outlined, label: '예시 배치 고르기', onPressed: _pickPreset),
+        AdminToolButton(icon: Icons.restart_alt_rounded, label: '기본 배치로 되돌리기', onPressed: _resetToDefault),
+      ]),
+      AdminPrimaryButton(
+        icon: Icons.save_outlined,
+        label: _saving ? '저장 중…' : '저장하고 매장에 적용',
+        color: _accent,
         onPressed: (_saving || errors.isNotEmpty || !_dirty) ? null : _save,
-        icon: _saving
-            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-            : const Icon(Icons.save_outlined),
-        label: const Text('저장하고 매장에 적용', style: TextStyle(fontWeight: FontWeight.bold)),
-        style: FilledButton.styleFrom(backgroundColor: _accent, minimumSize: const Size(0, 46)),
       ),
     ];
   }

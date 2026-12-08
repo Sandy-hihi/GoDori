@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/stock_live_service.dart';
 import 'package:boardpad/services/stock_service.dart';
+import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:boardpad/widgets/stock_board.dart';
 
 /// 239차 매장용 패드(방 0) [재고] 탭 — 위: [재고 | 유통기한 n] 고르기 + [재고 부족 신고]
@@ -93,10 +95,11 @@ class ExpiryBoard extends StatelessWidget {
           child: Text('업무에서 소분하며 적은 유통기한이 여기에 모여요. 다 쓰거나 버리면 눌러 주세요.',
               style: TextStyle(color: Colors.black54)),
         ),
-        OutlinedButton.icon(
+        const SizedBox(width: 12),
+        AdminPrimaryButton(
+          icon: Icons.add,
+          label: '유통기한 추가',
           onPressed: () => showDialog<void>(context: context, builder: (_) => _ExpiryAddDialog(by: by)),
-          icon: const Icon(Icons.add),
-          label: const Text('유통기한 추가'),
         ),
       ]),
       const SizedBox(height: 10),
@@ -199,42 +202,48 @@ class _ExpiryAddDialogState extends State<_ExpiryAddDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      scrollable: true, // 257차: 휴대폰에서 키보드가 떠도 칸이 가려지지 않게
-      title: const Text('유통기한 추가', style: TextStyle(fontWeight: FontWeight.bold)),
-      content: SizedBox(
-        width: 420,
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          TextField(controller: _name, maxLength: 40, decoration: const InputDecoration(labelText: '품목', border: OutlineInputBorder())),
-          TextField(controller: _qty, maxLength: 20, decoration: const InputDecoration(labelText: '개수 (선택)', hintText: '예: 2병', border: OutlineInputBorder())),
-          OutlinedButton.icon(
-            style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-            onPressed: () async {
-              final now = DateTime.now();
-              final d = await showDatePicker(
-                context: context,
-                firstDate: now.subtract(const Duration(days: 30)),
-                lastDate: now.add(const Duration(days: 730)),
-                initialDate: _date ?? now.add(const Duration(days: 3)),
-                helpText: '유통기한',
-              );
-              if (d != null) setState(() => _date = d);
-            },
-            icon: const Icon(Icons.event),
-            label: Text(_date == null ? '유통기한 고르기' : '유통기한 ${_date!.month}/${_date!.day}'),
+    return ToolDialogShell(
+      icon: Icons.event_available_outlined,
+      title: '유통기한 추가',
+      subtitle: '소분한 품목의 유통기한을 적어 두면 여기에 모여요.',
+      width: 440,
+      children: [
+        const ToolFieldLabel('품목'),
+        TextField(controller: _name, maxLength: 40, decoration: toolInput(hint: '예: 우유 소분').copyWith(counterText: '')),
+        const SizedBox(height: 14),
+        const ToolFieldLabel('개수 (선택)'),
+        TextField(controller: _qty, maxLength: 20, decoration: toolInput(hint: '예: 2병').copyWith(counterText: '')),
+        const SizedBox(height: 14),
+        const ToolFieldLabel('유통기한'),
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(48),
+            foregroundColor: _date == null ? kAdminMuted : _navy,
+            side: const BorderSide(color: kAdminBorder),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
-          const SizedBox(height: 12),
-          TextField(controller: _who, maxLength: 20, decoration: const InputDecoration(labelText: '한 사람 (선택)', border: OutlineInputBorder())),
-          if (_error != null) Text(_error!, style: const TextStyle(color: _red)),
-        ]),
-      ),
-      actions: [
-        TextButton(onPressed: _busy ? null : () => Navigator.pop(context), child: const Text('닫기')),
-        FilledButton(
-          onPressed: _busy ? null : _save,
-          style: FilledButton.styleFrom(backgroundColor: _navy),
-          child: const Text('추가'),
+          onPressed: () async {
+            final now = DateTime.now();
+            final d = await showDatePicker(
+              context: context,
+              firstDate: now.subtract(const Duration(days: 30)),
+              lastDate: now.add(const Duration(days: 730)),
+              initialDate: _date ?? now.add(const Duration(days: 3)),
+              helpText: '유통기한',
+            );
+            if (d != null) setState(() => _date = d);
+          },
+          icon: const Icon(Icons.event),
+          label: Text(_date == null ? '날짜 고르기' : '${_date!.year}.${_date!.month}.${_date!.day}', style: const TextStyle(fontWeight: FontWeight.w700)),
         ),
+        const SizedBox(height: 14),
+        const ToolFieldLabel('한 사람 (선택)'),
+        TextField(controller: _who, maxLength: 20, decoration: toolInput().copyWith(counterText: '')),
+        if (_error != null) ToolNotice(text: _error!, kind: ToolNoticeKind.danger),
+      ],
+      actions: [
+        ToolDialogButton(label: '닫기', onPressed: _busy ? null : () => Navigator.pop(context)),
+        ToolDialogButton(label: _busy ? '저장 중…' : '추가', primary: true, onPressed: _busy ? null : _save),
       ],
     );
   }

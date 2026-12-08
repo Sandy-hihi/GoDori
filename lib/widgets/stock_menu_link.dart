@@ -6,6 +6,7 @@ import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:boardpad/widgets/stock_order_undo.dart';
 
 /// 292차: 관리자 웹 '재고관리 > 메뉴 연결' — 패드 주문이 들어오면 연결된 재고를 서버가 자동으로 뺌
@@ -173,60 +174,58 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
       builder: (ctx) => StatefulBuilder(builder: (ctx, setP) {
         final shown = choices.where((it) => matchItem(it.name, query) || matchItem(it.categoryLabel, query)).toList();
         final groups = groupStockItems(shown);
-        return AlertDialog(
-          title: Text(title),
-          content: SizedBox(
-            width: 480,
-            height: 520,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              TextField(
-                autofocus: true,
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search),
-                  hintText: '이름·카테고리 검색 (초성도 돼요: ㅋㅋㄹ)',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-                onChanged: (v) => setP(() => query = v),
-                onSubmitted: (_) {
-                  if (shown.length == 1) Navigator.pop(ctx, shown.first.id);
-                },
-              ),
-              const SizedBox(height: 8),
-              Expanded(
-                child: shown.isEmpty
-                    ? const Center(child: Text('찾는 재고가 없어요.', style: TextStyle(color: Colors.black54)))
-                    : ListView(children: [
-                        for (final g in groups) ...[
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(4, 12, 4, 4),
-                            child: Row(children: [
-                              const Icon(Icons.folder_outlined, size: 16, color: kAdminAccent),
-                              const SizedBox(width: 6),
-                              Text(g.key, style: const TextStyle(fontWeight: FontWeight.w800, color: kAdminAccent)),
-                              const SizedBox(width: 6),
-                              Text('${g.value.length}', style: const TextStyle(color: Colors.black45, fontSize: 12)),
-                            ]),
+        return ToolDialogShell(
+          icon: Icons.search_rounded,
+          title: title,
+          subtitle: '이름이나 카테고리로 찾아 눌러 고르세요.',
+          width: 500,
+          fixedHeight: 600,
+          scrollBody: false,
+          children: [
+            TextField(
+              autofocus: true,
+              decoration: toolInput(hint: '이름·카테고리 검색 (초성도 돼요: ㅋㅋㄹ)').copyWith(prefixIcon: const Icon(Icons.search)),
+              onChanged: (v) => setP(() => query = v),
+              onSubmitted: (_) {
+                if (shown.length == 1) Navigator.pop(ctx, shown.first.id);
+              },
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: shown.isEmpty
+                  ? const Center(child: Text('찾는 재고가 없어요.', style: TextStyle(color: kAdminMuted)))
+                  : ListView(children: [
+                      for (final g in groups) ...[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(4, 12, 4, 4),
+                          child: Row(children: [
+                            const Icon(Icons.folder_outlined, size: 16, color: kAdminAccent),
+                            const SizedBox(width: 6),
+                            Text(g.key, style: const TextStyle(fontWeight: FontWeight.w800, color: kAdminAccent)),
+                            const SizedBox(width: 6),
+                            Text('${g.value.length}', style: const TextStyle(color: kAdminMuted, fontSize: 12)),
+                          ]),
+                        ),
+                        for (final it in g.value)
+                          ListTile(
+                            dense: true,
+                            selected: it.id == current,
+                            selectedTileColor: kAdminAccentSoft,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            title: Text(it.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                            subtitle: Text([
+                              '단위 ${it.unit}',
+                              if (it.qty != null) '지금 ${stockNum(it.qty)}${it.unit}',
+                              if (!it.active) '숨김',
+                            ].join(' · ')),
+                            trailing: it.id == current ? const Icon(Icons.check, color: kAdminAccent) : null,
+                            onTap: () => Navigator.pop(ctx, it.id),
                           ),
-                          for (final it in g.value)
-                            ListTile(
-                              dense: true,
-                              selected: it.id == current,
-                              title: Text(it.name),
-                              subtitle: Text([
-                                '단위 ${it.unit}',
-                                if (it.qty != null) '지금 ${stockNum(it.qty)}${it.unit}',
-                                if (!it.active) '숨김',
-                              ].join(' · ')),
-                              trailing: it.id == current ? const Icon(Icons.check, color: kAdminAccent) : null,
-                              onTap: () => Navigator.pop(ctx, it.id),
-                            ),
-                        ],
-                      ]),
-              ),
-            ]),
-          ),
-          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소'))],
+                      ],
+                    ]),
+            ),
+          ],
+          actions: [ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx))],
         );
       }),
     );
@@ -237,14 +236,9 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
     final it = _item(itemId);
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(4),
+      borderRadius: BorderRadius.circular(12),
       child: InputDecorator(
-        decoration: InputDecoration(
-          labelText: label,
-          border: const OutlineInputBorder(),
-          isDense: true,
-          suffixIcon: const Icon(Icons.search, size: 20),
-        ),
+        decoration: toolInput(label: label).copyWith(suffixIcon: const Icon(Icons.search, size: 20)),
         child: Text(
           it == null ? '눌러서 고르기' : '${it.name} (${it.unit})',
           overflow: TextOverflow.ellipsis,
@@ -270,28 +264,42 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) => AlertDialog(
-          title: Text('추천대로 연결 (${pairs.length}개)'),
-          content: SizedBox(
-            width: 520,
-            height: 420,
-            child: ListView(children: [
-              const Text('메뉴 1개를 팔면 재고 1개를 빼요. 맞는 것만 남기고 [연결]을 누르세요. 개수·옵션 조건은 나중에 메뉴마다 고칠 수 있어요.',
-                  style: TextStyle(color: Colors.black54, height: 1.4)),
-              const SizedBox(height: 8),
-              for (var i = 0; i < pairs.length; i++)
-                CheckboxListTile(
-                  dense: true,
-                  value: picked.contains(i),
-                  onChanged: (v) => setD(() => v == true ? picked.add(i) : picked.remove(i)),
-                  title: Text('${pairs[i].$1.name}  →  ${pairs[i].$2.name}'),
-                  subtitle: Text('${pairs[i].$1.category} · 재고 ${pairs[i].$2.categoryLabel}'),
-                ),
-            ]),
-          ),
+        builder: (ctx, setD) => ToolDialogShell(
+          icon: Icons.auto_awesome_outlined,
+          title: '추천대로 연결 (${pairs.length}개)',
+          subtitle: '이름이 비슷한 메뉴와 재고를 짝지어 봤어요.',
+          width: 560,
+          fixedHeight: 560,
+          scrollBody: false,
+          children: [
+            const ToolNotice(text: '메뉴 1개를 팔면 재고 1개를 빼요. 맞는 것만 남기고 [연결]을 누르세요. 개수·옵션 조건은 나중에 메뉴마다 고칠 수 있어요.'),
+            const SizedBox(height: 8),
+            Expanded(
+              child: ListView(children: [
+                for (var i = 0; i < pairs.length; i++)
+                  CheckboxListTile(
+                    dense: true,
+                    activeColor: kAdminAccent,
+                    value: picked.contains(i),
+                    onChanged: (v) => setD(() => v == true ? picked.add(i) : picked.remove(i)),
+                    title: Text('${pairs[i].$1.name}  →  ${pairs[i].$2.name}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Text('${pairs[i].$1.category} · 재고 ${pairs[i].$2.categoryLabel}'),
+                  ),
+              ]),
+            ),
+          ],
+          leftActions: [
+            ToolDialogButton(label: picked.length == pairs.length ? '모두 해제' : '모두 선택', onPressed: () => setD(() {
+              if (picked.length == pairs.length) {
+                picked.clear();
+              } else {
+                picked.addAll([for (var i = 0; i < pairs.length; i++) i]);
+              }
+            })),
+          ],
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-            FilledButton(onPressed: picked.isEmpty ? null : () => Navigator.pop(ctx, true), child: Text('${picked.length}개 연결')),
+            ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
+            ToolDialogButton(label: '${picked.length}개 연결', primary: true, onPressed: picked.isEmpty ? null : () => Navigator.pop(ctx, true)),
           ],
         ),
       ),
@@ -342,12 +350,14 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) => AlertDialog(
-          title: const Text('재고로 연결'),
-          content: SizedBox(
-            width: 560,
-            height: 480,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        builder: (ctx, setD) => ToolDialogShell(
+          icon: Icons.link_rounded,
+          title: '재고로 연결',
+          subtitle: '재고 하나를 쓰는 메뉴를 한꺼번에 골라 연결해요.',
+          width: 580,
+          fixedHeight: 600,
+          scrollBody: false,
+          children: [
               Row(children: [
                 Expanded(
                   child: _itemField(
@@ -370,13 +380,12 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
                   child: TextField(
                     controller: qty,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: '메뉴 1개당', border: OutlineInputBorder(), isDense: true),
+                    decoration: toolInput(label: '메뉴 1개당'),
                   ),
                 ),
               ]),
               const SizedBox(height: 8),
-              const Text('이 재고를 쓰는 메뉴를 고르세요. 카테고리 이름을 누르면 그 카테고리 전부. 이미 연결된 메뉴는 빼고 더해요.',
-                  style: TextStyle(color: Colors.black54, fontSize: 12.5)),
+              const ToolNotice(text: '이 재고를 쓰는 메뉴를 고르세요. 카테고리 이름을 누르면 그 카테고리 전부. 이미 연결된 메뉴는 빼고 더해요.'),
               Expanded(
                 child: ListView(children: [
                   for (final e in cats.entries) ...[
@@ -403,11 +412,10 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
                   ],
                 ]),
               ),
-            ]),
-          ),
+          ],
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('연결')),
+            ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
+            ToolDialogButton(label: '연결', primary: true, onPressed: () => Navigator.pop(ctx, true)),
           ],
         ),
       ),
@@ -474,14 +482,14 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
     final result = await showDialog<String>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
-        return AlertDialog(
-          title: Text('${m.name} — 재고 연결'),
-          content: SizedBox(
-            width: 640,
-            child: SingleChildScrollView(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
-                const Text('이 메뉴를 1개 팔 때 뺄 재고예요. 옵션 조건을 고르면 손님이 그 선택지를 골랐을 때만 빼요(예: 샷 추가 → 원두).',
-                    style: TextStyle(color: Colors.black54, height: 1.4)),
+        return ToolDialogShell(
+          icon: Icons.link_rounded,
+          title: '${m.name} — 재고 연결',
+          subtitle: '이 메뉴를 1개 팔 때 뺄 재고예요.',
+          width: 680,
+          fixedHeight: 580,
+          children: [
+                const ToolNotice(text: '옵션 조건을 고르면 손님이 그 선택지를 골랐을 때만 빼요 (예: 샷 추가 → 원두).'),
                 const SizedBox(height: 12),
                 for (var i = 0; i < rows.length; i++)
                   Padding(
@@ -504,7 +512,7 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
                         child: TextField(
                           controller: rows[i].qty,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: const InputDecoration(labelText: '개수', border: OutlineInputBorder(), isDense: true),
+                          decoration: toolInput(label: '개수'),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -514,7 +522,7 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
                           key: ValueKey('when-$i-${rows[i].when}-${rows.length}-$gen'),
                           initialValue: rows[i].when == '' || m.choices.any((c) => '${c.group}|${c.name}' == rows[i].when) ? rows[i].when : '',
                           isExpanded: true,
-                          decoration: const InputDecoration(labelText: '조건', border: OutlineInputBorder(), isDense: true),
+                          decoration: toolInput(label: '조건'),
                           items: [
                             const DropdownMenuItem(value: '', child: Text('항상')),
                             for (final c in m.choices)
@@ -534,12 +542,14 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
                       ),
                     ]),
                   ),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.add),
-                    label: const Text('재고 더하기'),
-                    onPressed: active.isEmpty ? null : () => setD(() => rows.add((item: active.first.id, qty: TextEditingController(text: '1'), when: ''))),
-                  ),
+                Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  AdminToolGroup(children: [
+                    AdminToolButton(
+                      icon: Icons.add,
+                      label: '재고 더하기',
+                      onPressed: active.isEmpty ? null : () => setD(() => rows.add((item: active.first.id, qty: TextEditingController(text: '1'), when: ''))),
+                    ),
+                  ]),
                   if (others.isNotEmpty)
                     PopupMenuButton<_Menu>(
                       tooltip: '다른 메뉴 연결 복사',
@@ -563,24 +573,29 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
                           ]);
                       }),
                       itemBuilder: (_) => [for (final o in others) PopupMenuItem(value: o, child: Text('${o.name}  (${o.stockUse!.map(_useText).join(', ')})'))],
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.copy, size: 18), SizedBox(width: 6), Text('다른 메뉴 연결 복사')]),
+                      child: Container(
+                        height: 46,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: kAdminBorder)),
+                        child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.copy, size: 18, color: kAdminAccent),
+                          SizedBox(width: 6),
+                          Text('다른 메뉴 연결 복사', style: TextStyle(fontWeight: FontWeight.w700, color: kAdminAccent)),
+                        ]),
                       ),
                     ),
                 ]),
-                if (error != null) ...[
-                  const SizedBox(height: 8),
-                  Text(error!, style: const TextStyle(color: Colors.red)),
-                ],
-              ]),
-            ),
-          ),
+                if (error != null) ToolNotice(text: error!, kind: ToolNoticeKind.danger),
+          ],
+          leftActions: [
+            ToolDialogButton(label: '재고 안 씀', onPressed: () => Navigator.pop(ctx, 'none')),
+            if (m.stockUse != null) ToolDialogButton(label: '연결 지우기', onPressed: () => Navigator.pop(ctx, 'reset')),
+          ],
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, 'none'), child: const Text('재고 안 씀')),
-            if (m.stockUse != null) TextButton(onPressed: () => Navigator.pop(ctx, 'reset'), child: const Text('연결 지우기')),
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
-            FilledButton(
+            ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx)),
+            ToolDialogButton(
+              label: '저장',
+              primary: true,
               onPressed: () {
                 for (final r in rows) {
                   final q = num.tryParse(r.qty.text.trim());
@@ -591,7 +606,6 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
                 }
                 Navigator.pop(ctx, 'save');
               },
-              child: const Text('저장'),
             ),
           ],
         );
@@ -655,12 +669,22 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
         ),
       ),
       const SizedBox(height: 12),
-      Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-        for (final f in [('todo', '아직 연결 안 함 $todo'), ('linked', '연결됨 $linked'), ('none', '재고 안 씀 $none'), ('all', '전체 ${menus.length}')])
-          ChoiceChip(label: Text(f.$2), selected: _filter == f.$1, onSelected: (_) => setState(() => _filter = f.$1)),
-        const SizedBox(width: 8),
-        OutlinedButton.icon(icon: const Icon(Icons.auto_fix_high), label: const Text('추천대로 연결'), onPressed: todo == 0 ? null : _suggestAll),
-        OutlinedButton.icon(icon: const Icon(Icons.link), label: const Text('재고로 연결'), onPressed: _linkByItem),
+      Wrap(spacing: 12, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        ToolSegment<String>(
+          compact: true,
+          value: _filter,
+          onChanged: (v) => setState(() => _filter = v),
+          options: [
+            ('todo', '아직 연결 안 함 $todo', null),
+            ('linked', '연결됨 $linked', null),
+            ('none', '재고 안 씀 $none', null),
+            ('all', '전체 ${menus.length}', null),
+          ],
+        ),
+        AdminToolGroup(children: [
+          AdminToolButton(icon: Icons.auto_fix_high, label: '추천대로 연결', onPressed: todo == 0 ? null : _suggestAll),
+          AdminToolButton(icon: Icons.link, label: '재고로 연결', onPressed: _linkByItem),
+        ]),
       ]),
       const SizedBox(height: 12),
       AdminPanel(
@@ -679,7 +703,7 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
                         ? '${m.category} · 재고 안 씀'
                         : '${m.category} · ${m.stockUse!.map((u) => _useText(u, m)).join(', ')}',
               ),
-              trailing: TextButton.icon(icon: const Icon(Icons.edit_outlined, size: 18), label: Text(m.stockUse == null ? '연결' : '고치기'), onPressed: () => _edit(m)),
+              trailing: AdminToolGroup(children: [AdminToolButton(icon: Icons.edit_outlined, label: m.stockUse == null ? '연결' : '고치기', onPressed: () => _edit(m))]),
             ),
         ]),
       ),

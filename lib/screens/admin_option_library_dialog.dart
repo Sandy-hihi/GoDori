@@ -4,6 +4,8 @@ import 'package:boardpad/services/option_library.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/translate_sync.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
+import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 /// 관리자 웹 메뉴 관리 [옵션 관리] 창 (106차)
 ///   왼쪽: 옵션 그룹 목록(↑↓ = 손님 패드에 나오는 순서) · 새 그룹 · 지금 메뉴 옵션 가져오기
@@ -149,10 +151,20 @@ class _OptionLibraryDialogState extends State<OptionLibraryDialog> {
     if (ok == true && mounted) Navigator.pop(context);
   }
 
-  void _move(int i, int d) => setState(() {
-        final g = _groups.removeAt(i);
-        _groups.insert(i + d, g);
-        if (_sel == i) _sel = i + d;
+  // 301차: 끌어서 순서 바꾸기 — 고른 그룹은 옮긴 뒤에도 그대로 선택돼 있음 (저장은 [저장]을 눌러야)
+  void _reorderGroups(int oldIndex, int newIndex) => setState(() {
+        if (newIndex > oldIndex) newIndex -= 1;
+        if (newIndex == oldIndex) return;
+        final selected = _cur;
+        final g = _groups.removeAt(oldIndex);
+        _groups.insert(newIndex, g);
+        if (selected != null) _sel = _groups.indexOf(selected);
+      });
+
+  void _reorderChoices(OptionLibGroup g, int oldIndex, int newIndex) => setState(() {
+        if (newIndex > oldIndex) newIndex -= 1;
+        if (newIndex == oldIndex) return;
+        g.options.insert(newIndex, g.options.removeAt(oldIndex));
       });
 
   void _addGroup() => setState(() {
@@ -371,56 +383,78 @@ class _OptionLibraryDialogState extends State<OptionLibraryDialog> {
   Widget _leftPane() {
     return Container(
       width: 270,
-      decoration: const BoxDecoration(border: Border(right: BorderSide(color: Color(0xFFE5E7EB)))),
+      decoration: const BoxDecoration(color: Colors.white, border: Border(right: BorderSide(color: kAdminBorder))),
       child: Column(children: [
+        if (_groups.length > 1)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Text('⋮⋮ 손잡이를 잡고 끌어서 손님 패드에 나오는 순서를 바꿔요', style: TextStyle(fontSize: 12, color: kAdminMuted, height: 1.4)),
+          ),
         Expanded(
           child: _groups.isEmpty
               ? const Padding(
                   padding: EdgeInsets.all(20),
                   child: Text('아직 옵션 그룹이 없어요.\n아래에서 새로 만들거나 지금 메뉴 옵션을 가져오세요.',
-                      style: TextStyle(color: Colors.black45, height: 1.5)),
+                      style: TextStyle(color: kAdminMuted, height: 1.5)),
                 )
-              : ListView.builder(
+              : ReorderableListView.builder(
+                  buildDefaultDragHandles: false,
+                  padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
                   itemCount: _groups.length,
+                  onReorder: _reorderGroups,
+                  proxyDecorator: (child, index, animation) => Material(
+                    color: Colors.transparent,
+                    elevation: 6,
+                    shadowColor: Colors.black38,
+                    borderRadius: BorderRadius.circular(12),
+                    child: child,
+                  ),
                   itemBuilder: (_, i) {
                     final g = _groups[i];
                     final on = i == _sel;
-                    return Material(
-                      color: on ? const Color(0xFFEAF0F7) : Colors.transparent,
-                      child: InkWell(
-                        onTap: () => setState(() => _sel = i),
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 8, 4, 8),
-                          child: Row(children: [
-                            Expanded(
-                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                Text(
-                                  '${g.name.trim().isEmpty ? '(이름 없음)' : g.name.trim()}${g.isRequired ? ' *' : ''}',
-                                  style: TextStyle(fontWeight: FontWeight.bold, color: on ? kAdminAccent : Colors.black87),
-                                  overflow: TextOverflow.ellipsis,
+                    return Padding(
+                      key: ValueKey(g.id),
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Material(
+                        color: on ? kAdminAccentSoft : const Color(0xFFF8F9FB),
+                        borderRadius: BorderRadius.circular(12),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(12),
+                          onTap: () => setState(() => _sel = i),
+                          child: Container(
+                            padding: const EdgeInsets.fromLTRB(2, 8, 10, 8),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: on ? kAdminAccent : kAdminBorder),
+                            ),
+                            child: Row(children: [
+                              ReorderableDragStartListener(
+                                index: i,
+                                child: const MouseRegion(
+                                  cursor: SystemMouseCursors.grab,
+                                  child: Padding(
+                                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                                    child: Icon(Icons.drag_indicator_rounded, size: 20, color: kAdminMuted),
+                                  ),
                                 ),
-                                Text(
-                                  '선택지 ${g.options.length}개 · 메뉴 ${_appliedMenus(g).length}개'
-                                  '${g.options.any((o) => o.soldOut) ? ' · 품절 있음' : ''}',
-                                  style: const TextStyle(fontSize: 12, color: Colors.black45),
-                                ),
-                              ]),
-                            ),
-                            IconButton(
-                              tooltip: '위로',
-                              visualDensity: VisualDensity.compact,
-                              icon: const Icon(Icons.arrow_upward, size: 18),
-                              color: kAdminAccent,
-                              onPressed: i == 0 ? null : () => _move(i, -1),
-                            ),
-                            IconButton(
-                              tooltip: '아래로',
-                              visualDensity: VisualDensity.compact,
-                              icon: const Icon(Icons.arrow_downward, size: 18),
-                              color: kAdminAccent,
-                              onPressed: i == _groups.length - 1 ? null : () => _move(i, 1),
-                            ),
-                          ]),
+                              ),
+                              Expanded(
+                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                  Text(
+                                    '${g.name.trim().isEmpty ? '(이름 없음)' : g.name.trim()}${g.isRequired ? ' *' : ''}',
+                                    style: TextStyle(fontWeight: FontWeight.w800, color: on ? kAdminAccent : Colors.black87),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '선택지 ${g.options.length}개 · 메뉴 ${_appliedMenus(g).length}개'
+                                    '${g.options.any((o) => o.soldOut) ? ' · 품절 있음' : ''}',
+                                    style: const TextStyle(fontSize: 12, color: kAdminMuted),
+                                  ),
+                                ]),
+                              ),
+                            ]),
+                          ),
                         ),
                       ),
                     );
@@ -431,10 +465,15 @@ class _OptionLibraryDialogState extends State<OptionLibraryDialog> {
         Padding(
           padding: const EdgeInsets.all(12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            OutlinedButton.icon(
+            FilledButton.icon(
               onPressed: _saving ? null : _addGroup,
               icon: const Icon(Icons.add, size: 18),
-              label: const Text('새 옵션 그룹'),
+              label: const Text('새 옵션 그룹', style: TextStyle(fontWeight: FontWeight.w800)),
+              style: FilledButton.styleFrom(
+                backgroundColor: kAdminAccent,
+                minimumSize: const Size(0, 44),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
             ),
             const SizedBox(height: 8),
             TextButton.icon(
@@ -454,6 +493,13 @@ class _OptionLibraryDialogState extends State<OptionLibraryDialog> {
       key: ValueKey(o.uid),
       padding: const EdgeInsets.only(bottom: 6),
       child: Row(children: [
+        ReorderableDragStartListener(
+          index: i,
+          child: const MouseRegion(
+            cursor: SystemMouseCursors.grab,
+            child: Padding(padding: EdgeInsets.only(right: 8), child: Icon(Icons.drag_indicator_rounded, size: 20, color: kAdminMuted)),
+          ),
+        ),
         Expanded(
           flex: 3,
           child: TextFormField(
@@ -511,20 +557,6 @@ class _OptionLibraryDialogState extends State<OptionLibraryDialog> {
           value: o.soldOut,
           activeThumbColor: Colors.red,
           onChanged: (v) => setState(() => o.soldOut = v),
-        ),
-        IconButton(
-          tooltip: '위로',
-          visualDensity: VisualDensity.compact,
-          icon: const Icon(Icons.arrow_upward, size: 18),
-          color: kAdminAccent,
-          onPressed: i == 0 ? null : () => setState(() => g.options.insert(i - 1, g.options.removeAt(i))),
-        ),
-        IconButton(
-          tooltip: '아래로',
-          visualDensity: VisualDensity.compact,
-          icon: const Icon(Icons.arrow_downward, size: 18),
-          color: kAdminAccent,
-          onPressed: i == g.options.length - 1 ? null : () => setState(() => g.options.insert(i + 1, g.options.removeAt(i))),
         ),
         IconButton(
           tooltip: '지우기',
@@ -590,8 +622,16 @@ class _OptionLibraryDialogState extends State<OptionLibraryDialog> {
           ]),
         ]),
         _section('선택지',
-            "'기본'을 켜면 손님 패드에서 처음부터 골라져 있어요(필수인데 기본이 없으면 첫 선택지). 품절을 켜면 흐리게 보이고 고를 수 없어요. ↑↓ 순서대로 보여요."),
-        for (var i = 0; i < g.options.length; i++) _choiceRow(g, i),
+            "'기본'을 켜면 손님 패드에서 처음부터 골라져 있어요(필수인데 기본이 없으면 첫 선택지). 품절을 켜면 흐리게 보이고 고를 수 없어요. ⋮⋮ 손잡이를 끌어 순서를 바꿔요. 위에 있는 것부터 보여요."),
+        ReorderableListView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          buildDefaultDragHandles: false,
+          itemCount: g.options.length,
+          onReorder: (o, n) => _reorderChoices(g, o, n),
+          proxyDecorator: (child, index, animation) => Material(color: Colors.white, elevation: 4, borderRadius: BorderRadius.circular(8), child: child),
+          itemBuilder: (_, i) => _choiceRow(g, i),
+        ),
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
@@ -667,19 +707,30 @@ class _OptionLibraryDialogState extends State<OptionLibraryDialog> {
     final g = _cur;
     return Dialog(
       backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      clipBehavior: Clip.antiAlias,
       insetPadding: const EdgeInsets.all(24),
       child: SizedBox(
         width: size.width < 1080 ? size.width - 48 : 1032,
         height: size.height * 0.86,
         child: Column(children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(24, 20, 12, 12),
+            padding: const EdgeInsets.fromLTRB(24, 20, 12, 14),
             child: Row(children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(color: kAdminAccent, borderRadius: BorderRadius.circular(12)),
+                child: const Icon(Icons.tune_rounded, color: Colors.white, size: 22),
+              ),
+              const SizedBox(width: 14),
               const Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('옵션 관리', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                  Text('옵션 관리', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                  SizedBox(height: 2),
                   Text('옵션을 한 번 만들어 두고 카테고리나 메뉴에 붙여요. 여기서 고치면 붙은 메뉴 전부에 반영돼요.',
-                      style: TextStyle(color: Colors.black54, fontSize: 13)),
+                      style: TextStyle(color: kAdminMuted, fontSize: 13)),
                 ]),
               ),
               IconButton(onPressed: _saving ? null : _close, icon: const Icon(Icons.close)),
@@ -707,10 +758,7 @@ class _OptionLibraryDialogState extends State<OptionLibraryDialog> {
               Expanded(
                 child: Text(_dirty ? '저장하지 않은 변경이 있어요.' : '', style: const TextStyle(color: Colors.orange, fontSize: 13)),
               ),
-              TextButton(
-                onPressed: _saving ? null : _close,
-                child: const Text('닫기', style: TextStyle(color: Colors.grey, fontSize: 16)),
-              ),
+              ToolDialogButton(label: '닫기', onPressed: _saving ? null : _close),
               const SizedBox(width: 8),
               // 처리 중엔 글자는 그대로, 버튼만 흐리게 (100차)
               FilledButton(
@@ -719,9 +767,11 @@ class _OptionLibraryDialogState extends State<OptionLibraryDialog> {
                   backgroundColor: kAdminAccent,
                   disabledBackgroundColor: kAdminAccent.withValues(alpha: 0.35),
                   disabledForegroundColor: Colors.white70,
-                  padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 16),
+                  minimumSize: const Size(0, 46),
+                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 ),
-                child: const Text('저장', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                child: Text(_saving ? '저장하는 중…' : '저장', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
               ),
             ]),
           ),
