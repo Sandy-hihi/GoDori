@@ -49,6 +49,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
   final _flowKey = GlobalKey();
   final _featuresKey = GlobalKey();
   final _phoneKey = GlobalKey();
+  final _hoursKey = GlobalKey(); // 296차: 영업 시간
   final _deviceKey = GlobalKey(); // 142차
   final _companionKey = GlobalKey(); // 189차: 게임 진행 도구
   final _loginKey = GlobalKey();
@@ -58,6 +59,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
   late final Stream<StoreFeatures> _featureStream = StoreFeaturesService.watch();
   late final Stream<StoreFeatures> _helpFeatureStream = StoreFeaturesService.watch(); // 도움말 칸용(구독 따로)
   late final Stream<String> _phoneStream = StoreInfoService.watchPhone(); // 120차: 요약 칸용
+  late final Stream<Map<String, dynamic>?> _hoursStream = StoreInfoService.watchHours(); // 296차: 요약 칸용
   late final Stream<bool> _deviceStream = PadDeviceService.watchAutoLaunch(); // 142차: 요약 칸용
   late final Stream<StoreFeatures> _parkingFeatureStream = StoreFeaturesService.watch(); // 270차: 주차 칸 수 카드(허용된 매장만)
   late final List<_Section> _sections = [
@@ -66,6 +68,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
     _Section('flow', _flowKey, Icons.room_service_outlined, '음식 수령 방식'),
     _Section('features', _featuresKey, Icons.tune, '기능 사용'),
     _Section('phone', _phoneKey, Icons.call_outlined, '매장 전화번호'),
+    _Section('hours', _hoursKey, Icons.schedule_outlined, '영업 시간'), // 296차
     _Section('device', _deviceKey, Icons.tablet_mac_outlined, '태블릿 자동 실행'),
     _Section('companion', _companionKey, Icons.theater_comedy_outlined, '게임 진행 도구'),
     _Section('login', _loginKey, Icons.lock_outline, '로그인'),
@@ -283,7 +286,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
           ),
           _PhoneCard(key: _phoneKey), // 120차: 손님 패드에 보이는 매장 전화번호
           const SizedBox(height: 24),
-          const _HoursCard(), // 292차: 영업 시간 (홈 위젯 · 인기 순위 예약 작업 · 포스 플러그인 확인 간격)
+          _HoursCard(key: _hoursKey), // 292차: 영업 시간 (홈 위젯 · 인기 순위 예약 작업 · 포스 플러그인 확인 간격)
           const SizedBox(height: 24),
           _PadDeviceCard(key: _deviceKey), // 142차: 태블릿이 켜지면 고도리 자동 실행
           const SizedBox(height: 24),
@@ -448,6 +451,27 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
               Text(!snap.hasData ? '…' : (snap.data!.isEmpty ? '없음' : snap.data!),
                   style: snap.hasData && snap.data!.isEmpty ? const TextStyle(color: Colors.black45) : _valueStyle),
             ),
+          ),
+          // 296차: 영업 시간 — '13:00 – 02:00 · 월 휴무' / 없음
+          StreamBuilder<Map<String, dynamic>?>(
+            stream: _hoursStream,
+            builder: (context, snap) {
+              final h = snap.data == null ? null : StoreHours.fromOptions(snap.data!);
+              final has = h?.hasHours ?? false;
+              String text;
+              if (!snap.hasData && snap.connectionState == ConnectionState.waiting) {
+                text = '…';
+              } else if (h == null || !h.hasHours) {
+                text = '없음';
+              } else {
+                text = [
+                  h.rangeText,
+                  if (h.closedDays.isNotEmpty) '${h.closedDays.map((d) => StoreHours.dayShort[d - 1]).join('·')} 휴무',
+                ].join(' · ');
+              }
+              return _summaryRow(_sec('hours'), '영업 시간',
+                  Text(text, style: has ? _valueStyle : const TextStyle(color: Colors.black45)));
+            },
           ),
           StreamBuilder<bool>(
             stream: _deviceStream,
@@ -1391,7 +1415,7 @@ class _Section {
 /// 서버가 영업 시간 밖엔 인기 순위 계산을 쉬고(앞뒤 1시간 여유) 포스 플러그인 확인 간격을 늘림(서버 비용).
 /// 아직 저장한 적 없으면 예전 홈 위젯 설정에 넣어 둔 값을 불러옴 → [저장]으로 옮김.
 class _HoursCard extends StatefulWidget {
-  const _HoursCard();
+  const _HoursCard({super.key});
 
   @override
   State<_HoursCard> createState() => _HoursCardState();

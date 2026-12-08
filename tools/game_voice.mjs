@@ -29,7 +29,10 @@ const APP = path.resolve(HERE, '..'); // boardpad
 const ROOT = path.resolve(APP, '..'); // boardpad-app
 const VOICE_DIR = path.join(APP, 'assets', 'voice');
 const MANIFEST = path.join(VOICE_DIR, 'manifest.json');
-const CONFIG = path.join(ROOT, '게임 진행 음성 설정.txt');
+// 294차: 대본표·설정은 boardpad-app\게임 도구 관리\게임 진행 대본 표, SRT는 게임 도구 관리\게임 진행 대본 SRT (일레븐랩스 키는 boardpad-app\비밀값 모음 — 295차)
+const TOOL_DIR = path.join(ROOT, '게임 도구 관리');
+const TABLE_DIR = path.join(TOOL_DIR, '게임 진행 대본 표');
+const CONFIG = path.join(TABLE_DIR, '게임 진행 음성 설정.txt');
 const LANGS = ['ko', 'en', 'zh', 'ja'];
 const LANG_NAMES = { ko: '한국어', en: '영어', zh: '중국어', ja: '일본어' };
 const AUDIO_EXT = ['.mp3', '.wav', '.m4a', '.ogg', '.aac'];
@@ -155,13 +158,14 @@ function status(lines, m) {
 // ── 대본표 ──
 function writeScript(lines, m, langs) {
   const made = [];
+  fs.mkdirSync(TABLE_DIR, { recursive: true }); // 294차: 폴더가 없으면 만들기
   for (const lang of langs) {
     const rows = lines.map((l, i) => ({ n: String(i + 1).padStart(3, '0'), l, st: stateOf(m, lang, l) }));
     const stName = { ok: '있음', missing: '없음', changed: '글 바뀜(다시 더빙)' };
     const csvCell = (s) => `"${String(s).replace(/"/g, '""')}"`;
     const csv = ['번호,파일 이름,게임,상태,읽을 글,화면 글'].concat(rows.map((r) =>
       [r.n, `${r.l.id}`, GROUP_NAMES[r.l.voice] || r.l.voice, stName[r.st], r.l.say[lang], r.l.text[lang]].map(csvCell).join(','))).join('\r\n');
-    const csvFile = path.join(ROOT, `게임 진행 대본표_${lang}.csv`);
+    const csvFile = path.join(TABLE_DIR, `게임 진행 대본표_${lang}.csv`);
     fs.writeFileSync(csvFile, '﻿' + csv + '\r\n', 'utf8');
     let txt = `게임 진행 대본표 (${LANG_NAMES[lang]}) — ${new Date().toLocaleString('ko-KR')}\r\n`
       + `더빙한 파일 이름은 '번호' 또는 '파일 이름'으로 해 주세요 (예: 012.mp3 또는 ${rows[0]?.l.id}.mp3).\r\n`
@@ -172,17 +176,17 @@ function writeScript(lines, m, langs) {
       const mark = r.st === 'ok' ? '      ' : r.st === 'missing' ? '[없음]' : '[바뀜]';
       txt += `${r.n} ${mark} ${r.l.say[lang]}    (${r.l.id})\r\n`;
     }
-    const txtFile = path.join(ROOT, `게임 진행 대본표_${lang}.txt`);
+    const txtFile = path.join(TABLE_DIR, `게임 진행 대본표_${lang}.txt`);
     fs.writeFileSync(txtFile, '﻿' + txt, 'utf8');
     made.push(path.basename(txtFile), path.basename(csvFile));
   }
   writeSrt(lines, langs);
-  console.log(`  만들었어요 (boardpad-app 폴더): ${made.join(', ')}`);
+  console.log(`  만들었어요 (게임 도구 관리\\게임 진행 대본 표): ${made.join(', ')}`);
   console.log('  Vrew: txt의 대사를 한 줄씩 넣어 더빙 → 줄마다 번호(또는 파일 이름)로 저장 → 3번 가져오기');
 }
 
 // ── 192차: SRT 대본 (Vrew 자막 불러오기용) ──
-const SRT_DIR = path.join(ROOT, '게임 진행 대본 SRT');
+const SRT_DIR = path.join(TOOL_DIR, '게임 진행 대본 SRT');
 const SRT_NAMES = { avalon: '아발론', cheese: '치즈도둑', race: '레디셋벳', werewolf: '늑대인간', werewords: '수수께끼', deception: '디셉션', insider: '인사이더' };
 function srtTime(ms) {
   const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60, x = ms % 1000;
@@ -265,7 +269,7 @@ function writeSrt(lines, langs) {
       '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '32k', '-shortest', `"${out}"`], { shell: true });
   }
   if (!ff) console.log('  (ffmpeg가 없어 Vrew용 빈 영상은 못 만들었어요 — 아무 긴 영상에 SRT를 넣어도 돼요)');
-  console.log(`  SRT도 만들었어요 (boardpad-app\\게임 진행 대본 SRT): ${made.length}개 — 게임 하나 = 파일 하나, 한 줄 = 대사 하나`);
+  console.log(`  SRT도 만들었어요 (게임 도구 관리\\게임 진행 대본 SRT): ${made.length}개 — 게임 하나 = 파일 하나, 한 줄 = 대사 하나`);
 }
 function parseSrt(text) {
   const cues = [];
@@ -528,7 +532,7 @@ function removeOld(dir, id) {
 // ── 일레븐랩스 ──
 function keyCandidates() {
   const desk = path.join(os.homedir(), 'Desktop', '룰 설명 영상');
-  return [path.join(ROOT, 'elevenlabs_key.txt'), path.join(desk, 'elevenlabs_key.txt'), path.join(desk, '_tools', 'elevenlabs_key.txt')];
+  return [path.join(ROOT, '비밀값 모음', 'elevenlabs_key.txt'), path.join(ROOT, 'elevenlabs_key.txt'), path.join(desk, 'elevenlabs_key.txt'), path.join(desk, '_tools', 'elevenlabs_key.txt')];
 }
 function readKey() {
   if (process.env.ELEVENLABS_API_KEY) return process.env.ELEVENLABS_API_KEY.trim();
@@ -590,7 +594,8 @@ async function eleven(lines, m, cfg) {
   }
   if ((await ask(`  ${chars.toLocaleString()}자를 써서 더빙할까요? (y/n): `)).trim().toLowerCase() !== 'y') return;
   if (asked) {
-    fs.writeFileSync(path.join(ROOT, 'elevenlabs_key.txt'), `# 일레븐랩스 API 키 (게임 진행 음성.bat이 저장 — GitHub에 안 올라감)\r\n${key}\r\n`, 'utf8');
+    fs.mkdirSync(path.join(ROOT, '비밀값 모음'), { recursive: true }); // 295차
+    fs.writeFileSync(path.join(ROOT, '비밀값 모음', 'elevenlabs_key.txt'), `# 일레븐랩스 API 키 (게임 진행 음성.bat이 저장 — GitHub에 안 올라감)\r\n${key}\r\n`, 'utf8');
   }
   let done = 0;
   const failed = [];

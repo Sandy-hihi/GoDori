@@ -151,6 +151,109 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
     return score >= 0.6 ? best : null;
   }
 
+  // ── 296차: 재고 고르기 창 — 검색(띄어쓰기·대소문자 무시, 초성 'ㅋㅋㄹ'도) + 카테고리별 목록 ──
+  static const _cho = ['ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
+  static String _initials(String s) => String.fromCharCodes(s.runes.map((r) {
+        if (r >= 0xAC00 && r <= 0xD7A3) return _cho[(r - 0xAC00) ~/ 588].codeUnitAt(0);
+        return r;
+      }));
+  static bool matchItem(String text, String query) {
+    final q = query.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+    if (q.isEmpty) return true;
+    final t = text.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+    if (t.contains(q)) return true;
+    final onlyCho = q.runes.every((r) => r >= 0x3131 && r <= 0x314E);
+    return onlyCho && _initials(t).contains(q);
+  }
+
+  Future<String?> _pickItem(List<StockItem> choices, {String? current, String title = '재고 고르기'}) {
+    var query = '';
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setP) {
+        final shown = choices.where((it) => matchItem(it.name, query) || matchItem(it.categoryLabel, query)).toList();
+        final groups = groupStockItems(shown);
+        return AlertDialog(
+          title: Text(title),
+          content: SizedBox(
+            width: 480,
+            height: 520,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              TextField(
+                autofocus: true,
+                decoration: const InputDecoration(
+                  prefixIcon: Icon(Icons.search),
+                  hintText: '이름·카테고리 검색 (초성도 돼요: ㅋㅋㄹ)',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+                onChanged: (v) => setP(() => query = v),
+                onSubmitted: (_) {
+                  if (shown.length == 1) Navigator.pop(ctx, shown.first.id);
+                },
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: shown.isEmpty
+                    ? const Center(child: Text('찾는 재고가 없어요.', style: TextStyle(color: Colors.black54)))
+                    : ListView(children: [
+                        for (final g in groups) ...[
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(4, 12, 4, 4),
+                            child: Row(children: [
+                              const Icon(Icons.folder_outlined, size: 16, color: kAdminAccent),
+                              const SizedBox(width: 6),
+                              Text(g.key, style: const TextStyle(fontWeight: FontWeight.w800, color: kAdminAccent)),
+                              const SizedBox(width: 6),
+                              Text('${g.value.length}', style: const TextStyle(color: Colors.black45, fontSize: 12)),
+                            ]),
+                          ),
+                          for (final it in g.value)
+                            ListTile(
+                              dense: true,
+                              selected: it.id == current,
+                              title: Text(it.name),
+                              subtitle: Text([
+                                '단위 ${it.unit}',
+                                if (it.qty != null) '지금 ${stockNum(it.qty)}${it.unit}',
+                                if (!it.active) '숨김',
+                              ].join(' · ')),
+                              trailing: it.id == current ? const Icon(Icons.check, color: kAdminAccent) : null,
+                              onTap: () => Navigator.pop(ctx, it.id),
+                            ),
+                        ],
+                      ]),
+              ),
+            ]),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소'))],
+        );
+      }),
+    );
+  }
+
+  // 고른 재고를 보여 주는 칸 (누르면 고르기 창)
+  Widget _itemField({required String label, required String itemId, required VoidCallback onTap}) {
+    final it = _item(itemId);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(4),
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+          isDense: true,
+          suffixIcon: const Icon(Icons.search, size: 20),
+        ),
+        child: Text(
+          it == null ? '눌러서 고르기' : '${it.name} (${it.unit})',
+          overflow: TextOverflow.ellipsis,
+          style: it == null ? const TextStyle(color: Colors.black45) : null,
+        ),
+      ),
+    );
+  }
+
   // ── [추천대로 연결] — 아직 연결 안 한 메뉴 중 이름이 비슷한 재고가 있는 것 ──
   Future<void> _suggestAll() async {
     final menus = _menus ?? const <_Menu>[];
@@ -247,15 +350,18 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Row(children: [
                 Expanded(
-                  child: DropdownButtonFormField<String>(
-                    initialValue: itemId,
-                    isExpanded: true,
-                    decoration: const InputDecoration(labelText: '재고', border: OutlineInputBorder(), isDense: true),
-                    items: [for (final it in active) DropdownMenuItem(value: it.id, child: Text('${it.name} (${it.categoryLabel})', overflow: TextOverflow.ellipsis))],
-                    onChanged: (v) => setD(() {
-                      itemId = v ?? itemId;
-                      picked.clear();
-                    }),
+                  child: _itemField(
+                    label: '재고',
+                    itemId: itemId,
+                    onTap: () async {
+                      final v = await _pickItem(active, current: itemId);
+                      if (v != null) {
+                        setD(() {
+                          itemId = v;
+                          picked.clear();
+                        });
+                      }
+                    },
                   ),
                 ),
                 const SizedBox(width: 10),
@@ -383,13 +489,13 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
                     child: Row(children: [
                       Expanded(
                         flex: 5,
-                        child: DropdownButtonFormField<String>(
-                          key: ValueKey('item-$i-${rows[i].item}-${rows.length}-$gen'),
-                          initialValue: active.any((e) => e.id == rows[i].item) ? rows[i].item : null,
-                          isExpanded: true,
-                          decoration: const InputDecoration(labelText: '재고', border: OutlineInputBorder(), isDense: true),
-                          items: [for (final it in active) DropdownMenuItem(value: it.id, child: Text('${it.name} (${it.unit})', overflow: TextOverflow.ellipsis))],
-                          onChanged: (v) => setD(() => rows[i] = (item: v ?? '', qty: rows[i].qty, when: rows[i].when)),
+                        child: _itemField(
+                          label: '재고',
+                          itemId: rows[i].item,
+                          onTap: () async {
+                            final v = await _pickItem(active, current: rows[i].item);
+                            if (v != null) setD(() => rows[i] = (item: v, qty: rows[i].qty, when: rows[i].when));
+                          },
                         ),
                       ),
                       const SizedBox(width: 8),

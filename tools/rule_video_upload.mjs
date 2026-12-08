@@ -10,7 +10,7 @@
 // 157차 목차 → 166차: 렌더할 때 만들어지는 <게임>/영상결과물/완성본/<게임>_챕터[_v2][_2].txt 를 고른 영상과 같은 버전(v)으로 짝지어
 //   공용 영상 목차도 올림 (손님 패드 재생바 구간 표시·옆 목차). _2(같은 버전 다시 렌더)는 큰 숫자 → 최근 것.
 //   게임 폴더 바로 아래 "목차.txt"가 있으면 그것이 먼저(손으로 고친 목차). 한 줄에 하나 "0:00 게임 소개", '#' 줄은 메모.
-// 170차: ① 운영자 비밀번호를 묻지 않음 — "운영자 비밀번호.txt"(boardpad-app)에서 읽음(못 읽거나 틀리면 그때만 물어봄)
+// 170차: ① 운영자 비밀번호를 묻지 않음 — "운영자 비밀번호.txt"(boardpad-app, 295차부터 boardpad-app\\비밀값 모음)에서 읽음(못 읽거나 틀리면 그때만 물어봄)
 //   ② --pick (bat 4번): 게임을 번호로 골라 '목차만 / 영상+목차 / 영상만' 고르기. 매장 게임 목록에서 못 찾은 게임은
 //      서버의 게임 이름 목록에서 비슷한 이름을 보여 주고 번호로 짝지음 → "룰 영상 게임 짝.txt"에 저장(다음부터 자동)
 //   서버 목차와 같으면 건너뜀 — 단 영상을 새로 올릴 때는 같이 다시 보냄(서버 chaptersAt이 영상보다 늦게). 순서가 뒤바뀐 줄은 거절
@@ -258,7 +258,7 @@ async function ask(q) {
 function closeInput() { if (rlShared) rlShared.close(); }
 
 // 170차: "운영자 비밀번호.txt"에서 비밀번호 후보 (빈 줄·#·한글 설명 줄은 빼고, "이름: 값"이면 값)
-const OPS_PW_FILE = path.join(OUT_DIR, '운영자 비밀번호.txt');
+const OPS_PW_FILE = path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'), '비밀값 모음', '운영자 비밀번호.txt'); // 294·295차: 결과는 --out(룰 설명 영상 관리), 비밀번호는 boardpad-app\\비밀값 모음
 function passwordCandidates() {
   if (!fs.existsSync(OPS_PW_FILE)) return [];
   const out = [];

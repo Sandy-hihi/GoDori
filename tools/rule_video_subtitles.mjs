@@ -186,9 +186,9 @@ const SYSTEM = [
   '답은 JSON 하나만: {"lines":[{"i":1,"en":"…","zh":"…","ja":"…"}, …]}',
 ].join('\n');
 
-// 179차: 키는 한 번 넣으면 boardpad-app\\Claude API 키.txt 에 저장(저장소 밖 — GitHub에 안 올라감) → 다음부터 안 물어봄.
+// 179차: 키는 한 번 넣으면 boardpad-app\\비밀값 모음\\Claude API 키.txt 에 저장(295차부터 이 폴더)(저장소 밖 — GitHub에 안 올라감) → 다음부터 안 물어봄.
 //   저장된 키가 틀리면(401) 그때만 다시 물어보고 새 키로 바꿔 저장. 환경 변수 ANTHROPIC_API_KEY가 있으면 그게 먼저(저장 안 함).
-const KEY_FILE = path.join(OUT_DIR, 'Claude API 키.txt');
+const KEY_FILE = path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..'), '비밀값 모음', 'Claude API 키.txt'); // 294·295차: 결과는 --out(룰 설명 영상 관리), 키는 boardpad-app\\비밀값 모음
 function readKeyFile() {
   try {
     const t = fs.readFileSync(KEY_FILE, 'utf8').replace(/^\uFEFF/, '');
@@ -203,6 +203,7 @@ function saveKey() {
   if (keySource !== 'prompt' || keySaved) return;
   keySaved = true;
   try {
+    fs.mkdirSync(path.dirname(KEY_FILE), { recursive: true }); // 295차
     fs.writeFileSync(KEY_FILE, '# Claude API 키 (룰 영상 자막 번역용, rule_video_subtitles.mjs). 다른 사람에게 보내거나 GitHub에 올리지 마세요.\r\n' +
       '# 키를 바꾸려면 아래 줄을 고치거나 이 파일을 지우면 다음에 다시 물어봐요.\r\n' + apiKey + '\r\n', 'utf8');
     console.log(`  (키를 저장했어요 — 다음부터는 안 물어봐요: ${KEY_FILE})`);
