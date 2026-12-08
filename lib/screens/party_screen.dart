@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../models/party_session.dart';
 import '../services/party_session_store.dart';
 import 'game_list_screen.dart';
+import 'package:boardpad/utils/game_meta.dart';
 import 'food_order_screen.dart';
 import '../widgets/home/home_theme.dart';
 import '../widgets/pad_shell.dart';
@@ -67,6 +68,10 @@ class _PartyScreenState extends State<PartyScreen> {
     _catalog = _newCatalog();
     _question = _deck.next();
     _load();
+    // 299차: 매장이 정한 난이도 이름 (이미 읽는 매장 정보 문서 — 60분 안에는 다시 안 읽음)
+    DifficultyConfig.ensureLoaded().then((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   Future<List<Map<String, dynamic>>> _newCatalog() {
@@ -397,7 +402,15 @@ class _PartyScreenState extends State<PartyScreen> {
               ),
               title: GuestText((game['title'] ?? '이름 없는 게임').toString()),
               subtitle: GuestText(
-                [game['players'], game['time'], game['difficulty']]
+                [
+                  game['players'],
+                  game['time'],
+                  // 299차: 난이도는 매장이 정한 이름(언어별)
+                  () {
+                    final k = gameDifficultyKey(game);
+                    return k.isEmpty ? null : difficultyName(context, k);
+                  }(),
+                ]
                     .where((v) => v != null && v.toString().isNotEmpty)
                     .join(' · '),
               ),

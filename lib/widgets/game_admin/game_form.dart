@@ -198,7 +198,7 @@ class GameForm {
     staffPickNote.text = (d['staffPickNote'] ?? '').toString();
     genres = gameGenres(d).toSet();
     final diff = (d['difficulty'] ?? '').toString();
-    manualDifficulty = difficultyLabels.contains(diff) ? diff : null;
+    manualDifficulty = difficultyKeys.contains(diff) ? diff : null; // 299차: 난이도는 단계의 고유 값(key)로 저장
     expansion = d['expansion'] == true;
     bggName = d['bggName']?.toString();
     description.text = (d['description'] ?? '').toString();
@@ -332,7 +332,7 @@ class DifficultyBadge extends StatelessWidget {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: small ? 6 : 10, vertical: small ? 2 : 6),
       decoration: BoxDecoration(color: difficultyColor(label), borderRadius: BorderRadius.circular(6)),
-      child: Text(label!, style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: small ? 11 : 13)),
+      child: Text(difficultyKoName(label), style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: small ? 11 : 13)),
     );
   }
 }
@@ -603,7 +603,7 @@ class _GameFormFieldsState extends State<GameFormFields> {
                       value: f.manualDifficulty,
                       isExpanded: true,
                       decoration: adminInput('난이도 (직접 선택)'),
-                      items: difficultyLabels.map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
+                      items: difficultyKeys.map((e) => DropdownMenuItem(value: e, child: Text(difficultyKoName(e)))).toList(), // 299차: 이름은 매장 설정
                       onChanged: (v) => setState(() => f.manualDifficulty = v),
                     ),
             ),

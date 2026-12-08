@@ -19,6 +19,7 @@ import 'package:boardpad/widgets/admin_busy_dialog.dart';
 import 'package:boardpad/services/sold_out_schedule.dart';
 import 'admin_sold_out_schedule_dialog.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
+import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/utils/menu_bulk_text.dart';
@@ -1243,165 +1244,37 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
           ),
           Expanded(
             child: Padding(
-              padding: EdgeInsets.all(narrow ? 16.0 : 32.0),
+              padding: adminPagePadding(context),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // 넓으면 한 줄, 좁으면 자동 줄바꿈 (Wrap)
-                  Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    runSpacing: 12,
-                    children: [
-                      Text(
-                        '음식 메뉴 관리',
-                        style: TextStyle(
-                          fontSize: narrow ? 24 : 32,
-                          fontWeight: FontWeight.bold,
-                        ),
+                  // 299차: 모든 관리자 탭 공통 제목 줄 — 검색칸은 제목과 떨어뜨리고, 보조 버튼은 한 묶음, 대표 버튼은 남색
+                  AdminPageHeader(
+                    icon: Icons.restaurant_menu_rounded,
+                    title: '음식 메뉴 관리',
+                    actionsBesideFrom: 1320,
+                    actions: [
+                      AdminSearchField(
+                        controller: _searchController,
+                        hint: '메뉴 이름 또는 카테고리 검색',
+                        onChanged: (val) => setState(() => _searchQuery = val),
+                        onClear: () => setState(() {
+                          _searchController.clear();
+                          _searchQuery = '';
+                        }),
                       ),
-                      Wrap(
-                        spacing: 0,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          SizedBox(
-                            width: narrow ? 240 : 260,
-                            height: 44,
-                            child: TextField(
-                              controller: _searchController,
-                              decoration: InputDecoration(
-                                hintText: '메뉴 이름 또는 카테고리 검색',
-                                prefixIcon: const Icon(
-                                  Icons.search,
-                                  color: Colors.grey,
-                                  size: 20,
-                                ),
-                                suffixIcon: _searchQuery.isNotEmpty
-                                    ? IconButton(
-                                        icon: const Icon(
-                                          Icons.clear,
-                                          color: Colors.grey,
-                                          size: 18,
-                                        ),
-                                        onPressed: () => setState(() {
-                                          _searchController.clear();
-                                          _searchQuery = '';
-                                        }),
-                                      )
-                                    : null,
-                                filled: true,
-                                fillColor: Colors.white,
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                  borderSide: BorderSide(
-                                    color: Colors.grey.shade300,
-                                  ),
-                                ),
-                                enabledBorder: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                  borderSide: BorderSide(
-                                    color: Colors.grey.shade300,
-                                  ),
-                                ),
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 0,
-                                ),
-                              ),
-                              onChanged: (val) =>
-                                  setState(() => _searchQuery = val),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          // 💡 카테고리 관리 버튼 추가!
-                          OutlinedButton.icon(
-                            onPressed: () => _showCategoryManageDialog(context),
-                            icon: const Icon(
-                              Icons.category,
-                              color: kAdminAccent,
-                            ),
-                            label: const Text(
-                              '카테고리 관리',
-                              style: TextStyle(
-                                color: kAdminAccent,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              side: const BorderSide(
-                                color: kAdminAccent,
-                                width: 2,
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 20,
-                                vertical: 16,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          // 106차: 옵션 목록 (토스 포스처럼 옵션을 따로 만들어 카테고리·메뉴에 붙임)
-                          OutlinedButton.icon(
-                            onPressed: () => OptionLibraryDialog.open(context),
-                            icon: const Icon(Icons.tune, color: kAdminAccent),
-                            label: const Text(
-                              '옵션 관리',
-                              style: TextStyle(color: kAdminAccent, fontWeight: FontWeight.bold),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              side: const BorderSide(color: kAdminAccent, width: 2),
-                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          // 112차: 특정 시간 자동 품절 (주방 마감 등)
-                          OutlinedButton.icon(
-                            onPressed: () => SoldOutScheduleDialog.open(context),
-                            icon: const Icon(Icons.schedule, color: kAdminAccent),
-                            label: const Text(
-                              '자동 품절',
-                              style: TextStyle(color: kAdminAccent, fontWeight: FontWeight.bold),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              side: const BorderSide(color: kAdminAccent, width: 2),
-                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          OutlinedButton.icon(
-                            onPressed: () => _showBulkAddDialog(context),
-                            icon: const Icon(Icons.playlist_add, color: kAdminAccent),
-                            label: const Text(
-                              '한꺼번에 추가',
-                              style: TextStyle(color: kAdminAccent, fontWeight: FontWeight.bold),
-                            ),
-                            style: OutlinedButton.styleFrom(
-                              side: const BorderSide(color: kAdminAccent, width: 2),
-                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          ElevatedButton.icon(
-                            onPressed: () => _showMenuDialog(context),
-                            icon: const Icon(Icons.add),
-                            label: const Text(
-                              '새 메뉴 추가',
-                              style: TextStyle(fontWeight: FontWeight.bold),
-                            ),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: kAdminAccent,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 24,
-                                vertical: 16,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                      AdminToolGroup(children: [
+                        AdminToolButton(icon: Icons.category_outlined, label: '카테고리 관리', onPressed: () => _showCategoryManageDialog(context)),
+                        // 106차: 옵션 목록 (토스 포스처럼 옵션을 따로 만들어 카테고리·메뉴에 붙임)
+                        AdminToolButton(icon: Icons.tune, label: '옵션 관리', onPressed: () => OptionLibraryDialog.open(context)),
+                        // 112차: 특정 시간 자동 품절 (주방 마감 등)
+                        AdminToolButton(icon: Icons.schedule, label: '자동 품절', onPressed: () => SoldOutScheduleDialog.open(context)),
+                        AdminToolButton(icon: Icons.playlist_add, label: '한꺼번에 추가', onPressed: () => _showBulkAddDialog(context)),
+                      ]),
+                      AdminPrimaryButton(icon: Icons.add, label: '새 메뉴 추가', onPressed: () => _showMenuDialog(context)),
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 22),
                   // 107차: 카테고리 = 옆으로 늘어선 칩 → 왼쪽 세로 목록(메뉴 개수) — 카테고리가 많아도 아래로 스크롤.
                   //        좁은 화면은 드롭다운. 순서는 [카테고리 관리] 순서, 목록에 없는 카테고리의 메뉴는 뒤에 가나다순
                   Expanded(

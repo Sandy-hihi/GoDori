@@ -410,6 +410,17 @@ service cloud.firestore {
                           && (!('closedDays' in request.resource.data.hours) || (request.resource.data.hours.closedDays is list && request.resource.data.hours.closedDays.size() <= 7))
                           ))
                         ));
+        // 299차 난이도 설정 (관리자 웹 '보드게임 관리 > 난이도 설정'): difficulty·updatedAt만 바꿈. 지우기 = 기본값(플랫폼6 기준)으로 되돌림
+        //   difficulty = { levels: [{ id:1~6, ko, en, zh, ja, color(RGB 숫자), max(마지막 단계는 없음) } × 6] } — 패드·관리자 웹이 읽음
+        allow write: if isAdmin()
+                     && docId == 'storeInfo'
+                     && request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasOnly(['difficulty', 'updatedAt'])
+                     && (!('difficulty' in request.resource.data) || (
+                          request.resource.data.difficulty is map
+                          && request.resource.data.difficulty.keys().hasOnly(['levels'])
+                          && request.resource.data.difficulty.levels is list
+                          && request.resource.data.difficulty.levels.size() == 6
+                        ));
         // 292차 패드 주문 → 재고 자동 차감 스위치 (관리자 웹 '재고관리 > 메뉴 연결'): 재고관리를 쓰는 매장만
         allow write: if isAdmin()
                      && docId == 'stockConfig'

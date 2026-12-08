@@ -1,3 +1,4 @@
+import 'package:boardpad/widgets/admin_page.dart';
 import 'dart:typed_data';
 
 import 'package:boardpad/services/translate_sync.dart';
@@ -357,44 +358,18 @@ class _AdminNoticeManageScreenState extends State<AdminNoticeManageScreen> {
           // 메인 영역
           Expanded(
             child: Padding(
-              padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 700 ? 16.0 : 32.0),
+              padding: adminPagePadding(context),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    runSpacing: 8,
-                    children: [
-                      const Text(
-                        '공지 관리',
-                        style: TextStyle(
-                          fontSize: 32,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      ElevatedButton.icon(
-                        onPressed: () => _showNoticeDialog(context),
-                        icon: const Icon(Icons.add),
-                        label: const Text(
-                          '새 공지 추가',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: kAdminAccent,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 24,
-                            vertical: 16,
-                          ),
-                        ),
-                      ),
+                  // 299차: 모든 관리자 탭 공통 제목 줄 (아이콘 + 제목 + 설명 + 오른쪽 버튼)
+                  AdminPageHeader(
+                    icon: Icons.info_rounded,
+                    title: '공지 관리',
+                    subtitle: '손님 패드 이용안내 화면에 이 순서대로 보여요. 카드를 누르면 오른쪽에서 패드 모양으로 미리 볼 수 있어요.',
+                    actions: [
+                      AdminPrimaryButton(icon: Icons.add, label: '새 공지 추가', onPressed: () => _showNoticeDialog(context)),
                     ],
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    '손님 패드 이용안내 화면에 이 순서대로 보여요. 카드를 누르면 오른쪽에서 패드 모양으로 미리 볼 수 있어요.',
-                    style: TextStyle(color: Colors.grey, fontSize: 14),
                   ),
                   const SizedBox(height: 24),
                   // 132차: 카드 목록 + 순서 ↑↓ + 손님 패드 미리보기 (lib/widgets/admin_post_board.dart)

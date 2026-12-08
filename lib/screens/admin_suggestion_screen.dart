@@ -99,11 +99,13 @@ class _AdminSuggestionScreenState extends State<AdminSuggestionScreen> {
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            // 298차: 글자 묶음이 칸 높이(66)를 다 차지하며 위에 붙어 아이콘과 어긋났음 → 세로 가운데
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontWeight: FontWeight.w800, color: on ? color : kAdminAccent)),
+              const SizedBox(height: 2),
               Text(desc, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: kAdminMuted)),
             ]),
           ),

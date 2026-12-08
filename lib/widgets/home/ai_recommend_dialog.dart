@@ -43,6 +43,24 @@ class _AiRecommendDialogState extends State<AiRecommendDialog> {
   AiAsk? _asked;
   AiResult? _result;
 
+  @override
+  void initState() {
+    super.initState();
+    // 299차: 매장이 정한 난이도 이름·색 (이미 읽는 매장 정보 문서)
+    DifficultyConfig.revision.addListener(_difficultyChanged);
+    DifficultyConfig.ensureLoaded();
+  }
+
+  void _difficultyChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    DifficultyConfig.revision.removeListener(_difficultyChanged);
+    super.dispose();
+  }
+
   Future<void> _submit() async {
     final ask = AiAsk(players: _players, experience: _experience, moods: {..._moods}, time: _time);
     setState(() {
@@ -375,7 +393,7 @@ class _ResultCard extends StatelessWidget {
                             const GuestText('· ', style: TextStyle(fontSize: 13, color: Color(0xFF6F665B))),
                             CircleAvatar(radius: 5, backgroundColor: difficultyColor(pick.difficulty)),
                             const SizedBox(width: 4),
-                            GuestText(pick.difficulty!, style: const TextStyle(fontSize: 13, color: Color(0xFF6F665B))),
+                            GuestText(difficultyName(context, pick.difficulty), style: const TextStyle(fontSize: 13, color: Color(0xFF6F665B))),
                           ],
                         ),
                     ],

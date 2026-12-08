@@ -1,3 +1,4 @@
+import 'package:boardpad/widgets/admin_page.dart';
 import 'package:flutter/material.dart';
 
 import 'package:boardpad/widgets/admin_sidebar.dart';
@@ -9,7 +10,6 @@ class AdminPadNoticeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final narrow = MediaQuery.sizeOf(context).width < 700;
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6F8),
       body: Row(
@@ -20,15 +20,12 @@ class AdminPadNoticeScreen extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Padding(
-                  padding: EdgeInsets.fromLTRB(narrow ? 16 : 28, narrow ? 16 : 32, narrow ? 16 : 28, 0),
-                  child: const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('패드 공지 보내기', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-                      SizedBox(height: 4),
-                      Text('손님 패드에 큰 안내 창을 띄워요. 마감 안내·잠시 주문 불가 같은 알림에 써요.',
-                          style: TextStyle(color: Colors.black54)),
-                    ],
+                  // 299차: 모든 관리자 탭 공통 제목 줄·여백
+                  padding: adminPagePadding(context, bottom: false),
+                  child: const AdminPageHeader(
+                    icon: Icons.campaign_rounded,
+                    title: '패드 공지 보내기',
+                    subtitle: '손님 패드에 큰 안내 창을 띄워요. 마감 안내·잠시 주문 불가 같은 알림에 써요.',
                   ),
                 ),
                 const Expanded(child: PadNoticePanel()),

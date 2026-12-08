@@ -1,3 +1,4 @@
+import 'package:boardpad/widgets/admin_page.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -215,11 +216,12 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Padding(
-                          padding: EdgeInsets.fromLTRB(32, 32, 32, wide ? 20 : 16),
+                          // 299차: 모든 관리자 탭 공통 제목 줄·여백
+                          padding: adminPagePadding(context, bottom: false).copyWith(bottom: wide ? 20 : 16),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('매장 설정', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+                              const AdminPageHeader(icon: Icons.storefront_rounded, title: '매장 설정'),
                               if (!wide) ...[const SizedBox(height: 16), _chipRow()],
                             ],
                           ),

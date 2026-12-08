@@ -7,6 +7,8 @@ import 'package:boardpad/services/store_scope.dart';
 /// 292차: 같은 문서에 영업 시간 `hours` = { open:'HH:MM', close:'HH:MM', lastOrder?:'HH:MM', closedDays:[1=월 … 7=일] }
 ///   (관리자 웹 '매장 설정 > 영업 시간'). 홈 '영업시간' 위젯·서버(인기 순위 예약 작업·포스 플러그인 확인 간격)가 씀.
 ///   패드는 전화번호와 한 번에 읽어서 10분 기억 → 영업 시간 때문에 읽기가 늘지 않음.
+/// 299차: 같은 문서에 난이도 설정 `difficulty` = { levels:[{id,ko,en,zh,ja,color,max}×6] } (관리자 웹 '보드게임 관리 > 난이도 설정').
+///   utils/difficulty_config.dart가 읽음 — 없으면 기본값(플랫폼6 기준). 이미 읽는 문서라 서버 읽기는 늘지 않음.
 class StoreInfoService {
   static Future<Map<String, dynamic>>? _infoFuture;
   static String? _infoStore; // 어느 매장 정보를 기억 중인지 (매장이 바뀌면 다시 읽음)
@@ -19,10 +21,10 @@ class StoreInfoService {
   static final phonePattern = RegExp(r'^[0-9+() -]{0,20}$');
 
   /// 매장 정보 문서 (10분 동안 재사용, 실패하면 다음 호출 때 다시 시도)
-  static Future<Map<String, dynamic>> info() {
+  static Future<Map<String, dynamic>> info({bool force = false}) {
     if (!StoreScope.isSet) return Future.value(const {});
     final at = _infoAt;
-    if (_infoStore != StoreScope.id || at == null || DateTime.now().difference(at) > _maxAge) {
+    if (force || _infoStore != StoreScope.id || at == null || DateTime.now().difference(at) > _maxAge) {
       _infoStore = StoreScope.id;
       _infoFuture = null;
     }
@@ -67,6 +69,15 @@ class StoreInfoService {
   static Future<void> saveHours(Map<String, dynamic>? hours) async {
     await _doc.set(
       {'hours': hours ?? <String, dynamic>{}, 'updatedAt': FieldValue.serverTimestamp()},
+      SetOptions(merge: true),
+    );
+    _infoFuture = null;
+  }
+
+  /// 299차 관리자 웹: 난이도 설정 저장. null이면 지움 = 기본값으로 되돌림
+  static Future<void> saveDifficulty(Map<String, dynamic>? difficulty) async {
+    await _doc.set(
+      {'difficulty': difficulty ?? FieldValue.delete(), 'updatedAt': FieldValue.serverTimestamp()},
       SetOptions(merge: true),
     );
     _infoFuture = null;

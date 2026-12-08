@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/usage_meter.dart';
+import 'package:boardpad/utils/game_meta.dart';
 
 /// AI 게임 추천
 /// - 오늘의 추천: 서버 함수(dailyPicks)가 매일 settings/aiPicks 문서에 써 둔 것을 읽기만 함
@@ -51,7 +52,7 @@ class AiPick {
         imageUrl: _str(g['imageUrl']),
         players: _str(g['players']),
         time: _str(g['time']),
-        difficulty: _str(g['difficulty']),
+        difficulty: _str(gameDifficultyKey(g)), // 299차: weight가 있으면 매장이 정한 구간 기준
         videoUrl: _str(g['videoUrl']),
       );
 }
@@ -258,21 +259,22 @@ class AiService {
       }
     }
 
-    final diff = (g['difficulty'] ?? '').toString();
+    // 299차: 난이도는 이름이 아니라 단계 번호(1 매우쉬움 … 6 전문)로 비교 — 매장이 이름을 바꿔도 그대로 맞음
+    final diff = difficultyIdOf(gameDifficultyKey(g)) ?? 0;
     switch (ask.experience) {
       case 'first':
-        if (diff == '매우쉬움' || diff == '쉬움') {
+        if (diff == 1 || diff == 2) {
           score += 3;
           reasons.add('처음이어도 금방 배워요');
         }
-        if (diff == '어려움' || diff == '매우어려움' || diff == '전문') score -= 4;
+        if (diff >= 4) score -= 4;
         break;
       case 'sometimes':
-        if (diff == '쉬움' || diff == '보통') score += 2;
-        if (diff == '매우어려움' || diff == '전문') score -= 3;
+        if (diff == 2 || diff == 3) score += 2;
+        if (diff >= 5) score -= 3;
         break;
       case 'often':
-        if (diff == '보통' || diff == '어려움' || diff == '매우어려움') {
+        if (diff == 3 || diff == 4 || diff == 5) {
           score += 2;
           reasons.add('해 볼 만한 깊이가 있어요');
         }

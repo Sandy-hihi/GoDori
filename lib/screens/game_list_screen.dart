@@ -82,7 +82,8 @@ class _GameListScreenState extends State<GameListScreen> {
 
   final List<String> playerOptions = ['2인전용', '2인이상', '3인이상', '4인이상', '5인이상', '6인이상'];
   final List<String> timeOptions = ['15분 이하', '15분 ~ 30분', '30분 ~ 1시간', '1시간 이상'];
-  final List<String> difficultyOptions = ['매우쉬움', '쉬움', '보통', '어려움', '매우어려움', '전문'];
+  // 299차: 난이도 단계는 매장이 정함 (utils/difficulty_config.dart) — 값은 단계의 고유 key, 화면에는 매장이 정한 이름
+  List<String> get difficultyOptions => difficultyKeys;
 
   @override
   void initState() {
@@ -99,6 +100,9 @@ class _GameListScreenState extends State<GameListScreen> {
       if (mounted) setState(() {});
     });
     GameCatalog.revision.addListener(_onCatalogChanged);
+    // 299차: 매장이 정한 난이도 이름·색 (이미 읽는 매장 정보 문서 — 60분 안에는 다시 안 읽음)
+    DifficultyConfig.ensureLoaded();
+    DifficultyConfig.revision.addListener(_onDifficultyChanged);
     final openId = widget.initialGameId;
     if (openId != null) {
       _gamesFuture!.then((games) {
@@ -109,6 +113,10 @@ class _GameListScreenState extends State<GameListScreen> {
         });
       });
     }
+  }
+
+  void _onDifficultyChanged() {
+    if (mounted) setState(() {});
   }
 
   // 관리자가 '손님 앱 새로고침'을 누르면(settings/appRefresh) GameCatalog가 알려 줌 → 다시 받기
@@ -127,6 +135,7 @@ class _GameListScreenState extends State<GameListScreen> {
     _railVisible.dispose();
     _searchController.dispose();
     GameCatalog.revision.removeListener(_onCatalogChanged);
+    DifficultyConfig.revision.removeListener(_onDifficultyChanged);
     super.dispose();
   }
 
@@ -250,7 +259,7 @@ class _GameListScreenState extends State<GameListScreen> {
           hangulMatches(guestField(context, game, 'title'), query);
       final bool matchesPlayers = _matchesPlayerFilter(game['players']?.toString(), selectedPlayers);
       final bool matchesTime = _matchesTimeFilter(game['time']?.toString(), selectedTime);
-      final bool matchesDifficulty = selectedDifficulty == null || game['difficulty'] == selectedDifficulty;
+      final bool matchesDifficulty = selectedDifficulty == null || gameDifficultyKey(game) == selectedDifficulty;
       return matchesTab && matchesGenre && matchesSearch && matchesPlayers && matchesTime && matchesDifficulty;
     }).toList();
 
@@ -417,10 +426,10 @@ class _GameListScreenState extends State<GameListScreen> {
                 );
             Widget chip(String label, bool selected, VoidCallback onTap, {Color? color}) =>
                 _PanelChip(label: label, selected: selected, onTap: onTap, color: color);
-            List<Widget> choices(String? current, List<String> items, void Function(String?) set, {Color? Function(String)? colorOf}) => [
+            List<Widget> choices(String? current, List<String> items, void Function(String?) set, {Color? Function(String)? colorOf, String Function(String)? labelOf}) => [
                   chip('전체', current == null, () => change(() => set(null))),
                   for (final it in items)
-                    chip(it, current == it, () => change(() => set(current == it ? null : it)), color: colorOf?.call(it)),
+                    chip(labelOf?.call(it) ?? it, current == it, () => change(() => set(current == it ? null : it)), color: colorOf?.call(it)),
                 ];
 
             final count = _lastGames == null ? null : _countWith(_lastGames!);
@@ -476,7 +485,7 @@ class _GameListScreenState extends State<GameListScreen> {
                           section('소요시간', Icons.schedule, choices(selectedTime, timeOptions, (v) => selectedTime = v)),
                           section('난이도', Icons.signal_cellular_alt,
                               choices(selectedDifficulty, difficultyOptions, (v) => selectedDifficulty = v,
-                                  colorOf: difficultyColor)), // 난이도 스티커 색
+                                  colorOf: difficultyColor, labelOf: (k) => difficultyName(ctx, k))), // 난이도 스티커 색·이름 (매장 설정)
                           section('장르', Icons.tag, [
                             chip('# 모든 장르', selectedGenre == '전체', () => change(() => selectedGenre = '전체')),
                             for (final g in _genreList)
@@ -543,7 +552,7 @@ class _GameListScreenState extends State<GameListScreen> {
       if (selectedTab == 'NEW') c('신규', () => off(() => selectedTab = '전체')),
       if (selectedPlayers != null) c(selectedPlayers!, () => off(() => selectedPlayers = null)),
       if (selectedTime != null) c(selectedTime!, () => off(() => selectedTime = null)),
-      if (selectedDifficulty != null) c(selectedDifficulty!, () => off(() => selectedDifficulty = null)),
+      if (selectedDifficulty != null) c(difficultyName(context, selectedDifficulty), () => off(() => selectedDifficulty = null)),
       if (selectedGenre != '전체') c('# ${GenreNames.of(context, selectedGenre)}', () => off(() => selectedGenre = '전체')),
     ];
   }
@@ -710,7 +719,7 @@ class _GameListScreenState extends State<GameListScreen> {
     // 168차: 상세 사진은 BGG 고화질(imageHd)이 있으면 그것 — 사진이 바뀐 뒤면(imageHdBase ≠ imageUrl) 예전 것이라 안 씀
     final hdRaw = (game['imageHd'] ?? '').toString().trim();
     final hdUrl = hdRaw.startsWith('https://') && (game['imageHdBase'] ?? '').toString() == (imageUrl ?? '') ? hdRaw : null;
-    final difficulty = (game['difficulty'] ?? '').toString();
+    final difficulty = gameDifficultyKey(game); // 299차: weight가 있으면 매장이 정한 구간 기준
     final note = guestField(context, game, 'pickNote').trim();
     // 248차: 알바 추천 (이름·한마디는 있을 때만 — 번역 안 함, pickNote와 같음)
     final staffPick = game['staffPick'] == true;
@@ -827,7 +836,7 @@ class _GameListScreenState extends State<GameListScreen> {
                           children: [
                             _infoBox(Icons.people_alt_outlined, '인원', (game['players'] ?? '').toString()),
                             _infoBox(Icons.schedule, '소요시간', (game['time'] ?? '').toString()),
-                            _infoBox(Icons.signal_cellular_alt, '난이도', difficulty,
+                            _infoBox(Icons.signal_cellular_alt, '난이도', difficulty.isEmpty ? '' : difficultyName(context, difficulty),
                                 dot: difficulty.isEmpty ? null : difficultyColor(difficulty)),
                           ],
                         ),
@@ -1152,7 +1161,7 @@ class _GameRow extends StatelessWidget {
     final genres = gameGenres(game);
     final hasVideo = hasRuleVideo(game);
     final hasTool = CompanionSettings.toolForGeekId(game['geekId']) != null; // 210차
-    final difficulty = (game['difficulty'] ?? '').toString();
+    final difficulty = gameDifficultyKey(game); // 299차: weight가 있으면 매장이 정한 구간 기준
     final recommended = (game['recommendedPlayers'] ?? '').toString().trim();
 
     // 해시태그 줄: 매장이 적은 해시태그가 있으면 그것, 없으면 장르를 #으로
@@ -1302,7 +1311,7 @@ class _GameRow extends StatelessWidget {
                 _info(context, '소요시간', guestField(context, game, 'time')),
                 _info(context, '추천 인원', recommended),
                 _info(context, '가능 인원', guestField(context, game, 'players')),
-                _info(context, '난이도', difficulty, dot: difficulty.isEmpty ? null : difficultyColor(difficulty)),
+                _info(context, '난이도', difficulty.isEmpty ? '' : difficultyName(context, difficulty), dot: difficulty.isEmpty ? null : difficultyColor(difficulty)),
               ],
             ),
           ),

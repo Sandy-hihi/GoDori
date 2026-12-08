@@ -24,35 +24,175 @@ class AdminPageHeader extends StatelessWidget {
   final String title;
   final String? subtitle;
   final List<Widget> actions;
-  const AdminPageHeader({super.key, required this.icon, required this.title, this.subtitle, this.actions = const []});
+
+  /// 299차: 오른쪽 버튼 줄이 제목 옆에 들어가려면 필요한 본문 폭. 이보다 좁으면 제목 아래 줄로 내려감
+  ///   (버튼이 많은 음식 메뉴·보드게임은 크게 — 제목과 버튼이 바짝 붙지 않게)
+  final double actionsBesideFrom;
+  const AdminPageHeader({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.subtitle,
+    this.actions = const [],
+    this.actionsBesideFrom = 760,
+  });
 
   @override
   Widget build(BuildContext context) {
     final narrow = MediaQuery.sizeOf(context).width < 700;
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        Container(
-          width: narrow ? 42 : 50,
-          height: narrow ? 42 : 50,
-          decoration: BoxDecoration(color: kAdminAccent, borderRadius: BorderRadius.circular(14)),
-          child: Icon(icon, color: Colors.white, size: narrow ? 22 : 26),
-        ),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title,
-                style: TextStyle(fontSize: narrow ? 22 : 26, fontWeight: FontWeight.w800, color: kAdminAccent, height: 1.2)),
-            if (subtitle != null) ...[
-              const SizedBox(height: 3),
-              Text(subtitle!, style: const TextStyle(color: kAdminMuted, height: 1.4)),
-            ],
-          ]),
-        ),
-        if (actions.isNotEmpty) ...[const SizedBox(width: 12), ...actions],
+    final tile = Container(
+      width: narrow ? 42 : 50,
+      height: narrow ? 42 : 50,
+      decoration: BoxDecoration(color: kAdminAccent, borderRadius: BorderRadius.circular(14)),
+      child: Icon(icon, color: Colors.white, size: narrow ? 22 : 26),
+    );
+    final titleBlock = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(title,
+          style: TextStyle(fontSize: narrow ? 22 : 26, fontWeight: FontWeight.w800, color: kAdminAccent, height: 1.2)),
+      if (subtitle != null) ...[
+        const SizedBox(height: 3),
+        Text(subtitle!, style: const TextStyle(color: kAdminMuted, height: 1.4)),
       ],
+    ]);
+    if (actions.isEmpty) {
+      return Row(crossAxisAlignment: CrossAxisAlignment.center, children: [tile, const SizedBox(width: 14), Expanded(child: titleBlock)]);
+    }
+    return LayoutBuilder(builder: (context, c) {
+      final beside = c.maxWidth >= actionsBesideFrom;
+      final actionWrap = Wrap(
+        alignment: beside ? WrapAlignment.end : WrapAlignment.start,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 10,
+        runSpacing: 10,
+        children: actions,
+      );
+      if (beside) {
+        return Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+          tile,
+          const SizedBox(width: 14),
+          // 제목은 필요한 만큼만(설명이 길면 줄바꿈), 버튼 줄은 남는 자리 — 둘 사이에 최소 28 간격
+          ConstrainedBox(constraints: BoxConstraints(maxWidth: subtitle == null ? 360 : 440), child: titleBlock),
+          const SizedBox(width: 28),
+          Expanded(child: actionWrap),
+        ]);
+      }
+      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.center, children: [tile, const SizedBox(width: 14), Expanded(child: titleBlock)]),
+        const SizedBox(height: 14),
+        actionWrap,
+      ]);
+    });
+  }
+}
+
+/// 299차: 제목 줄 오른쪽 도구 버튼 묶음 — 흰 둥근 칸 안에 글자 버튼들을 가는 선으로 나눠 놓음 (테두리 버튼이 줄줄이 붙어 있던 것 정리)
+class AdminToolGroup extends StatelessWidget {
+  final List<Widget> children; // 보통 AdminToolButton
+  const AdminToolGroup({super.key, required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    final items = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      if (i > 0) items.add(Container(width: 1, height: 22, color: kAdminBorder));
+      items.add(children[i]);
+    }
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: kAdminBorder),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.center, children: items),
     );
   }
+}
+
+/// AdminToolGroup 안의 글자 버튼 (아이콘 + 글자)
+class AdminToolButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final Color color;
+  const AdminToolButton({super.key, required this.icon, required this.label, this.onPressed, this.color = kAdminAccent});
+
+  @override
+  Widget build(BuildContext context) => TextButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon, size: 18),
+        label: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+        style: TextButton.styleFrom(
+          foregroundColor: color,
+          minimumSize: const Size(0, 46),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+        ),
+      );
+}
+
+/// 제목 줄 오른쪽 큰 버튼 (남색 채움 — 추가·새로고침처럼 대표 동작)
+class AdminPrimaryButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final Color color;
+  const AdminPrimaryButton({super.key, required this.icon, required this.label, this.onPressed, this.color = kAdminAccent});
+
+  @override
+  Widget build(BuildContext context) => ElevatedButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon, size: 20),
+        label: Text(label, style: const TextStyle(fontWeight: FontWeight.w800)),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: color,
+          foregroundColor: Colors.white,
+          elevation: 0,
+          minimumSize: const Size(0, 46),
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+      );
+}
+
+/// 제목 줄 검색칸 (음식 메뉴 관리) — 다른 버튼과 같은 높이 46
+class AdminSearchField extends StatelessWidget {
+  final TextEditingController controller;
+  final String hint;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+  final double width;
+  const AdminSearchField({
+    super.key,
+    required this.controller,
+    required this.hint,
+    required this.onChanged,
+    required this.onClear,
+    this.width = 280,
+  });
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: width,
+        height: 46,
+        child: TextField(
+          controller: controller,
+          onChanged: onChanged,
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: const TextStyle(color: kAdminMuted, fontSize: 14),
+            prefixIcon: const Icon(Icons.search, color: kAdminMuted, size: 20),
+            suffixIcon: controller.text.isNotEmpty
+                ? IconButton(icon: const Icon(Icons.clear, color: kAdminMuted, size: 18), onPressed: onClear)
+                : null,
+            filled: true,
+            fillColor: Colors.white,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kAdminBorder)),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kAdminBorder)),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: kAdminAccent, width: 1.5)),
+          ),
+        ),
+      );
 }
 
 /// 알약 탭 한 칸

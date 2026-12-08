@@ -1,3 +1,4 @@
+import 'package:boardpad/widgets/admin_page.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -130,11 +131,13 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (!widget.pad) ...[
-          Text('방 현황판', style: TextStyle(fontSize: narrow ? 24 : 32, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 4),
-          const Text('실시간으로 바뀌어요. 방을 누르면 주문 내용을 볼 수 있어요. (주문 처리는 관리자 패드 주문현황에서)',
-              style: TextStyle(color: Colors.black54)),
-          const SizedBox(height: 16),
+          // 299차: 모든 관리자 탭 공통 제목 줄
+          const AdminPageHeader(
+            icon: Icons.meeting_room_rounded,
+            title: '방 현황판',
+            subtitle: '실시간으로 바뀌어요. 방을 누르면 주문 내용을 볼 수 있어요. (주문 처리는 관리자 패드 주문현황에서)',
+          ),
+          const SizedBox(height: 18),
         ],
         Wrap(
           spacing: 8,
@@ -499,7 +502,7 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
           AdminSidebar(currentScreen: 'rooms', onNavigate: (s) => AdminSidebar.go(context, s)),
           Expanded(
             child: Padding(
-              padding: EdgeInsets.all(narrow ? 16.0 : 32.0),
+              padding: adminPagePadding(context),
               child: _body(narrow),
             ),
           ),

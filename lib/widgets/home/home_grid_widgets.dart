@@ -592,6 +592,48 @@ class _SearchWidgetState extends State<_SearchWidget> {
   }
 }
 
+/// 299차: '난이도별' 버튼의 색 점 3개 — 매장이 정한 난이도 색(쉬움·보통·매우어려움 단계)
+class _DifficultyDots extends StatefulWidget {
+  const _DifficultyDots();
+
+  @override
+  State<_DifficultyDots> createState() => _DifficultyDotsState();
+}
+
+class _DifficultyDotsState extends State<_DifficultyDots> {
+  @override
+  void initState() {
+    super.initState();
+    DifficultyConfig.revision.addListener(_changed);
+    DifficultyConfig.ensureLoaded();
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    DifficultyConfig.revision.removeListener(_changed);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lv = difficultyLevels;
+    Widget dot(Color c) => Container(
+          width: 7,
+          height: 7,
+          margin: const EdgeInsets.only(right: 2),
+          decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+        );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [dot(lv[1].color), dot(lv[2].color), dot(lv[4].color)],
+    );
+  }
+}
+
 class _FinderWidget extends StatelessWidget {
   final int? roomNumber;
   final bool thin; // 반 칸 높이: 제목 없이 흰 알약 버튼 3개 (격자 간격과 같은 16)
@@ -634,12 +676,6 @@ class _FinderWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget dot(Color c) => Container(
-          width: 7,
-          height: 7,
-          margin: const EdgeInsets.only(right: 2),
-          decoration: BoxDecoration(color: c, shape: BoxShape.circle),
-        );
     if (thin) {
       void pickPlayers() => showFilterPicker(
             context: context,
@@ -656,7 +692,7 @@ class _FinderWidget extends StatelessWidget {
       void pickDifficulty() => showFilterPicker(
             context: context,
             title: '난이도를 골라 주세요',
-            options: Future.value(difficultyLabels),
+            options: DifficultyConfig.ensureLoaded().then((_) => difficultyKeys), // 299차: 매장이 정한 난이도 (이미 읽는 매장 정보 문서)
             showDifficultyColors: true,
             onPick: (v) => _open(context, difficulty: v),
           );
@@ -718,14 +754,11 @@ class _FinderWidget extends StatelessWidget {
                 () => showFilterPicker(
                   context: context,
                   title: '난이도를 골라 주세요',
-                  options: Future.value(difficultyLabels),
+                  options: DifficultyConfig.ensureLoaded().then((_) => difficultyKeys), // 299차: 매장이 정한 난이도 (이미 읽는 매장 정보 문서)
                   showDifficultyColors: true,
                   onPick: (v) => _open(context, difficulty: v),
                 ),
-                leading: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [dot(const Color(0xFF23AC3A)), dot(const Color(0xFFF29700)), dot(const Color(0xFFD80051))],
-                ),
+                leading: const _DifficultyDots(),
               ),
             ],
           ),

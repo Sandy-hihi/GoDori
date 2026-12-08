@@ -17,6 +17,8 @@ import 'package:boardpad/utils/image_helper.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
 import 'package:boardpad/widgets/admin_busy_dialog.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
+import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/game_admin/difficulty_settings_dialog.dart';
 import 'package:boardpad/widgets/game_admin/game_edit_dialog.dart';
 import 'package:boardpad/widgets/game_admin/game_form.dart';
 import 'package:boardpad/widgets/game_admin/p6_sync_dialog.dart';
@@ -106,6 +108,9 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
         });
       }
     });
+    // 299차: 매장이 정한 난이도 이름·색 — 설정이 바뀌면 목록의 난이도 배지도 다시 그림
+    DifficultyConfig.revision.addListener(_difficultyChanged);
+    DifficultyConfig.ensureLoaded();
     _loadSharedVideos(); // 112차: 룰 영상 재생 횟수는 운영자 페이지 '룰 영상 통계'로 옮김 (사장님 화면에서 뺌)
   }
 
@@ -125,8 +130,13 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
     } catch (_) {} // 규칙 배포 전이거나 없으면 그냥 안 보임
   }
 
+  void _difficultyChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    DifficultyConfig.revision.removeListener(_difficultyChanged);
     _genreSubscription?.cancel();
     _addForm.dispose();
     _bulkCtrl.dispose();
@@ -1621,140 +1631,86 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
           ),
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.all(24),
+              padding: adminPagePadding(context),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // 넓으면 제목 왼쪽·버튼 오른쪽, 좁으면 버튼이 다음 줄로 (82차)
-                  Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    runSpacing: 8,
-                    children: [
-                      const Text('보드게임 관리', style: TextStyle(fontSize: 30, fontWeight: FontWeight.bold)),
-                      Wrap(
-                        spacing: 0,
-                        runSpacing: 8,
-                        children: [
-                      OutlinedButton.icon(
-                        onPressed: _showGenreManageDialog,
-                        icon: const Icon(Icons.settings, size: 18),
-                        label: const Text('장르 관리'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: kAdminAccent,
-                          side: const BorderSide(color: kAdminAccent),
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      // 107차: 대용량 추가·추천 순서·소요시간 채우기·게임 추가는 버튼으로 여는 창
-                      OutlinedButton.icon(
-                        onPressed: () => _openPanel(() => _buildBulkCard(_registeredIds)),
-                        icon: const Icon(Icons.playlist_add, size: 18),
-                        label: const Text('대용량 추가'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: kAdminAccent,
-                          side: const BorderSide(color: kAdminAccent),
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                        ),
-                      ),
+                  // 299차: 모든 관리자 탭 공통 제목 줄 — 보조 버튼은 한 묶음(흰 칸), 대표 버튼(게임 추가·새로고침)은 남색으로 따로
+                  AdminPageHeader(
+                    icon: Icons.casino_rounded,
+                    title: '보드게임 관리',
+                    actionsBesideFrom: 1460,
+                    actions: [
                       // 149차: 월 정액권 앱 게임을 고도리로 맞추기 (정액권 앱이 원본 — 미리보기 → [맞추기])
+                      // 299차: 정액권 앱은 플랫폼6 전용 — 다른 매장 계정에는 버튼을 안 보여줌
                       StreamBuilder<StoreFeatures>(
                         stream: _features,
                         initialData: StoreFeaturesService.last,
                         builder: (context, snap) {
-                          if (snap.data?.p6Sync != true) return const SizedBox.shrink();
-                          return Padding(
-                            padding: const EdgeInsets.only(left: 8),
-                            child: OutlinedButton.icon(
-                              onPressed: () => showP6SyncDialog(context),
-                              icon: const Icon(Icons.sync, size: 18),
-                              label: const Text('정액권 앱과 맞추기'),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: kAdminAccent,
-                                side: const BorderSide(color: kAdminAccent),
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                          final showP6 = snap.data?.p6Sync == true && StoreScope.id == 'platform6';
+                          return AdminToolGroup(children: [
+                            AdminToolButton(icon: Icons.settings_outlined, label: '장르 관리', onPressed: _showGenreManageDialog),
+                            // 299차: 난이도 이름(4개 언어)·색·BGG weight 구간을 매장이 정함
+                            AdminToolButton(icon: Icons.signal_cellular_alt_rounded, label: '난이도 설정', onPressed: () => showDifficultySettingsDialog(context)),
+                            // 107차: 대용량 추가·추천 순서·소요시간 채우기·게임 추가는 버튼으로 여는 창
+                            AdminToolButton(icon: Icons.playlist_add, label: '대용량 추가', onPressed: () => _openPanel(() => _buildBulkCard(_registeredIds))),
+                            if (showP6) AdminToolButton(icon: Icons.sync, label: '정액권 앱과 맞추기', onPressed: () => showP6SyncDialog(context)),
+                            // 109차: 같은 모양에 메뉴만 붙임
+                            MenuAnchor(
+                              menuChildren: [
+                                MenuItemButton(
+                                  onPressed: () => _openPanel(() => _buildPicksCard(_sortedPicks(_lastAll))),
+                                  child: const Text('매장 추천 순서'),
+                                ),
+                                MenuItemButton(
+                                  onPressed: () => _openPanel(() => _buildTimeFillCard(_lastAll)),
+                                  child: const Text('소요시간 BGG로 채우기'),
+                                ),
+                                // 159차: 영어 이름(외국어 화면) + 자세한 설명(AI 요약) + 설명 번역
+                                MenuItemButton(
+                                  onPressed: () => showGameInfoFillDialog(context, [for (final d in _lastAll) (d.id, d.data())]),
+                                  child: const Text('영어 이름·설명 채우기 (AI)'),
+                                ),
+                                // 168차: 손님 패드 게임 상세 화면용 고화질 사진 (BGG)
+                                MenuItemButton(
+                                  onPressed: () => showGameHdImageDialog(context, [for (final d in _lastAll) (d.id, d.data())]),
+                                  child: const Text('상세 화면 고화질 사진 받기 (BGG)'),
+                                ),
+                              ],
+                              builder: (context, controller, child) => AdminToolButton(
+                                icon: Icons.more_horiz,
+                                label: '더보기',
+                                onPressed: () {
+                                  if (controller.isOpen) {
+                                    controller.close();
+                                  } else {
+                                    controller.open();
+                                  }
+                                },
                               ),
                             ),
-                          );
+                          ]);
                         },
                       ),
-                      const SizedBox(width: 8),
-                      // 109차: 다른 버튼과 크기·모양이 같게 — 같은 OutlinedButton 모양에 메뉴만 붙임
-                      MenuAnchor(
-                        menuChildren: [
-                          MenuItemButton(
-                            onPressed: () => _openPanel(() => _buildPicksCard(_sortedPicks(_lastAll))),
-                            child: const Text('매장 추천 순서'),
-                          ),
-                          MenuItemButton(
-                            onPressed: () => _openPanel(() => _buildTimeFillCard(_lastAll)),
-                            child: const Text('소요시간 BGG로 채우기'),
-                          ),
-                          // 159차: 영어 이름(외국어 화면) + 자세한 설명(AI 요약) + 설명 번역
-                          MenuItemButton(
-                            onPressed: () => showGameInfoFillDialog(context, [for (final d in _lastAll) (d.id, d.data())]),
-                            child: const Text('영어 이름·설명 채우기 (AI)'),
-                          ),
-                          // 168차: 손님 패드 게임 상세 화면용 고화질 사진 (BGG)
-                          MenuItemButton(
-                            onPressed: () => showGameHdImageDialog(context, [for (final d in _lastAll) (d.id, d.data())]),
-                            child: const Text('상세 화면 고화질 사진 받기 (BGG)'),
-                          ),
-                        ],
-                        builder: (context, controller, child) => OutlinedButton.icon(
-                          onPressed: () {
-                            if (controller.isOpen) {
-                              controller.close();
-                            } else {
-                              controller.open();
-                            }
-                          },
-                          icon: const Icon(Icons.more_horiz, size: 18),
-                          label: const Text('더보기'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: kAdminAccent,
-                            side: const BorderSide(color: kAdminAccent),
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      ElevatedButton.icon(
-                        onPressed: () => _openPanel(() => _buildAddCard(_registeredIds)),
-                        icon: const Icon(Icons.add),
-                        label: const Text('게임 추가', style: TextStyle(fontWeight: FontWeight.bold)),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: kAdminAccent,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
+                      AdminPrimaryButton(icon: Icons.add, label: '게임 추가', onPressed: () => _openPanel(() => _buildAddCard(_registeredIds))),
                       // 92차: 패드는 게임 목록을 하루 1번만 받음(game_catalog.dart) — 게임을 추가·수정·삭제·숨김한 뒤 누르면 모든 패드가 다시 받음
                       Tooltip(
                         message: '패드는 게임 목록을 하루 1번만 받아요.\n게임을 추가·수정·삭제·숨김한 뒤 누르면 모든 패드가 바로 다시 받아요.',
-                        child: ElevatedButton.icon(
+                        child: AdminPrimaryButton(
+                          icon: Icons.sync,
+                          label: '손님 앱 새로고침',
+                          color: kAdminNavy,
                           onPressed: () async {
                             await StoreScope.col('settings')
                                 .doc('appRefresh')
                                 .set({'gamesUpdatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
                             _toast('패드들이 게임 목록을 다시 받아요. (패드는 평소 하루 1번만 받아요)');
                           },
-                          icon: const Icon(Icons.sync),
-                          label: const Text('손님 앱 새로고침', style: TextStyle(fontWeight: FontWeight.bold)),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: kAdminNavy,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                          ),
                         ),
-                      ),
-                        ],
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 22),
                   Expanded(
                     child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
                       stream: _gamesRef.orderBy('timestamp', descending: true).snapshots().metered(),

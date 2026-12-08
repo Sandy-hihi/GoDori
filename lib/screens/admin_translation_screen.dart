@@ -1,3 +1,4 @@
+import 'package:boardpad/widgets/admin_page.dart';
 import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/store_scope.dart';
@@ -220,29 +221,24 @@ class _AdminTranslationScreenState extends State<AdminTranslationScreen> {
           AdminSidebar(currentScreen: 'translate', onNavigate: (s) => AdminSidebar.go(context, s)),
           Expanded(
             child: Padding(
-              padding: EdgeInsets.fromLTRB(narrow ? 16 : 32, narrow ? 16 : 32, narrow ? 16 : 32, 0),
+              padding: adminPagePadding(context, bottom: false),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      const Expanded(
-                        child: Text('번역 관리', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-                      ),
-                      IconButton(
-                        tooltip: '다시 불러오기',
-                        onPressed: _loading ? null : _load,
-                        icon: const Icon(Icons.refresh),
-                      ),
+                  // 299차: 모든 관리자 탭 공통 제목 줄
+                  AdminPageHeader(
+                    icon: Icons.translate_rounded,
+                    title: '번역 관리',
+                    actionsBesideFrom: 100000, // 설명이 길어서 버튼은 아래 줄
+                    subtitle: '손님 패드의 영어·중국어·일본어 번역을 직접 고쳐요. 고친 번역은 같은 글이 쓰인 모든 곳(메뉴·옵션·카테고리·공지)에 들어가고, '
+                        '비운 언어는 자동 번역 그대로예요. 손님 패드에는 저장하고 잠시 뒤 보여요. 게임 이름은 번역하지 않아요.',
+                    actions: [
+                      AdminToolGroup(children: [
+                        AdminToolButton(icon: Icons.refresh, label: '다시 불러오기', onPressed: _loading ? null : _load),
+                      ]),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    '손님 패드의 영어·중국어·일본어 번역을 직접 고쳐요. 고친 번역은 같은 글이 쓰인 모든 곳(메뉴·옵션·카테고리·공지)에 들어가고, '
-                    '비운 언어는 자동 번역 그대로예요. 손님 패드에는 저장하고 잠시 뒤 보여요. 게임 이름은 번역하지 않아요.',
-                    style: TextStyle(color: Colors.black54, height: 1.5),
-                  ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 20),
                   // 124차: 왼쪽 세로 목록 + 오른쪽 글 목록 카드 (보드게임 관리와 같은 배치). 좁은 화면은 드롭다운
                   Expanded(
                     child: MediaQuery.sizeOf(context).width < 900

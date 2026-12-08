@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:boardpad/utils/difficulty_config.dart';
 import 'store_scope.dart';
 import 'usage_meter.dart';
 
@@ -160,6 +161,7 @@ class GameCatalog {
       // 사장님이 새로고침을 눌렀음(또는 패드가 꺼져 있던 사이에 눌렀음) → 다시 받기
       // 292차: 들고 있는 목록은 두고(바뀐 것만 받으려고) 낡았다고만 표시
       _day = null;
+      DifficultyConfig.markStale(); // 299차: '손님 앱 새로고침' 때 난이도 설정(이름·색·구간)도 다음에 쓸 때 다시 읽음
       revision.value++;
       // 서버 트리거가 syncAt을 찍기 전에 물어봤을 수 있어서 3분 뒤 한 번 더 (바뀐 것만 — 거의 안 읽음)
       _followTimer?.cancel();

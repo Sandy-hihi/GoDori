@@ -581,7 +581,8 @@ Future<void> showFilterPicker({
                             )
                           : null,
                       // 159차: 장르는 매장이 만든 이름이라 서버 번역(GenreNames), 그 밖에는 고정 번역
-                      label: Text(GenreNames.of(context, value), style: const TextStyle(fontSize: 17)),
+                      // 299차: 난이도는 매장이 정한 이름(언어별), 장르는 위처럼
+                      label: Text(showDifficultyColors ? difficultyName(context, value) : GenreNames.of(context, value), style: const TextStyle(fontSize: 17)),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
                         vertical: 8,

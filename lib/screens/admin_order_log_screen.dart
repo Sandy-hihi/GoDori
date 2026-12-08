@@ -1,3 +1,4 @@
+import 'package:boardpad/widgets/admin_page.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:boardpad/services/room_settings_service.dart';
@@ -213,7 +214,6 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final narrow = MediaQuery.sizeOf(context).width < 700;
     final orders = _entries.where((e) => !e.isCall).toList();
     final calls = _entries.where((e) => e.isCall).length;
     final total = orders.fold<int>(0, (n, e) => n + _price(e.data['price']));
@@ -226,50 +226,40 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
           AdminSidebar(currentScreen: 'orderLog', onNavigate: (s) => AdminSidebar.go(context, s)),
           Expanded(
             child: Padding(
-              padding: EdgeInsets.fromLTRB(narrow ? 16 : 32, narrow ? 16 : 32, narrow ? 16 : 32, 0),
+              padding: adminPagePadding(context, bottom: false),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    runSpacing: 8,
-                    children: [
-                      const Text('주문 기록', style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
-                      Wrap( // 275차: 버튼이 늘어서 좁은 화면에선 줄바꿈
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        runSpacing: 6,
-                        children: [
-                          IconButton(onPressed: () => _moveDay(-1), icon: const Icon(Icons.chevron_left), tooltip: '전날'),
-                          Text('${_day.month}월 ${_day.day}일${isToday ? ' (오늘)' : ''}',
-                              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-                          IconButton(
-                              onPressed: isToday ? null : () => _moveDay(1), icon: const Icon(Icons.chevron_right), tooltip: '다음 날'),
-                          const SizedBox(width: 8),
-                          OutlinedButton.icon(
-                            onPressed: _loading ? null : _load,
-                            icon: const Icon(Icons.refresh, size: 18),
-                            label: const Text('새로 보기'),
-                          ),
-                          const SizedBox(width: 8),
-                          // 275차: 이날 기록 모두 지우기
-                          OutlinedButton.icon(
-                            onPressed: _loading || _entries.isEmpty ? null : _deleteDay,
-                            style: OutlinedButton.styleFrom(foregroundColor: Colors.redAccent),
-                            icon: const Icon(Icons.delete_sweep_outlined, size: 18),
-                            label: const Text('이날 기록 모두 지우기'),
-                          ),
-                        ],
-                      ),
+                  // 299차: 모든 관리자 탭 공통 제목 줄 (아이콘 + 제목 + 설명 + 오른쪽 버튼) — 275차 버튼은 그대로
+                  AdminPageHeader(
+                    icon: Icons.receipt_long_rounded,
+                    title: '주문 기록',
+                    subtitle: '그날 들어온 주문과 직원 호출 기록이에요 (확인용). 주문 받기·상태 바꾸기는 매장 관리자 패드에서 해요. '
+                        '관리자 패드에서 삭제한 주문도 여기엔 남아요(패드에서 지움 표시). 기록에서 없애려면 완료된 주문 오른쪽 휴지통, 하루치를 한꺼번에 없애려면 [이날 기록 모두 지우기]를 눌러요.',
+                    actionsBesideFrom: 100000, // 설명이 길어서 버튼은 아래 줄
+                    actions: [
+                      AdminToolGroup(children: [
+                        IconButton(onPressed: () => _moveDay(-1), icon: const Icon(Icons.chevron_left), tooltip: '전날'),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: Text('${_day.month}월 ${_day.day}일${isToday ? ' (오늘)' : ''}',
+                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kAdminAccent)),
+                        ),
+                        IconButton(onPressed: isToday ? null : () => _moveDay(1), icon: const Icon(Icons.chevron_right), tooltip: '다음 날'),
+                      ]),
+                      AdminToolGroup(children: [
+                        AdminToolButton(icon: Icons.refresh, label: '새로 보기', onPressed: _loading ? null : _load),
+                        // 275차: 이날 기록 모두 지우기
+                        AdminToolButton(
+                          icon: Icons.delete_sweep_outlined,
+                          label: '이날 기록 모두 지우기',
+                          color: kAdminDanger,
+                          onPressed: _loading || _entries.isEmpty ? null : _deleteDay,
+                        ),
+                      ]),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    '그날 들어온 주문과 직원 호출 기록이에요 (확인용). 주문 받기·상태 바꾸기는 매장 관리자 패드에서 해요. '
-                    '관리자 패드에서 삭제한 주문도 여기엔 남아요(패드에서 지움 표시). 기록에서 없애려면 완료된 주문 오른쪽 휴지통, 하루치를 한꺼번에 없애려면 [이날 기록 모두 지우기]를 눌러요.',
-                    style: TextStyle(color: Colors.black54, height: 1.5),
-                  ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 16),
                   Wrap(
                     spacing: 12,
                     runSpacing: 8,

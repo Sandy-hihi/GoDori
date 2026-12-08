@@ -14,6 +14,7 @@ import 'package:boardpad/services/translate_sync.dart';
 import 'package:boardpad/utils/image_helper.dart';
 import 'package:boardpad/widgets/admin_dialog_width.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
+import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/app_network_image.dart';
 import 'package:boardpad/widgets/home/grid_edit_overlay.dart';
 import 'package:boardpad/widgets/home/home_view.dart';
@@ -620,12 +621,12 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
                     builder: (context, constraints) {
                       if (constraints.maxWidth < _stackBelow) return _buildNarrowBody(constraints);
                       return Padding(
-                        padding: const EdgeInsets.fromLTRB(28, 24, 28, 24),
+                        padding: adminPagePadding(context),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             _buildHeader(),
-                            const SizedBox(height: 12),
+                            const SizedBox(height: 16),
                             _buildErrors(),
                             Expanded(
                               child: Row(
@@ -653,7 +654,7 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
   Widget _buildNarrowBody(BoxConstraints constraints) {
     final previewMaxHeight = (constraints.maxHeight * 0.38).clamp(120.0, 460.0).toDouble();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+      padding: adminPagePadding(context, bottom: false),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -690,36 +691,19 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
 
   Widget _buildHeader({bool compact = false}) {
     final errors = _layout!.validate();
-    // 한 줄에 다 들어가면 제목 왼쪽·버튼 오른쪽, 좁으면 버튼이 아래 줄로 내려감
-    return Wrap(
-      alignment: WrapAlignment.spaceBetween,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: 16,
-      runSpacing: 12,
-      children: [
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('홈 화면 꾸미기', style: TextStyle(fontSize: compact ? 24 : 28, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 2),
-            const Text('저장하면 매장의 모든 손님 패드에 바로 적용돼요', style: TextStyle(color: Colors.black54)),
-          ],
-        ),
-        Wrap(
-          alignment: compact ? WrapAlignment.start : WrapAlignment.end,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            if (_dirty)
-              const Padding(
-                padding: EdgeInsets.only(right: 4),
-                child: Text('저장하지 않은 변경 사항이 있어요', style: TextStyle(color: _accent, fontWeight: FontWeight.w600)),
-              ),
-            ..._headerButtons(errors),
-          ],
-        ),
+    // 299차: 모든 관리자 탭 공통 제목 줄 (아이콘 + 제목 + 설명 + 오른쪽 버튼) — 좁으면 버튼이 아래 줄로
+    return AdminPageHeader(
+      icon: Icons.dashboard_customize_rounded,
+      title: '홈 화면 꾸미기',
+      subtitle: '저장하면 매장의 모든 손님 패드에 바로 적용돼요',
+      actionsBesideFrom: 1180,
+      actions: [
+        if (_dirty)
+          const Padding(
+            padding: EdgeInsets.only(right: 4),
+            child: Text('저장하지 않은 변경 사항이 있어요', style: TextStyle(color: _accent, fontWeight: FontWeight.w600)),
+          ),
+        ..._headerButtons(errors),
       ],
     );
   }
