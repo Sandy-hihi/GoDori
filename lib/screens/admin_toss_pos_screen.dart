@@ -85,7 +85,8 @@ class _Menu {
   final String category;
   final int price;
   final List<({String group, String name})> options;
-  const _Menu(this.id, this.name, this.category, this.price, this.options);
+  final Set<String> requiredGroups; // 279차: 손님이 꼭 고르는 옵션 그룹
+  const _Menu(this.id, this.name, this.category, this.price, this.options, [this.requiredGroups = const {}]);
 }
 
 class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
@@ -97,6 +98,9 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
   String? _catalogError;
   Map<String, String> _saved = {}; // 서버에 저장된 연결표
   Map<String, String?> _edit = {}; // 화면에서 바꾸는 중
+  // 279차: 옵션 직접 연결 — 저장된 것(키 = 메뉴|그룹|이름) · 화면에서 바꾸는 중(null = 연결 지움)
+  Map<String, TossOptLink> _optSaved = {};
+  Map<String, TossOptLink?> _optEdit = {};
   bool _saving = false;
   final Set<String> _retrying = {};
   Map<String, List<TossSetPart>> _setsSaved = {}; // 103차 서버에 저장된 세트 구성표
@@ -148,6 +152,10 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
                 for (final o in ((g as Map)['options'] as List? ?? const []))
                   (group: '${g['groupName'] ?? ''}', name: '${(o as Map)['name'] ?? ''}'),
             ],
+            {
+              for (final g in (d.data()['optionGroups'] as List? ?? const []))
+                if ((g as Map)['isRequired'] == true) '${g['groupName'] ?? ''}',
+            },
           ),
       ]..sort((a, b) => '${a.category} ${a.name}'.compareTo('${b.category} ${b.name}'));
       List<TossCatalogItem> catalog = const [];
@@ -167,6 +175,8 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
         _catalogError = catalogError;
         _saved = {for (final e in ((status['menuMap'] as Map?) ?? const {}).entries) '${e.key}': '${e.value}'};
         _edit = {};
+        _optSaved = {for (final l in TossOptLink.listFrom(status['optLinks'])) l.key: l};
+        _optEdit = {};
         _setsSaved = TossSetPart.mapFrom(status['setMap']);
         _sets = _copySets(_setsSaved);
         _categoryOrder = order;
@@ -192,7 +202,25 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
   }
 
   String? _current(String menuId) => _edit.containsKey(menuId) ? _edit[menuId] : _saved[menuId];
-  bool get _dirty => _edit.entries.any((e) => e.value != _saved[e.key]);
+  bool get _dirty => _edit.entries.any((e) => e.value != _saved[e.key]) || _optDirty;
+  // 279차: 옵션 직접 연결
+  bool get _optDirty => _optEdit.entries.any((e) => e.value?.c != _optSaved[e.key]?.c);
+  String? _optLinkOf(_Menu m, String g, String n) {
+    final k = TossOptLink.keyOf(m.id, g, n);
+    return _optEdit.containsKey(k) ? _optEdit[k]?.c : _optSaved[k]?.c;
+  }
+  List<TossOptLink> _optAll() {
+    final all = {..._optSaved};
+    for (final e in _optEdit.entries) {
+      if (e.value == null) {
+        all.remove(e.key);
+      } else {
+        all[e.key] = e.value!;
+      }
+    }
+    // 포스 상품 연결을 뺀 메뉴의 옵션 연결은 같이 버림
+    return [for (final l in all.values) if (_current(l.m) != null) l];
+  }
   TossCatalogItem? _item(String? value) {
     final id = TossMenuLink.parse(value)?.itemId;
     if (id == null) return null;
@@ -206,8 +234,25 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
   //   → 메뉴 연결에서 하나를 미리 골라 둬야 포스 상품으로 들어감
   List<TossCatalogOption> _fixable(_Menu m, TossCatalogItem item) => [
         for (final o in item.options)
-          if (o.required && !o.choices.any((c) => m.options.any((mo) => tossNormName(mo.name) == tossNormName(c.title)))) o,
+          if (o.required && !_guaranteed(m, o)) o,
       ];
+  // 279차: 손님이 꼭 고르는 고도리 옵션 그룹이 있고, 그 그룹 옵션이 모두 이 포스 옵션 칸으로 들어가면(직접 연결·같은 이름)
+  //   기본값이 없어도 됨. 아니면 손님이 이 칸 옵션을 안 고를 수 있어서 기본값이 필요
+  bool _guaranteed(_Menu m, TossCatalogOption o) {
+    bool into(({String group, String name}) mo) {
+      final l = _optLinkOf(m, mo.group, mo.name);
+      if (l != null) return l.startsWith('${o.id}=');
+      return o.choices.any((c) => tossNormName(c.title) == tossNormName(mo.name));
+    }
+    for (final g in m.requiredGroups) {
+      final opts = m.options.where((mo) => mo.group == g).toList();
+      if (opts.isNotEmpty && opts.every(into)) return true;
+    }
+    return false;
+  }
+  // 279차: 고도리 옵션 이름과 같은 포스 선택이 있음(자동으로 맞춤)
+  bool _autoHit(TossCatalogItem item, String name) =>
+      item.options.any((o) => o.choices.any((c) => tossNormName(c.title) == tossNormName(name)));
 
   // 이름으로 짝 찾기: ① 포스 상품 이름이 같음 ② 포스 상품의 필수 옵션 하나와 같음
   //   예: 고도리 '자몽 에이드' → 포스 '에이드' + [에이드: 자몽에이드],  '딸기 요거트 스무디' → '스무디' + [딸기 요거트]
@@ -260,14 +305,18 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
 
   Future<void> _save() async {
     final changes = {for (final e in _edit.entries) if (e.value != _saved[e.key]) e.key: e.value};
-    if (changes.isEmpty) return;
+    final optChanged = _optDirty || changes.values.any((v) => v == null);
+    if (changes.isEmpty && !optChanged) return;
     setState(() => _saving = true);
     try {
-      final map = await TossPosService.saveMenuMap(changes);
+      final map = changes.isEmpty ? _saved : await TossPosService.saveMenuMap(changes);
+      _saved = map; // 279차: 옵션 연결을 고를 때 새 연결표 기준(_current)
+      _edit = {};
+      final opts = optChanged ? await TossPosService.saveOptLinks(_optAll()) : null;
       if (!mounted) return;
       setState(() {
-        _saved = map;
-        _edit = {};
+        if (opts != null) _optSaved = {for (final l in opts) l.key: l};
+        _optEdit = {};
       });
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('메뉴 연결을 저장했어요. 다음 주문부터 반영돼요.')));
     } on TossPosException catch (e) {
@@ -613,14 +662,14 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
       }
     }
     if (item.price != null && item.price! + fixedPrice != m.price) notes.add('가격 다름(포스 ${item.price! + fixedPrice}원)');
-    final posChoices = {
-      for (final o in item.options)
-        if (!link.fixed.containsKey(o.id)) ...o.choices.map((c) => tossNormName(c.title)),
-    };
-    final missing = m.options.where((o) => !posChoices.contains(tossNormName(o.name))).map((o) => o.name).toList();
-    if (missing.isNotEmpty) notes.add('포스에 없는 옵션: ${missing.join(', ')} → 이 옵션을 고르면 이름만 보냄');
+    // 279차: 골라 둔 옵션은 '기본값'이라 그 칸에도 손님 옵션이 들어갈 수 있음 · 직접 연결한 옵션은 문제 아님
+    final missing = m.options
+        .where((o) => _optLinkOf(m, o.group, o.name) == null && !_autoHit(item, o.name))
+        .map((o) => o.name)
+        .toList();
+    if (missing.isNotEmpty) notes.add('포스와 이름이 다른 옵션: ${missing.join(', ')} → 아래에서 포스 옵션을 연결해 주세요 (안 하면 이 옵션을 고른 주문은 이름만 보냄)');
     final unpicked = _fixable(m, item).where((o) => !link.fixed.containsKey(o.id)).map((o) => o.title).toList();
-    if (unpicked.isNotEmpty) notes.add('포스 필수 옵션을 골라 주세요: ${unpicked.join(', ')} (안 고르면 이름만 보냄)');
+    if (unpicked.isNotEmpty) notes.add('포스 필수 옵션의 기본값을 골라 주세요: ${unpicked.join(', ')} (손님이 이 칸 옵션을 안 고르면 이름만 보냄)');
     if (item.soldOut) notes.add('포스에서 품절');
     return notes.isEmpty ? null : notes.join(' · ');
   }
@@ -630,15 +679,17 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
     final cur = link.fixed[o.id];
     final valid = o.choices.any((c) => c.id == cur);
     return Row(children: [
-      Text('${o.title}: ', style: const TextStyle(fontSize: 13, color: Colors.black54)),
+      Text('${o.title} 기본값: ', style: const TextStyle(fontSize: 13, color: Colors.black54)), // 279차: 손님이 이 칸을 안 고를 때만
       const SizedBox(width: 6),
       Expanded(
         child: DropdownButton<String?>(
           isExpanded: true,
           isDense: true,
           value: valid ? cur : null,
-          hint: const Text('하나 골라 주세요', style: TextStyle(fontSize: 13, color: _red)),
+          hint: Text(_fixable(m, item).contains(o) ? '기본값을 하나 골라 주세요' : '기본값 없음 (손님 옵션으로 정해짐)',
+              style: TextStyle(fontSize: 13, color: _fixable(m, item).contains(o) ? _red : Colors.black45)),
           items: [
+            if (valid) const DropdownMenuItem<String?>(value: null, child: Text('기본값 없음', style: TextStyle(fontSize: 13, color: Colors.black45))),
             for (final c in o.choices.where((c) => c.id.isNotEmpty))
               DropdownMenuItem<String?>(
                 value: c.id,
@@ -659,11 +710,52 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
     ]);
   }
 
+  // 279차: 고도리 옵션 하나 → 포스 옵션 선택 (또는 포스에 안 보냄)
+  Widget _optPicker(_Menu m, TossCatalogItem item, ({String group, String name}) o) {
+    final cur = _optLinkOf(m, o.group, o.name);
+    final values = <String>{'-', for (final g in item.options) for (final c in g.choices) if (c.id.isNotEmpty) '${g.id}=${c.id}'};
+    final auto = _autoHit(item, o.name);
+    return Row(children: [
+      Flexible(
+        child: Text('옵션 \'${o.group.isEmpty ? '' : '${o.group}: '}${o.name}\' → ',
+            style: const TextStyle(fontSize: 13, color: Colors.black54), overflow: TextOverflow.ellipsis),
+      ),
+      const SizedBox(width: 6),
+      Expanded(
+        child: DropdownButton<String?>(
+          isExpanded: true,
+          isDense: true,
+          value: cur != null && values.contains(cur) ? cur : null,
+          hint: Text(auto ? '자동 (이름 같은 포스 옵션)' : '연결 안 함 — 이 옵션을 고르면 이름만 보냄',
+              style: TextStyle(fontSize: 13, color: auto ? Colors.black45 : Colors.orange)),
+          items: [
+            DropdownMenuItem<String?>(
+                value: null, child: Text(auto ? '자동 (이름 같은 포스 옵션)' : '연결 안 함', style: const TextStyle(fontSize: 13, color: Colors.black45))),
+            for (final g in item.options)
+              for (final c in g.choices.where((c) => c.id.isNotEmpty))
+                DropdownMenuItem<String?>(
+                  value: '${g.id}=${c.id}',
+                  child: Text('${g.title}: ${c.title}${c.price == 0 ? '' : ' (+${c.price}원)'}', style: const TextStyle(fontSize: 13)),
+                ),
+            const DropdownMenuItem<String?>(
+                value: '-', child: Text('포스에 안 보냄 (추가 금액 없는 옵션만)', style: TextStyle(fontSize: 13))),
+          ],
+          onChanged: (v) => setState(() {
+            final k = TossOptLink.keyOf(m.id, o.group, o.name);
+            _optEdit[k] = v == null ? null : TossOptLink(m.id, o.group, o.name, v);
+            _touched.add(m.id);
+          }),
+        ),
+      ),
+    ]);
+  }
+
   Widget _menuRow(_Menu m) {
     final cur = _current(m.id);
     final item = _item(cur);
     final link = TossMenuLink.parse(cur);
-    final changed = _edit.containsKey(m.id) && _edit[m.id] != _saved[m.id];
+    final changed = (_edit.containsKey(m.id) && _edit[m.id] != _saved[m.id]) ||
+        _optEdit.entries.any((e) => e.key.startsWith('${m.id}|') && e.value?.c != _optSaved[e.key]?.c); // 279차
     final warn = item == null || link == null ? null : _mismatch(m, item, link);
     final missingItem = cur != null && item == null && _catalog.isNotEmpty;
     return Container(
@@ -702,6 +794,10 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
               if (item != null && link != null)
                 for (final o in item.options.where((o) => o.required && (link.fixed.containsKey(o.id) || _fixable(m, item).contains(o))))
                   _fixedPicker(m, item, link, o),
+              // 279차: 이름이 다른 고도리 옵션 → 포스 옵션 직접 연결
+              if (item != null && link != null)
+                for (final o in m.options.where((o) => _optLinkOf(m, o.group, o.name) != null || !_autoHit(item, o.name)))
+                  _optPicker(m, item, o),
               if (warn != null) Text(warn, style: const TextStyle(color: Colors.orange, fontSize: 12)),
             ]),
           ),
@@ -775,7 +871,15 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
     if (picked == null || !mounted) return;
     var v = picked.value;
     if (v != null && v == curItem) v = cur; // 같은 상품을 다시 고르면 미리 골라 둔 옵션은 그대로
+    final itemChanged = TossMenuLink.parse(v)?.itemId != curItem;
     setState(() {
+      if (itemChanged) {
+        // 279차: 다른 포스 상품이면 옵션 연결(그 상품의 옵션 ID)은 지움
+        for (final o in m.options) {
+          final k = TossOptLink.keyOf(m.id, o.group, o.name);
+          if (_optSaved.containsKey(k) || _optEdit[k] != null) _optEdit[k] = null;
+        }
+      }
       _edit[m.id] = v;
       _touched.add(m.id);
     });

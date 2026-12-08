@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:boardpad/services/room_settings_service.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -111,6 +112,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
   @override
   void initState() {
     super.initState();
+    quietFocus(_audioPlayer); // 279차
     _listenForStaffCalls();
     _listenForOrders();
     // 275차: 1분마다 '하루'가 바뀌었는지(아침 6시 지남) 보고 바뀌었으면 구독을 새로 (패드가 잠들었다 깨도 맞게)
@@ -799,6 +801,13 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
 /// 113차: 포스로 못 넘어간 주문 알림 — 토스 POS 연동 매장의 주문 중 최근 3시간 안에
 ///   포스 보내기 실패(failed) 또는 2분 넘게 '포스 대기'(queued·claimed)인 것.
 ///   새로 생기면 띵동 한 번. 포스 전원·인터넷을 확인하고 주문 카드의 '포스 실패 · 다시'로 다시 보냄
+/// 279차: 관리자 패드(안드로이드 앱)의 알림 소리는 '오디오 포커스'를 잡지 않게 — 기본값(gain)이면 소리 둘이 겹칠 때
+///   나중 소리가 먼저 소리를 끊음. 포스 연동 뒤 첫 주문에서 주문 소리가 안 났던 것(포스 알림 띵동 등과 겹침으로 추정)을 막음
+void quietFocus(AudioPlayer p) {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+  p.setAudioContext(AudioContext(android: const AudioContextAndroid(audioFocus: AndroidAudioFocus.none))).catchError((_) {});
+}
+
 class TossStuckBanner extends StatefulWidget {
   const TossStuckBanner({super.key});
 
@@ -821,6 +830,7 @@ class _TossStuckBannerState extends State<TossStuckBanner> {
   @override
   void initState() {
     super.initState();
+    quietFocus(_player); // 279차
     _tick = Timer.periodic(const Duration(seconds: 20), (_) {
       if (mounted) setState(() {});
     });
@@ -843,16 +853,25 @@ class _TossStuckBannerState extends State<TossStuckBanner> {
         final now = DateTime.now();
         final failed = <String>[];
         final waiting = <String>[];
+        final detail = <QueryDocumentSnapshot<Map<String, dynamic>>>[]; // 279차: 눌렀을 때 보여 줄 주문
         for (final d in snap.data?.docs ?? const <QueryDocumentSnapshot<Map<String, dynamic>>>[]) {
+          // 279차: 관리자 패드에서 [삭제](숨김)한 주문은 알림에서 뺌 — 예전엔 지운 주문의 실패 알림이 계속 떠 있었음
+          if (d.data()['padHiddenAt'] != null) continue;
           final t = (d.data()['tossPos'] as Map?) ?? const {};
           final room = '${d.data()['room'] ?? ''}'.replaceAll('#', '');
           final label = room.isEmpty ? '?' : '$room번';
           if (t['state'] == 'failed') {
             final at = _at(t['failedAt']);
-            if (at != null && now.difference(at) < _recent) failed.add('${d.id}|$label');
+            if (at != null && now.difference(at) < _recent) {
+              failed.add('${d.id}|$label');
+              detail.add(d);
+            }
           } else {
             final at = _at(t['queuedAt']);
-            if (at != null && now.difference(at) >= _waitLimit && now.difference(at) < _recent) waiting.add('${d.id}|$label');
+            if (at != null && now.difference(at) >= _waitLimit && now.difference(at) < _recent) {
+              waiting.add('${d.id}|$label');
+              detail.add(d);
+            }
           }
         }
         final all = [...failed, ...waiting];
@@ -863,7 +882,9 @@ class _TossStuckBannerState extends State<TossStuckBanner> {
         }
         if (all.isEmpty) return const SizedBox.shrink();
         final rooms = {for (final k in all) k.split('|').last}.join(', ');
-        return Container(
+        return GestureDetector( // 279차: 누르면 주문마다 왜 못 넘어갔는지
+          onTap: () => _showWhy(context, detail),
+          child: Container(
           width: double.infinity,
           margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -880,13 +901,73 @@ class _TossStuckBannerState extends State<TossStuckBanner> {
                 '포스로 넘어가지 못한 주문 ${all.length}건 ($rooms 방)'
                 '${failed.isNotEmpty ? ' · 실패 ${failed.length}건' : ''}'
                 '${waiting.isNotEmpty ? ' · 2분 넘게 대기 ${waiting.length}건' : ''}\n'
-                '포스 전원·인터넷을 확인하고, 주문 카드의 \'포스 실패 · 다시\'를 누르거나 포스에 직접 입력해 주세요.',
+                '눌러서 이유 보기 · 주문 카드의 \'포스 실패 · 다시\'를 누르거나 포스에 직접 입력해 주세요.',
                 style: const TextStyle(color: Color(0xFF8A4A0F), fontWeight: FontWeight.w600, height: 1.35),
               ),
             ),
+            const Icon(Icons.chevron_right, color: Color(0xFFE67E22)),
           ]),
+        ),
         );
       },
+    );
+  }
+
+  // 279차: 실패·대기 주문마다 이유 (서버가 적어 둔 tossPos.error를 그대로 + 무엇을 하면 되는지)
+  static String _hint(String err, bool failed, [String code = '']) {
+    if (failed && code == 'POS_UNKNOWN') return '포스가 주문을 넣다가 응답이 끊겨서 들어갔는지 알 수 없어요. 포스 테이블에 이 주문이 있는지 먼저 보고, 없을 때만 \'다시\'를 누르세요(두 번 들어가지 않게).';
+    if (failed && code == 'POS_REJECTED') return '포스가 주문을 받지 않았어요(상품·옵션·품절 문제가 흔해요). 아래 이유를 보고 고친 뒤 \'다시\'를 누르거나 포스에 직접 입력해 주세요.';
+    if (failed && (code == 'NO_TABLE' || code == 'NO_TABLE_API')) return '이 방에 맞는 포스 테이블을 찾지 못했어요. 포스 테이블 이름(방 번호)을 확인해 주세요.';
+    if (!failed) return '포스가 아직 주문을 가져가지 않았어요. 포스가 켜져 있는지, 인터넷이 되는지 확인해 주세요. 포스를 다시 시작하면 보통 바로 넘어가요.';
+    final e = err.toLowerCase();
+    if (e.contains('연결 안 된') || e.contains('연결하지 않')) return '이 메뉴가 포스 상품과 연결돼 있지 않아요. 관리자 웹 [토스 POS 연동]에서 메뉴를 연결하거나 \'고도리 기타\' 상품을 골라 두세요.';
+    if (e.contains('품절')) return '포스에서 품절로 돼 있는 상품·옵션이에요. 포스에서 품절을 풀고 \'다시\'를 누르세요.';
+    if (e.contains('테이블')) return '이 방에 맞는 포스 테이블을 찾지 못했어요. 포스 테이블 이름(방 번호)을 확인해 주세요.';
+    if (e.contains('옵션')) return '옵션이 포스와 맞지 않아요. 관리자 웹 [토스 POS 연동] 메뉴 연결에서 옵션을 연결해 주세요.';
+    if (e.contains('시간') || e.contains('응답') || e.contains('timeout')) return '포스가 제때 답하지 않았어요. 포스 화면에 주문이 들어갔는지 먼저 확인하고, 없으면 \'다시\'를 누르세요.';
+    return '포스 화면에 주문이 들어갔는지 먼저 확인하고, 없으면 주문 카드의 \'포스 실패 · 다시\'를 누르거나 포스에 직접 입력해 주세요.';
+  }
+
+  static List<Widget> _whyRows(QueryDocumentSnapshot<Map<String, dynamic>> d) {
+    final data = d.data();
+    final t = (data['tossPos'] as Map?) ?? const {};
+    final isFailed = t['state'] == 'failed';
+    final room = '${data['room'] ?? ''}'.replaceAll('#', '');
+    final items = (data['items'] as List? ?? const []).join(', ');
+    final err = '${t['error'] ?? ''}'.trim();
+    final warns = (t['warnings'] as List? ?? const []).map((w) => '$w').where((w) => w.isNotEmpty).toList();
+    final at = _at(isFailed ? t['failedAt'] : t['queuedAt']);
+    final mins = at == null ? null : DateTime.now().difference(at).inMinutes;
+    return [
+      Text('${room.isEmpty ? '?' : '$room번 방'} · ${data['time'] ?? ''}  ${isFailed ? '실패' : '대기 중${mins == null ? '' : ' ($mins분)'}'}',
+          style: TextStyle(fontWeight: FontWeight.bold, color: isFailed ? Colors.red : const Color(0xFFE67E22))),
+      if (items.isNotEmpty) Text(items, style: const TextStyle(color: Colors.black87)),
+      if (isFailed) Text('이유: ${err.isEmpty ? '(서버가 이유를 남기지 않았어요)' : err}', style: const TextStyle(color: Colors.black87)),
+      for (final w in warns) Text('참고: $w', style: const TextStyle(color: Colors.black54, fontSize: 13)),
+      const SizedBox(height: 4),
+      Text('→ ${_hint(err, isFailed, '${t['code'] ?? ''}')}', style: const TextStyle(color: Colors.black54, fontSize: 13, height: 1.35)),
+      const Divider(height: 20),
+    ];
+  }
+
+  void _showWhy(BuildContext context, List<QueryDocumentSnapshot<Map<String, dynamic>>> docs) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('포스로 넘어가지 못한 주문'),
+        content: SizedBox(
+          width: 520,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final d in docs) ..._whyRows(d),
+              ],
+            ),
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('닫기'))],
+      ),
     );
   }
 }

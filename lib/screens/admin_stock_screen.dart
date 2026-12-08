@@ -470,46 +470,70 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
   Widget _itemsTab(bool narrow) {
     final items = _items!;
     final groups = groupStockItems(items);
-    return ListView(children: [
-      _appInfoCard(),
-      const SizedBox(height: 12),
-      Wrap(spacing: 8, runSpacing: 8, children: [
-        ElevatedButton.icon(
-          style: ElevatedButton.styleFrom(backgroundColor: kAdminAccent, foregroundColor: Colors.white),
-          icon: const Icon(Icons.add),
-          label: const Text('항목 추가'),
-          onPressed: () => _editItem(null),
-        ),
-        OutlinedButton.icon(icon: const Icon(Icons.playlist_add), label: const Text('한꺼번에 추가'), onPressed: _bulkAdd),
-      ]),
-      const SizedBox(height: 12),
-      if (items.isEmpty)
-        _emptyCard(Icons.inventory_2_outlined, '재고 항목이 없어요', '[항목 추가] 또는 [한꺼번에 추가]로 직원이 셀 항목(콜라, 컵, 휴지…)을 만들어 주세요.')
-      else
-        for (final g in groups)
-          Card(
-            // 241차: 테두리 카드 (ListTile이 그려지게 Card(Material) 그대로)
-            elevation: 0,
-            color: Colors.white,
-            margin: const EdgeInsets.only(bottom: 12),
-            shape: AdminPanel.cardShape,
-            child: Padding(
+    // 278차: 페이지 전체가 스크롤 하나 — 카테고리마다 SliverReorderableList라서
+    // 끌다가 화면 위·아래 끝에 가면 페이지가 저절로 움직임 (예전 카드 안 목록은 자기 안에서만 스크롤하려 해서 안 됐음)
+    return CustomScrollView(slivers: [
+      SliverToBoxAdapter(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          _appInfoCard(),
+          const SizedBox(height: 12),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(backgroundColor: kAdminAccent, foregroundColor: Colors.white),
+              icon: const Icon(Icons.add),
+              label: const Text('항목 추가'),
+              onPressed: () => _editItem(null),
+            ),
+            OutlinedButton.icon(icon: const Icon(Icons.playlist_add), label: const Text('한꺼번에 추가'), onPressed: _bulkAdd),
+          ]),
+          const SizedBox(height: 12),
+          if (items.isEmpty)
+            _emptyCard(Icons.inventory_2_outlined, '재고 항목이 없어요', '[항목 추가] 또는 [한꺼번에 추가]로 직원이 셀 항목(콜라, 컵, 휴지…)을 만들어 주세요.'),
+        ]),
+      ),
+      for (final (gi, g) in groups.indexed)
+        SliverPadding(
+          key: ValueKey('cat-${g.key}'), // 끄는 중에 카테고리가 생기거나 없어져도 목록 상태가 다른 카테고리에 안 붙게
+          padding: const EdgeInsets.only(bottom: 12),
+          // 241차 테두리 카드 모양 그대로 (Card 대신 DecoratedSliver)
+          sliver: DecoratedSliver(
+            decoration: const ShapeDecoration(color: Colors.white, shape: AdminPanel.cardShape),
+            sliver: SliverPadding(
               padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                  child: Row(children: [
-                    const Icon(Icons.folder_outlined, size: 18, color: kAdminAccent),
-                    const SizedBox(width: 6),
-                    Text(g.key, style: const TextStyle(fontWeight: FontWeight.w800, color: kAdminAccent)),
-                    const SizedBox(width: 8),
-                    AdminBadge('${g.value.length}개', color: kAdminMuted),
-                  ]),
+              sliver: SliverMainAxisGroup(slivers: [
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                    child: Row(children: [
+                      const Icon(Icons.folder_outlined, size: 18, color: kAdminAccent),
+                      const SizedBox(width: 6),
+                      Text(g.key, style: const TextStyle(fontWeight: FontWeight.w800, color: kAdminAccent)),
+                      const SizedBox(width: 8),
+                      AdminBadge('${g.value.length}개', color: kAdminMuted),
+                    ]),
+                  ),
                 ),
-                for (var i = 0; i < g.value.length; i++) _itemRow(g.value, i, narrow),
+                // 278차: 왼쪽 손잡이(⋮⋮)를 끌어서 순서 바꾸기 (메뉴 관리처럼) — 같은 카테고리 안에서, 바로 저장
+                SliverReorderableList(
+                  itemCount: g.value.length,
+                  onReorderItem: (from, to) => _reorder(groups, gi, from, to),
+                  // 끄는 항목: 흰 바탕 + 그림자 (없으면 글자만 둥둥 떠 보임)
+                  proxyDecorator: (child, index, animation) => Material(
+                    elevation: 6,
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    child: child,
+                  ),
+                  itemBuilder: (context, i) => Material(
+                    key: ValueKey(g.value[i].id),
+                    type: MaterialType.transparency, // ListTile 눌림 표시가 흰 카드 위에 보이게
+                    child: _itemRow(g.value, i, narrow),
+                  ),
+                ),
               ]),
             ),
           ),
+        ),
     ]);
   }
 
@@ -534,20 +558,18 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
     final it = list[i];
     return ListTile(
         dense: narrow,
-        leading: Row(mainAxisSize: MainAxisSize.min, children: [
-          IconButton(
-            tooltip: '위로',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.arrow_upward, size: 18),
-            onPressed: i == 0 ? null : () => _swap(list[i - 1], it),
-          ),
-          IconButton(
-            tooltip: '아래로',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.arrow_downward, size: 18),
-            onPressed: i == list.length - 1 ? null : () => _swap(it, list[i + 1]),
-          ),
-        ]),
+        leading: list.length < 2
+            ? const SizedBox(width: 24) // 항목 1개면 손잡이 자리만 (이름 줄 맞춤)
+            : ReorderableDragStartListener(
+                index: i,
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.grab,
+                  child: Tooltip(
+                    message: '끌어서 순서 바꾸기',
+                    child: Icon(Icons.drag_indicator, color: Colors.grey.shade500),
+                  ),
+                ),
+              ),
         title: Row(children: [
           Flexible(child: Text(it.name, style: const TextStyle(fontWeight: FontWeight.w600), overflow: TextOverflow.ellipsis)),
           if (!it.active) ...[const SizedBox(width: 8), _chip('숨김 · 앱에 안 나옴', Colors.black54)],
@@ -573,9 +595,12 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
     );
   }
 
-  Future<void> _swap(StockItem a, StockItem b) async {
+  Future<void> _reorder(List<MapEntry<String, List<StockItem>>> groups, int gi, int from, int to) async {
+    final orders = reorderStockItems(groups, gi, from, to);
+    if (orders.isEmpty) return;
+    // 화면은 따로 안 바꿈 — 일괄 쓰기를 보내는 순간 Firestore가 구독에 새 순서를 바로 넣어 줌
     try {
-      await StockService.swapOrder(a, b);
+      await StockService.setOrders(orders);
     } catch (e) {
       _toast('순서를 바꾸지 못했어요: $e');
     }

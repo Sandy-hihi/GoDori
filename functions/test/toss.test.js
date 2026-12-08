@@ -9,6 +9,7 @@ const { createMemoryTossData } = require('../src/toss-data');
 const { createTossRoutes } = require('../src/toss-routes');
 const {
   TossError, createTossClient, buildTossOrder, fakeCatalogFromMenus, signWebhook, verifyWebhook, parseOrderKey, orderKeyOf, parseMapEntry, normName,
+  cleanOptLinks, optLinkOf,
 } = require('../src/toss');
 
 const MENUS = [
@@ -45,7 +46,7 @@ test('buildTossOrder: 포스에서 필수 옵션으로 묶인 메뉴 — 옵션�
   const r = buildTossOrder({ storeId: 's', orderId: 'o', order, menuMap: { a1: '500:52=522' }, catalogById: cat });
   const li = r.body.order.lineItems[0];
   assert.equal(li.targetType, 'ITEM');
-  assert.deepEqual(li.optionChoices.map((c) => c.optionChoiceId), ['522', '511', '532']);
+  assert.deepEqual(li.optionChoices.map((c) => c.optionChoiceId), ['511', '532', '522']); // 279차: 손님 옵션 먼저, 골라 둔 값(기본값)은 뒤
   assert.equal(li.itemPrice.priceValue, 4500); // 4800 - 고정 옵션 300 → 합계는 고도리 그대로
   assert.equal(r.body.order.chargePrice.totalAmount, 9600);
   assert.deepEqual(r.warnings, []);
@@ -62,6 +63,51 @@ test('buildTossOrder: 포스에서 필수 옵션으로 묶인 메뉴 — 옵션�
   assert.equal(parseMapEntry('500:52'), null);
   assert.equal(normName(' 왕메리카노(32oz) '), normName('왕메리카노'));
   assert.equal(normName('바닐라 라뗴'), normName('바닐라라떼'));
+});
+
+test('279차: 세트 — 손님이 고른 옵션이 골라 둔 기본값보다 먼저 · 옵션 직접 연결 · 0원 옵션 빼고 보내기', () => {
+  // 포스 세트: [소스(필수): 양념치킨·머스타드] [떡볶이(필수): 기본맛·로제] [토핑(필수): 없음·치즈추가]
+  const set = {
+    id: '700', title: '떡볶이-치킨 세트', price: { priceValue: 12700 }, state: 'ON_SALE',
+    options: [
+      { id: '71', title: '소스', minChoices: 1, maxChoices: 1, choices: [{ id: '711', title: '양념치킨', priceValue: 0 }, { id: '712', title: '머스타드', priceValue: 0 }] },
+      { id: '72', title: '떡볶이', minChoices: 1, maxChoices: 1, choices: [{ id: '721', title: '기본맛', priceValue: 0 }, { id: '722', title: '로제', priceValue: 500 }] },
+      { id: '73', title: '토핑', minChoices: 1, maxChoices: 1, choices: [{ id: '731', title: '없음', priceValue: 0 }, { id: '732', title: '치즈추가', priceValue: 2500 }] },
+    ],
+  };
+  const cat = new Map([['700', set]]);
+  const menuMap = { s1: '700:72=721,73=731' }; // 떡볶이·토핑 기본값
+  const optLinks = cleanOptLinks([
+    { m: 's1', g: '치킨', n: '양념', c: '71=711' },
+    { m: 's1', g: '떡볶이', n: '매콤', c: '72=721' },
+    { m: 's1', g: '토핑', n: '떡볶이 치즈 추가', c: '73=732' },
+  ]);
+  const order = (opts, base = 12700) => ({ room: '#3', price: '', notes: '', lines: [line('s1', '떡볶이 치킨 세트', base, 1, opts)] });
+  // 머스타드(이름 같음) + 로제(이름 같음) + 치즈 추가(직접 연결) → 기본값은 안 씀
+  const r = buildTossOrder({ storeId: 's', orderId: 'o', menuMap, optLinks, catalogById: cat,
+    order: order([{ group: '치킨', name: '머스타드', price: 0 }, { group: '떡볶이', name: '로제', price: 500 }, { group: '토핑', name: '떡볶이 치즈 추가', price: 2500 }]) });
+  const li = r.body.order.lineItems[0];
+  assert.equal(li.targetType, 'ITEM');
+  assert.deepEqual(li.optionChoices.map((c) => c.optionChoiceId), ['712', '722', '732']);
+  assert.equal(li.itemPrice.priceValue, 12700);
+  // 양념(직접 연결) + 매콤(직접 연결), 토핑 안 고름 → 토핑만 기본값 '없음'
+  const r2 = buildTossOrder({ storeId: 's', orderId: 'o', menuMap, optLinks, catalogById: cat,
+    order: order([{ group: '치킨', name: '양념', price: 0 }, { group: '떡볶이', name: '매콤', price: 0 }]) });
+  assert.deepEqual(r2.body.order.lineItems[0].optionChoices.map((c) => c.optionChoiceId), ['711', '721', '731']);
+  assert.deepEqual(r2.warnings, []);
+  // '-' = 포스에 안 보냄(0원 옵션만). 값 있는 옵션을 빼려 하면 이름만
+  const skip = cleanOptLinks([{ m: 's1', g: '떡볶이', n: '매콤', c: '-' }, { m: 's1', g: '토핑', n: '떡볶이 치즈 추가', c: '-' }]);
+  const r3 = buildTossOrder({ storeId: 's', orderId: 'o', menuMap: { s1: '700:71=711,72=721,73=731' }, optLinks: skip, catalogById: cat,
+    order: order([{ group: '떡볶이', name: '매콤', price: 0 }]) });
+  assert.equal(r3.body.order.lineItems[0].targetType, 'ITEM');
+  const r4 = buildTossOrder({ storeId: 's', orderId: 'o', menuMap: { s1: '700:71=711,72=721,73=731' }, optLinks: skip, catalogById: cat,
+    order: order([{ group: '토핑', name: '떡볶이 치즈 추가', price: 2500 }]) });
+  assert.equal(r4.body.order.lineItems[0].targetType, 'AD_HOC');
+  // 다른 메뉴의 연결은 안 씀 · 메모에 [고도리] 없음
+  assert.equal(optLinkOf(optLinks, 'other', '치킨', '양념'), null);
+  assert.equal(r.body.order.memo, '3번 방');
+  // 잘못된 연결 값은 거절
+  assert.throws(() => cleanOptLinks([{ m: 's1', g: 'a', n: 'b', c: 'x' }]), (e) => e.code === 'INVALID_OPT_LINK');
 });
 
 test('buildTossOrder: 연결된 메뉴는 포스 상품·옵션 ID로, 나머지는 임의 상품', () => {

@@ -166,6 +166,35 @@ List<MapEntry<String, List<StockItem>>> groupStockItems(Iterable<StockItem> item
   return out.entries.toList();
 }
 
+/// 278차: 카테고리 안에서 끌어 옮긴 뒤 → 바꿀 순서 {항목ID: 새 order} (바뀐 항목만)
+/// [groups] = groupStockItems 결과, [from]·[to] = ReorderableListView.onReorderItem 값(빼고 난 목록 기준 자리).
+/// 보통: 그 카테고리가 쓰던 order 값들을 새 차례대로 다시 나눠 줌 → 다른 카테고리·카테고리 순서는 그대로, 쓰기 최소.
+/// order가 겹친 항목이 있으면(예전 데이터) 화면 순서 전체를 0, 10, 20…으로 다시 매김.
+Map<String, int> reorderStockItems(List<MapEntry<String, List<StockItem>>> groups, int groupIndex, int from, int to) {
+  if (groupIndex < 0 || groupIndex >= groups.length) return const {};
+  final before = groups[groupIndex].value;
+  if (from == to || from < 0 || to < 0 || from >= before.length || to >= before.length) return const {};
+  final moved = [...before];
+  moved.insert(to, moved.removeAt(from));
+  final all = [for (final g in groups) ...g.value.map((e) => e.order)];
+  final out = <String, int>{};
+  if (all.toSet().length == all.length) {
+    final slots = before.map((e) => e.order).toList()..sort();
+    for (var i = 0; i < moved.length; i++) {
+      if (moved[i].order != slots[i]) out[moved[i].id] = slots[i];
+    }
+    return out;
+  }
+  var n = 0;
+  for (var k = 0; k < groups.length; k++) {
+    for (final it in k == groupIndex ? moved : groups[k].value) {
+      if (it.order != n * 10) out[it.id] = n * 10;
+      n++;
+    }
+  }
+  return out;
+}
+
 /// 숫자 보기 좋게: 3.0 → '3', 2.5 → '2.5', 1234 → '1,234'
 String stockNum(num? v) {
   if (v == null) return '-';
@@ -374,14 +403,16 @@ class StockService {
 
   static Future<void> deleteItem(String id) => _items.doc(id).delete();
 
-  /// 두 항목 순서 바꾸기 (↑↓)
-  static Future<void> swapOrder(StockItem a, StockItem b) async {
-    final batch = FirebaseFirestore.instance.batch();
-    var oa = a.order, ob = b.order;
-    if (oa == ob) ob = oa + 1;
-    batch.update(_items.doc(a.id), {'order': ob, 'updatedAt': FieldValue.serverTimestamp()});
-    batch.update(_items.doc(b.id), {'order': oa, 'updatedAt': FieldValue.serverTimestamp()});
-    await batch.commit();
+  /// 278차: 순서 저장 (끌어서 옮기기) — {항목ID: order}, 바뀐 항목만 넘김
+  static Future<void> setOrders(Map<String, int> orders) async {
+    final entries = orders.entries.toList();
+    for (var i = 0; i < entries.length; i += 400) {
+      final batch = FirebaseFirestore.instance.batch();
+      for (final e in entries.skip(i).take(400)) {
+        batch.update(_items.doc(e.key), {'order': e.value, 'updatedAt': FieldValue.serverTimestamp()});
+      }
+      await batch.commit();
+    }
   }
 
   /// 최근 재고 조사 (최근 것부터)

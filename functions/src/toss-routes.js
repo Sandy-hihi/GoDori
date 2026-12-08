@@ -49,7 +49,7 @@
 
 const {
   TossError, createFakeToss, fakeCatalogFromMenus, buildTossOrder, parseOrderKey, orderKeyOf, verifyWebhook, catalogView, parseMapEntry,
-  pluginLineItems, cleanSetMap, setMapForPlugin, posSoldOutScan, posSoldOutOptionKeys,
+  pluginLineItems, cleanSetMap, setMapForPlugin, posSoldOutScan, posSoldOutOptionKeys, cleanOptLinks,
 } = require('./toss');
 const { cycleEntry, CLAIM_TIMEOUT_MS } = require('./toss-data');
 const crypto = require('crypto');
@@ -192,6 +192,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         orderId,
         order: claim.order,
         menuMap: cfg.menuMap || {},
+        optLinks: cfg.optLinks || [], // 279차
         catalogById: new Map(catalog.map((i) => [String(i.id), i])),
         nowIso,
       });
@@ -361,7 +362,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
           const menu = menus.get(id);
           if (!menu) continue;
           const e = parseMapEntry((cfg.menuMap || {})[id]);
-          optChanges[id] = cur.has(id) && e ? posSoldOutOptionKeys(menu, cfg.menuMap[id], byId.get(e.itemId)) : [];
+          optChanges[id] = cur.has(id) && e ? posSoldOutOptionKeys({ ...menu, id }, cfg.menuMap[id], byId.get(e.itemId), cfg.optLinks || []) : [];
         }
         await data.setMenusPosSoldOutOptions(storeId, optChanges);
         await data.patchConfig(storeId, { posSoldOutChoices: scan.choiceSig });
@@ -398,7 +399,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       if (!order) continue;
       try {
         if (!catalogById) catalogById = new Map((await catalogOf(cfg)).map((i) => [String(i.id), i]));
-        const { body: built, warnings } = buildTossOrder({ storeId, orderId: o.id, order, menuMap: cfg.menuMap || {}, catalogById, nowIso });
+        const { body: built, warnings } = buildTossOrder({ storeId, orderId: o.id, order, menuMap: cfg.menuMap || {}, optLinks: cfg.optLinks || [], catalogById, nowIso });
         // 113차: 연결 안 된 메뉴 → 관리자가 정한 '고도리 기타' 포스 상품 줄 + 메모(원래 이름·옵션·값). 포스는 그 상품 값으로 계산
         const etc = cfg.etcItemId ? catalogById.get(String(cfg.etcItemId)) : null;
         const lines = etc ? built.order.lineItems.map((li) => etcLine(li, etc, warnings)) : built.order.lineItems;
@@ -867,6 +868,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         merchantName: cfg.merchantName || '',
         printOrderSheet: cfg.printOrderSheet === true,
         menuMap: cfg.menuMap || {},
+        optLinks: Array.isArray(cfg.optLinks) ? cfg.optLinks : [], // 279차
         setMap: cfg.setMap || {},
         etcItemId: cfg.etcItemId || null, // 113차
         posSoldOutMenus: Array.isArray(cfg.posSoldOutMenus) ? cfg.posSoldOutMenus : [], // 113차
@@ -929,6 +931,20 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       linkCache.clear();
       return { ok: true, etcItemId: v };
     }
+    // 279차: 고도리 옵션 → 포스 옵션 선택 직접 연결 (목록 통째로 바꿈)
+    if (path === '/api/toss/opt-links' && req.method === 'POST') {
+      await linkedConfig(user.store);
+      let clean;
+      try {
+        clean = cleanOptLinks(body.links);
+      } catch (err) {
+        if (err instanceof TossError) throw httpError(400, err.code, err.message);
+        throw err;
+      }
+      await data.patchConfig(user.store, { optLinks: clean });
+      linkCache.clear();
+      return { ok: true, optLinks: clean };
+    }
     if (path === '/api/toss/set-map' && req.method === 'POST') {
       await linkedConfig(user.store);
       let clean;
@@ -987,6 +1003,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         ...cfg,
         printOrderSheet: before.printOrderSheet === true,
         menuMap: sameMerchant ? before.menuMap || {} : {},
+        ...(sameMerchant && Array.isArray(before.optLinks) ? { optLinks: before.optLinks } : {}), // 279차
         ...(sameMerchant && cfg.mode === 'live' && before.via === 'plugin' ? { via: 'plugin' } : {}),
         linkedAt: new Date(now()).toISOString(),
       });

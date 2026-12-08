@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'package:boardpad/l10n/guest_language.dart';
 import 'package:boardpad/screens/game_list_screen.dart';
 import 'package:boardpad/services/game_catalog.dart';
+import 'package:boardpad/services/pad_image_cache.dart';
 import 'package:boardpad/services/popular_rank_service.dart';
 import 'package:boardpad/utils/image_helper.dart';
 import 'package:boardpad/widgets/app_network_image.dart';
@@ -17,6 +20,8 @@ import 'home_theme.dart';
 /// 순위가 없으면 손님 화면에선 숨김(관리자 미리보기는 안내).
 
 const _red = Color(0xFFE5483B);
+// 280차: 펼친 순위 사진을 메모리에 올릴 크기 — 미리 풀어 두기(_precachePanel)와 같은 값이어야 함
+const _panelImgW = 160;
 const _flame = Color(0xFFF2672E);
 
 class PopularRankWidget extends StatefulWidget {
@@ -36,6 +41,8 @@ class _PopularRankWidgetState extends State<PopularRankWidget> {
   Timer? _reload;
   int _index = 0;
   bool _open = false;
+  // 280차: 펼친 순위 사진 10장을 미리 풀어 둔 주소 묶음 (펼치는 0.28초 동안 사진 풀기가 겹쳐 버벅이던 것)
+  String _precached = '';
 
   @override
   void initState() {
@@ -83,6 +90,30 @@ class _PopularRankWidgetState extends State<PopularRankWidget> {
 
   String _title(Map<String, dynamic> g) => guestField(context, g, 'title');
 
+  /// 280차: 홈에 순위가 보이면 펼친 순위의 사진 10장을 기기 저장소 → 메모리로 미리 풀어 둠.
+  /// 순위(사진 주소)가 바뀔 때만 다시 함. 인터넷 읽기는 늘지 않음(이미 저장된 사진은 기기에서 읽음).
+  void _precachePanel(List<PopularEntry> entries) {
+    if (kIsWeb || widget.preview) return;
+    final urls = [
+      for (final e in entries)
+        if (hasValidImage((_games[e.gameId]?['imageUrl'] ?? '').toString())) _games[e.gameId]!['imageUrl'].toString(),
+    ];
+    final key = urls.join('|');
+    if (key.isEmpty || key == _precached) return;
+    _precached = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      for (final u in urls) {
+        // AppNetworkImage(cacheWidth: _panelImgW)가 쓰는 것과 같은 열쇠(CachedNetworkImage 안쪽과 같음)
+        precacheImage(
+          ResizeImage(CachedNetworkImageProvider(u, cacheManager: PadImageCache.manager), width: _panelImgW),
+          context,
+          onError: (_, _) {},
+        );
+      }
+    });
+  }
+
   void _openGame(String id) {
     homeGo(context, GameListScreen(roomNumber: widget.roomNumber, initialGameId: id));
   }
@@ -110,7 +141,8 @@ class _PopularRankWidgetState extends State<PopularRankWidget> {
       transitionBuilder: (ctx, anim, _, child) {
         final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
         return FadeTransition(
-          opacity: CurvedAnimation(parent: anim, curve: const Interval(0, 0.6)),
+          // 280차: 반투명으로 겹쳐 그리는 시간을 앞 25%로 줄임(큰 패널 전체를 반투명으로 그리는 게 무거움)
+          opacity: CurvedAnimation(parent: anim, curve: const Interval(0, 0.25)),
           child: ScaleTransition(
             alignment: origin,
             scale: Tween(begin: 0.15, end: 1.0).animate(curved),
@@ -118,7 +150,7 @@ class _PopularRankWidgetState extends State<PopularRankWidget> {
           ),
         );
       },
-      pageBuilder: (ctx, _, _) {
+      pageBuilder: (ctx, anim, _) {
         final screen = MediaQuery.sizeOf(ctx);
         return Center(
           child: ConstrainedBox(
@@ -126,7 +158,14 @@ class _PopularRankWidgetState extends State<PopularRankWidget> {
               maxWidth: (screen.width * 0.86).clamp(300.0, 900.0).toDouble(),
               maxHeight: (screen.height * 0.88).clamp(260.0, 760.0).toDouble(),
             ),
-            child: _Panel(entries: entries, games: _games, title: _title),
+            // 280차: 패널을 따로 그려 둠 — 커지는 동안 사진이 나타나도 패널만 다시 그림
+            // 280차: 그림자(elevation 12)는 다 펼쳐진 뒤에만 — 커지는 동안 매 순간 큰 그림자를 다시 그리던 것
+            child: RepaintBoundary(
+              child: _WhenDone(
+                animation: anim,
+                builder: (done) => _Panel(entries: entries, games: _games, title: _title, elevation: done ? 12 : 0),
+              ),
+            ),
           ),
         );
       },
@@ -147,6 +186,7 @@ class _PopularRankWidgetState extends State<PopularRankWidget> {
             maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: kMuted)),
       );
     }
+    _precachePanel(entries);
     final e = entries[_index % entries.length];
     final g = _games[e.gameId]!;
     final rolling = ClipRect(
@@ -293,12 +333,55 @@ class PopularChange extends StatelessWidget {
   }
 }
 
+/// 280차: 애니메이션이 끝났는지(completed)만 보고 다시 그림 — 매 프레임 다시 그리지 않음
+class _WhenDone extends StatefulWidget {
+  final Animation<double> animation;
+  final Widget Function(bool done) builder;
+  const _WhenDone({required this.animation, required this.builder});
+
+  @override
+  State<_WhenDone> createState() => _WhenDoneState();
+}
+
+class _WhenDoneState extends State<_WhenDone> {
+  bool get _done => widget.animation.status == AnimationStatus.completed;
+
+  void _status(AnimationStatus _) {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.animation.addStatusListener(_status);
+  }
+
+  @override
+  void didUpdateWidget(covariant _WhenDone old) {
+    super.didUpdateWidget(old);
+    if (old.animation != widget.animation) {
+      old.animation.removeStatusListener(_status);
+      widget.animation.addStatusListener(_status);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.animation.removeStatusListener(_status);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_done);
+}
+
 /// 펼친 순위 (1~5 | 6~10 두 줄)
 class _Panel extends StatelessWidget {
   final List<PopularEntry> entries;
   final Map<String, Map<String, dynamic>> games;
   final String Function(Map<String, dynamic>) title;
-  const _Panel({required this.entries, required this.games, required this.title});
+  final double elevation;
+  const _Panel({required this.entries, required this.games, required this.title, this.elevation = 12});
 
   @override
   Widget build(BuildContext context) {
@@ -306,7 +389,9 @@ class _Panel extends StatelessWidget {
     final cols = [entries.take(half).toList(), entries.skip(half).toList()];
     return Material(
       color: Colors.white,
-      elevation: 12,
+      elevation: elevation,
+      // 280차: 열린 뒤에는 그림자가 서서히 나타나고, 닫기 시작하면 바로 없앰(줄어드는 동안 그림자를 다시 그리지 않게)
+      animationDuration: elevation > 0 ? kThemeChangeDuration : Duration.zero,
       shadowColor: Colors.black26,
       borderRadius: BorderRadius.circular(22),
       clipBehavior: Clip.antiAlias,
@@ -373,7 +458,7 @@ class _Panel extends StatelessWidget {
               width: 56,
               height: 56,
               child: hasValidImage(img)
-                  ? AppNetworkImage(imageUrl: img, fit: BoxFit.cover, cacheWidth: 160)
+                  ? AppNetworkImage(imageUrl: img, fit: BoxFit.cover, cacheWidth: _panelImgW)
                   : const ColoredBox(color: kBg, child: Icon(Icons.casino_outlined, size: 26, color: kMuted)),
             ),
           ),

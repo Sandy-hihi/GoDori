@@ -15,6 +15,26 @@ void main() {
     expect(const StockItem(id: 'x', name: 'x').categoryLabel, '기타');
   });
 
+  test('278차 끌어서 순서 바꾸기: 그 카테고리 order 값만 다시 나눔', () {
+    const fanta = StockItem(id: 'd', name: '환타', category: '음료', unit: '캔', order: 40);
+    final g = groupStockItems([cola, cider, cup, fanta]); // 소모품[컵 10], 음료[콜라 20, 사이다 30, 환타 40]
+    // 환타(2)를 맨 위(0)로 → 환타 20, 콜라 30, 사이다 40 (컵은 그대로)
+    expect(reorderStockItems(g, 1, 2, 0), {'d': 20, 'a': 30, 'c': 40});
+    // 콜라(0)를 맨 아래(빼고 난 목록 기준 2)로 → 사이다 20, 환타 30, 콜라 40
+    expect(reorderStockItems(g, 1, 0, 2), {'c': 20, 'd': 30, 'a': 40});
+    expect(reorderStockItems(g, 1, 1, 1), isEmpty);
+    expect(reorderStockItems(g, 5, 0, 1), isEmpty);
+    expect(reorderStockItems(g, 1, 0, 9), isEmpty);
+  });
+
+  test('278차 order가 겹친 예전 데이터: 화면 순서 전체를 0,10,20…으로', () {
+    const a = StockItem(id: 'a', name: '가', category: '음료', order: 0);
+    const b = StockItem(id: 'b', name: '나', category: '음료', order: 0);
+    const c = StockItem(id: 'c', name: '다', category: '소모품', order: 5);
+    final g = groupStockItems([a, b, c]); // 음료[가 0, 나 0], 소모품[다 5]
+    expect(reorderStockItems(g, 0, 1, 0), {'a': 10, 'c': 20}); // 나는 이미 0이라 안 씀
+  });
+
   test('숫자 글자·차이·부족', () {
     expect(stockNum(3.0), '3');
     expect(stockNum(2.5), '2.5');

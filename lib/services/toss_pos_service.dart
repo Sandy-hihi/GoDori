@@ -94,6 +94,26 @@ class TossMenuLink {
   String encode() => fixed.isEmpty ? itemId : '$itemId:${fixed.entries.map((e) => '${e.key}=${e.value}').join(',')}';
 }
 
+/// 279차: 고도리 옵션 하나 → 포스 옵션 선택 (이름이 달라 자동으로 못 맞추는 옵션)
+///   c: '포스옵션ID=선택ID' 또는 '-'(포스에 안 보냄 — 0원 옵션만). 서버 functions/src/toss.js cleanOptLinks 와 같은 규칙
+class TossOptLink {
+  final String m; // 고도리 메뉴 ID
+  final String g; // 옵션 그룹 이름
+  final String n; // 옵션 이름
+  final String c;
+  const TossOptLink(this.m, this.g, this.n, this.c);
+
+  String get key => keyOf(m, g, n);
+  static String keyOf(String m, String g, String n) => '$m|${tossNormName(g)}|${tossNormName(n)}';
+
+  Map<String, dynamic> toJson() => {'m': m, 'g': g, 'n': n, 'c': c};
+
+  static List<TossOptLink> listFrom(Object? raw) => [
+        for (final e in (raw as List? ?? const []))
+          if (e is Map) TossOptLink('${e['m'] ?? ''}', '${e['g'] ?? ''}', '${e['n'] ?? ''}', '${e['c'] ?? ''}'),
+      ];
+}
+
 /// 세트 구성품 (103차) — entry는 메뉴 연결과 같은 모양('상품ID' 또는 '상품ID:옵션ID=선택ID,…'), qty 1~20
 ///   when: '' = 항상, '옵션ID=선택ID' = 세트에서 그 옵션 선택을 골랐을 때만 (예: [떡볶이] 로제 → 로제 떡볶이)
 ///   서버 functions/src/toss.js cleanSetMap 과 같은 규칙
@@ -193,6 +213,12 @@ class TossPosService {
   }
 
   /// 메뉴 연결 바꾸기 — 값이 null이면 연결 끊기. 바뀐 뒤 전체 연결표
+  /// 279차: 고도리 옵션 → 포스 옵션 선택 직접 연결 (목록 통째로 저장)
+  static Future<List<TossOptLink>> saveOptLinks(List<TossOptLink> links) async {
+    final r = await _call('POST', '/api/toss/opt-links', body: {'links': [for (final l in links) l.toJson()]});
+    return TossOptLink.listFrom(r['optLinks']);
+  }
+
   static Future<Map<String, String>> saveMenuMap(Map<String, String?> map) async {
     final r = await _call('POST', '/api/toss/menu-map', body: {'map': map});
     return {for (final e in ((r['menuMap'] as Map?) ?? const {}).entries) '${e.key}': '${e.value}'};
