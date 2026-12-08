@@ -242,11 +242,11 @@ const safeId = (v) => {
   return Number.isSafeInteger(n) ? n : String(v);
 };
 function pluginLineItems(lineItems, catalogById = new Map()) {
-  return (lineItems || []).map((li) => {
+  return (lineItems || []).flatMap((li) => {
     const unit = Math.max(0, asInt(li.itemPrice && li.itemPrice.priceValue));
     if (li.targetType === 'ITEM') {
       const item = catalogById.get(String(li.targetId)) || {};
-      return {
+      const one = {
         diningOption: 'HERE',
         // 100차 시험: 포스 SDK가 zod로 검사 — item.id·category.id는 숫자, category는 꼭 있어야 함(Open API 상품 목록은 ID가 문자열)
         item: {
@@ -265,25 +265,40 @@ function pluginLineItems(lineItems, catalogById = new Map()) {
         // 113차: 연결 안 된 메뉴를 '고도리 기타' 상품으로 넣을 때 원래 메뉴 이름·옵션·값
         ...(li.memo ? { memo: String(li.memo).slice(0, 100) } : {}),
       };
+      // 285차: 줄 할인 — 포스는 chargePrice를 무시하고 상품 값(+고른 선택 값)으로 계산하므로 전액이면 그 값만큼. 수량은 1개씩 줄로 나눠 할인 값이 어긋나지 않게
+      const d = li[DISC];
+      if (!d) return [one];
+      let full = asInt(item.price && item.price.priceValue);
+      for (const c of li.optionChoices || []) {
+        for (const o of item.options || []) {
+          const ch = (o.choices || []).find((x) => String(x.id) === String(c.optionChoiceId));
+          if (ch) full += choicePrice(ch);
+        }
+      }
+      const amount = d.all ? full : Math.min(full || d.amount, d.amount);
+      const n = Math.max(1, asInt(li.quantity));
+      return Array.from({ length: n }, () => ({ ...one, quantity: { value: 1 }, ...(amount > 0 ? { discounts: [{ title: d.title, amountMoney: { value: amount } }] } : {}) }));
     }
     const opts = li.optionChoices || [];
     const optTotal = opts.reduce((s, c) => s + Math.max(0, asInt(c.price)), 0);
     const memo = opts.map((c) => `${c.title}${asInt(c.price) ? `(+${asInt(c.price)})` : ''}`).join(', ').slice(0, 100);
-    return {
+    return [{
       diningOption: 'HERE',
       item: { title: String((li.item && li.item.title) || ''), ...(li.item && li.item.category ? { category: li.item.category } : {}), type: 'ITEM' },
       quantity: { value: li.quantity },
       chargePrice: { value: unit + optTotal },
       optionChoices: [],
       ...(memo ? { memo } : {}),
-    };
+    }];
   });
 }
 
 // 279차: 고도리 옵션 → 포스 옵션 선택 직접 연결 (이름이 달라서 자동으로 못 맞추는 옵션)
 //   optLinks: [{ m: 고도리 메뉴 ID, g: 옵션 그룹 이름, n: 옵션 이름, c: '포스옵션ID=선택ID' 또는 '-'(포스에 안 보냄 — 0원 옵션만) }] (최대 500)
 const OPT_LINKS_MAX = 500;
-const OPT_LINK_RE = /^(?:-|\d{1,19}=\d{1,19}|@\d{1,19}(?::\d{1,19}=\d{1,19}(?:,\d{1,19}=\d{1,19})*)?)$/; // 282차: '@상품ID[:옵션ID=선택ID,…]' = 이 옵션을 고르면 다른 포스 상품으로 보냄
+// 285차: 뒤에 '!all'(상품 값 전액 할인) 또는 '!금액' 을 붙이면 그 줄에 할인을 붙임 (예: 리뷰 이벤트 감자튀김 → 3,500원 −3,500원)
+const OPT_LINK_RE = /^(?:-|\d{1,19}=\d{1,19}|@\d{1,19}(?::\d{1,19}=\d{1,19}(?:,\d{1,19}=\d{1,19})*)?(?:!(?:all|\d{1,7}))?)$/;
+const DISC = Symbol('lineDiscount'); // JSON에 안 실림 — pluginLineItems가 읽음 // 282차: '@상품ID[:옵션ID=선택ID,…]' = 이 옵션을 고르면 다른 포스 상품으로 보냄
 function cleanOptLinks(raw) {
   if (!Array.isArray(raw)) throw new TossError(400, 'INVALID_OPT_LINKS', '옵션 연결이 올바르지 않아요.');
   if (raw.length > OPT_LINKS_MAX) throw new TossError(400, 'TOO_MANY_OPT_LINKS', `옵션 연결은 ${OPT_LINKS_MAX}개까지예요.`);
@@ -308,7 +323,11 @@ function optLinkOf(optLinks, menuId, group, name) {
     if (!l || String(l.m) !== String(menuId)) continue;
     if (normName(l.g) !== normName(group) || normName(l.n) !== normName(name)) continue;
     if (l.c === '-') return { skip: true };
-    if (String(l.c || '').startsWith('@')) { const e = parseMapEntry(String(l.c).slice(1)); return e ? { swap: e } : null; }
+    if (String(l.c || '').startsWith('@')) {
+      const [base, d] = String(l.c).slice(1).split('!');
+      const e = parseMapEntry(base);
+      return e ? { swap: e, discount: d ? (d === 'all' ? { all: true } : { amount: Number(d) }) : null } : null;
+    }
     const [optionId, choiceId] = String(l.c || '').split('=');
     if (optionId && choiceId) return { optionId, choiceId };
   }
@@ -336,12 +355,14 @@ function buildTossOrder({ storeId, orderId, order, menuMap = {}, optLinks = [], 
     let entry = parseMapEntry(menuMap[line.menuId]);
     let swapOpt = null;
     let swapErr = '';
+    let swapDisc = null;
     for (const o of options) {
       const l = optLinkOf(optLinks, line.menuId, o.group, o.name);
       if (!l || !l.swap) continue;
       if (swapOpt) { swapErr = `'${name}'에 '다른 포스 상품으로 보내기' 옵션이 둘 이상 골라졌어요 — 이름만 보냈어요.`; break; }
       swapOpt = o;
       entry = l.swap;
+      swapDisc = l.discount || null;
     }
     const item = entry && !swapErr ? catalogById.get(entry.itemId) : null;
     if (swapErr) warnings.push(swapErr);
@@ -398,12 +419,14 @@ function buildTossOrder({ storeId, orderId, order, menuMap = {}, optLinks = [], 
       if (!problem) {
         const posPrice = item.price && item.price.priceValue;
         const want = base + (swapOpt ? Math.max(0, asInt(swapOpt.price)) : 0);
-        if (posPrice != null && asInt(posPrice) + fixedPrice !== want) {
+        if (!swapDisc && posPrice != null && asInt(posPrice) + fixedPrice !== want) {
           warnings.push(`'${name}' 가격이 포스(${asInt(posPrice) + fixedPrice}원)와 고도리(${want}원)가 달라요.`);
         }
         // 골라 둔 옵션 값만큼 상품 값에서 빼서 합계는 고도리 가격 그대로
         const priced = { ...itemPrice, priceValue: Math.max(0, base + (swapOpt ? Math.max(0, asInt(swapOpt.price)) : 0) - fixedPrice) };
-        return { diningOption: 'HERE', targetType: 'ITEM', targetId: String(item.id), itemPrice: priced, quantity, optionChoices: picked };
+        const out = { diningOption: 'HERE', targetType: 'ITEM', targetId: String(item.id), itemPrice: priced, quantity, optionChoices: picked };
+        if (swapDisc) out[DISC] = { title: name.slice(0, 30), ...swapDisc };
+        return out;
       }
       warnings.push(problem);
     }
@@ -486,7 +509,11 @@ function verifyWebhook({ secret, headers, rawBody, now = Date.now(), toleranceMs
 //   when(103차 추가): 세트 줄에서 그 옵션 선택을 골랐을 때만 빼는 구성품 (예: [떡볶이] 로제 → 로제 떡볶이). 없으면 항상
 const SET_MAX = 100;
 const SET_PARTS_MAX = 20;
-const WHEN_RE = /^(\d{1,19})=(\d{1,19})$/;
+const WHEN_ONE = /^(\d{1,19})=(\d{1,19})$/;
+const WHEN_MAX = 5;
+// 284차: 조건 여러 개 = '옵션ID=선택ID,옵션ID=선택ID' (모두 골랐을 때만)
+const whenList = (v) => String(v || '').split(',').filter(Boolean);
+const whenOk = (v) => { const l = whenList(v); return l.length >= 1 && l.length <= WHEN_MAX && l.every((x) => WHEN_ONE.test(x)); };
 function cleanSetMap(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new TossError(400, 'INVALID_SET_MAP', '세트 구성이 올바르지 않아요.');
   const keys = Object.keys(raw);
@@ -505,7 +532,7 @@ function cleanSetMap(raw) {
       if (parsed.itemId === setId) throw new TossError(400, 'SELF_PART', '세트 상품을 자기 구성품으로 넣을 수 없어요.');
       if (qty < 1 || qty > 20) throw new TossError(400, 'INVALID_QTY', '구성품 개수는 1~20개예요.');
       const when = String((p && p.when) || '');
-      if (when && !WHEN_RE.test(when)) throw new TossError(400, 'INVALID_WHEN', '구성품 조건(옵션 선택)이 올바르지 않아요.');
+      if (when && !whenOk(when)) throw new TossError(400, 'INVALID_WHEN', '구성품 조건(옵션 선택)이 올바르지 않아요.');
       return when ? { entry, qty, when } : { entry, qty };
     });
   }
@@ -573,10 +600,11 @@ function setMapForPlugin(setMap) {
     parts: (parts || []).map((p) => {
       const e = parseMapEntry(p.entry);
       if (!e) return null;
-      const w = WHEN_RE.exec(String(p.when || ''));
+      const ws = whenOk(p.when) ? whenList(p.when).map((x) => safeId(WHEN_ONE.exec(x)[2])) : [];
       return {
         itemId: safeId(e.itemId), qty: asInt(p.qty) || 1, choices: e.fixed.map((f) => ({ id: safeId(f.choiceId), quantity: 1 })),
-        ...(w ? { whenChoice: safeId(w[2]) } : {}),
+        ...(ws.length ? { whenChoice: ws[0] } : {}), // 옛 플러그인(0.4.11 이하)은 첫 조건만 봄
+        ...(ws.length > 1 ? { whenChoices: ws } : {}), // 0.4.12~: 모두 골랐을 때만
       };
     }).filter(Boolean),
   })).filter((s) => s.parts.length);

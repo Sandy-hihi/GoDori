@@ -400,32 +400,51 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
   }
 
   // 구성품 조건: 항상 / 세트 상품의 포스 옵션 선택을 골랐을 때만 (예: [떡볶이] 로제 → 로제 떡볶이)
+  //   284차: 조건 여러 개 — 옵션 칸(떡볶이·토핑…)마다 하나씩 고르면 모두 골랐을 때만 (when = '옵션ID=선택ID,옵션ID=선택ID')
   Widget _whenPicker(String setId, int i, TossSetPart part) {
     final setItem = _byId(setId);
-    final choices = <(String, String)>[
-      if (setItem != null)
-        for (final o in setItem.options)
-          for (final c in o.choices)
-            if (o.id.isNotEmpty && c.id.isNotEmpty) ('${o.id}=${c.id}', '[${o.title}] ${c.title}'),
-    ];
-    final valid = part.when.isEmpty || choices.any((c) => c.$1 == part.when);
-    return Row(children: [
-      const Text('조건: ', style: TextStyle(fontSize: 13, color: Colors.black54)),
-      const SizedBox(width: 6),
-      Expanded(
-        child: DropdownButton<String>(
-          isExpanded: true,
-          isDense: true,
-          value: valid ? part.when : null,
-          hint: const Text('고른 옵션이 포스에 없어요 — 다시 골라 주세요', style: TextStyle(fontSize: 13, color: _red)),
-          items: [
-            const DropdownMenuItem<String>(value: '', child: Text('항상 (세트를 팔면 언제나)', style: TextStyle(fontSize: 13))),
-            for (final c in choices)
-              DropdownMenuItem<String>(value: c.$1, child: Text('${c.$2} 을(를) 골랐을 때만', style: const TextStyle(fontSize: 13))),
-          ],
-          onChanged: _savingSets || choices.isEmpty ? null : (v) => _putPart(setId, i, part.copyWith(when: v ?? '')),
-        ),
-      ),
+    final groups = setItem == null ? const <TossCatalogOption>[] : [for (final o in setItem.options) if (o.id.isNotEmpty && o.choices.any((c) => c.id.isNotEmpty)) o];
+    final cur = <String, String>{
+      for (final x in part.when.split(',')) if (x.contains('=')) x.split('=')[0]: x.split('=')[1],
+    };
+    final known = {for (final o in groups) o.id: {for (final c in o.choices) c.id}};
+    final stale = cur.entries.any((e) => !(known[e.key]?.contains(e.value) ?? false));
+    void set(String optId, String? choiceId) {
+      final next = {...cur};
+      if (choiceId == null || choiceId.isEmpty) {
+        next.remove(optId);
+      } else {
+        next[optId] = choiceId;
+      }
+      _putPart(setId, i, part.copyWith(when: next.entries.map((e) => '${e.key}=${e.value}').join(',')));
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(cur.isEmpty ? '조건: 항상 (세트를 팔면 언제나) — 맛에 따라 빼려면 아래에서 고르세요' : '조건: 아래를 ${cur.length > 1 ? '모두 ' : ''}골랐을 때만',
+          style: const TextStyle(fontSize: 13, color: Colors.black54)),
+      if (cur.length > 1)
+        const Text('※ 조건 2개 이상은 포스 플러그인 0.4.12를 올린 뒤부터 모두 만족해야 빠져요 (그 전에는 첫 조건만 봐요).', style: TextStyle(fontSize: 12, color: Colors.orange)),
+      if (stale)
+        Row(children: [
+          const Expanded(child: Text('고른 옵션이 포스에 없어요 — 다시 골라 주세요', style: TextStyle(fontSize: 13, color: _red))),
+          TextButton(onPressed: _savingSets ? null : () => _putPart(setId, i, part.copyWith(when: '')), child: const Text('조건 지우기')),
+        ]),
+      for (final o in groups)
+        Row(children: [
+          SizedBox(width: 90, child: Text('${o.title}:', style: const TextStyle(fontSize: 13, color: Colors.black54), overflow: TextOverflow.ellipsis)),
+          Expanded(
+            child: DropdownButton<String>(
+              isExpanded: true,
+              isDense: true,
+              value: known[o.id]!.contains(cur[o.id]) ? cur[o.id] : '',
+              items: [
+                const DropdownMenuItem<String>(value: '', child: Text('상관없음', style: TextStyle(fontSize: 13, color: Colors.black45))),
+                for (final c in o.choices.where((c) => c.id.isNotEmpty)) DropdownMenuItem<String>(value: c.id, child: Text(c.title, style: const TextStyle(fontSize: 13))),
+              ],
+              onChanged: _savingSets ? null : (v) => set(o.id, v),
+            ),
+          ),
+        ]),
     ]);
   }
 
@@ -753,8 +772,10 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
     final cur = _optLinkOf(m, o.group, o.name);
     final values = <String>{'-', for (final g in item.options) for (final c in g.choices) if (c.id.isNotEmpty) '${g.id}=${c.id}'};
     final auto = _autoHit(item, o.name);
-    final swapItem = cur != null && cur.startsWith('@') ? _item(cur.substring(1)) : null; // 282차
-    final swapLink = swapItem == null ? null : TossMenuLink.parse(cur!.substring(1));
+    final swapBase = cur != null && cur.startsWith('@') ? cur.substring(1).split('!').first : '';
+    final swapDisc = cur != null && cur.contains('!') ? cur.split('!').last : ''; // 285차: '' · 'all' · 금액
+    final swapItem = swapBase.isEmpty ? null : _item(swapBase); // 282차
+    final swapLink = swapItem == null ? null : TossMenuLink.parse(swapBase);
     final row = Row(children: [
       Flexible(
         child: Text('옵션 \'${o.group.isEmpty ? '' : '${o.group}: '}${o.name}\' → ',
@@ -821,13 +842,58 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
                 onChanged: (v) => setState(() {
                   if (v == null) return;
                   final k = TossOptLink.keyOf(m.id, o.group, o.name);
-                  _optEdit[k] = TossOptLink(m.id, o.group, o.name, '@${TossMenuLink(swapItem.id, {...swapLink.fixed, r.id: v}).encode()}');
+                  _optEdit[k] = TossOptLink(m.id, o.group, o.name, '@${TossMenuLink(swapItem.id, {...swapLink.fixed, r.id: v}).encode()}${swapDisc.isEmpty ? '' : '!$swapDisc'}');
                   _touched.add(m.id);
                 }),
               ),
             ),
           ]),
         ),
+      // 285차: 이 줄에 할인 붙이기 (예: 리뷰 이벤트 감자튀김 3,500원 − 할인 3,500원)
+      Padding(
+        padding: const EdgeInsets.only(left: 16, top: 2),
+        child: Row(children: [
+          const Text('할인: ', style: TextStyle(fontSize: 13, color: Colors.black54)),
+          Expanded(
+            child: DropdownButton<String>(
+              isExpanded: true,
+              isDense: true,
+              value: swapDisc.isEmpty ? '' : (swapDisc == 'all' ? 'all' : 'amt'),
+              items: [
+                const DropdownMenuItem<String>(value: '', child: Text('없음', style: TextStyle(fontSize: 13))),
+                const DropdownMenuItem<String>(value: 'all', child: Text('상품 값 전액 할인 (0원으로) — 포스 할인 내역에 메뉴 이름으로 찍힘', style: TextStyle(fontSize: 13))),
+                DropdownMenuItem<String>(value: 'amt', child: Text(swapDisc.isNotEmpty && swapDisc != 'all' ? '금액 직접: $swapDisc원 할인' : '금액 직접 입력…', style: const TextStyle(fontSize: 13))),
+              ],
+              onChanged: (v) async {
+                String d = v ?? '';
+                if (v == 'amt') {
+                  final ctrl = TextEditingController(text: swapDisc.isNotEmpty && swapDisc != 'all' ? swapDisc : '');
+                  final got = await showDialog<String>(
+                    context: context,
+                    builder: (dc) => AlertDialog(
+                      title: const Text('할인 금액 (원)'),
+                      content: TextField(controller: ctrl, autofocus: true, keyboardType: TextInputType.number, decoration: const InputDecoration(hintText: '예: 3500')),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(dc), child: const Text('취소')),
+                        FilledButton(onPressed: () => Navigator.pop(dc, ctrl.text.trim()), child: const Text('확인')),
+                      ],
+                    ),
+                  );
+                  final n = int.tryParse(got ?? '');
+                  if (n == null || n <= 0 || n > 9999999) return;
+                  d = '$n';
+                }
+                if (!mounted) return;
+                setState(() {
+                  final k = TossOptLink.keyOf(m.id, o.group, o.name);
+                  _optEdit[k] = TossOptLink(m.id, o.group, o.name, '@${TossMenuLink(swapItem.id, swapLink.fixed).encode()}${d.isEmpty ? '' : '!$d'}');
+                  _touched.add(m.id);
+                });
+              },
+            ),
+          ),
+        ]),
+      ),
     ]);
   }
 
@@ -912,23 +978,8 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
                   _fixedPicker(m, item, link, o),
               // 279차: 이름이 다른 고도리 옵션 → 포스 옵션 직접 연결
               if (item != null && link != null)
-                for (final o in m.options.where((o) => _optLinkOf(m, o.group, o.name) != null || !_autoHit(item, o.name)))
+                for (final o in m.options) // 284차: 이름이 같아 자동으로 맞춰지는 옵션도 직접 바꿀 수 있게 전부 보여 줌
                   _optPicker(m, item, o),
-              // 281차: 이름이 같아 자동으로 맞춰지는 옵션은 위에 안 나와서 '옵션이 하나뿐'으로 보였음 → 한 줄로 보여 줌
-              if (item != null && link != null) ...() {
-                final auto = [
-                  for (final o in m.options)
-                    if (_optLinkOf(m, o.group, o.name) == null && _autoHit(item, o.name)) o.name,
-                ];
-                if (auto.isEmpty) return const <Widget>[];
-                return [
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Text('이름이 같아 자동으로 맞춰지는 옵션 ${auto.length}개: ${auto.join(', ')}',
-                        style: const TextStyle(fontSize: 12, color: Colors.black45, height: 1.4)),
-                  ),
-                ];
-              }(),
               if (warn != null) Text(warn, style: const TextStyle(color: Colors.orange, fontSize: 12)),
             ]),
           ),

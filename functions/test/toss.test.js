@@ -9,7 +9,7 @@ const { createMemoryTossData } = require('../src/toss-data');
 const { createTossRoutes } = require('../src/toss-routes');
 const {
   TossError, createTossClient, buildTossOrder, fakeCatalogFromMenus, signWebhook, verifyWebhook, parseOrderKey, orderKeyOf, parseMapEntry, normName,
-  cleanOptLinks, optLinkOf,
+  cleanOptLinks, optLinkOf, pluginLineItems,
 } = require('../src/toss');
 
 const MENUS = [
@@ -136,6 +136,27 @@ test('282차: 옵션 → 다른 포스 상품으로 보내기 (치즈 떡볶이 
   assert.equal(c.body.order.lineItems[0].targetType, 'AD_HOC');
   assert.deepEqual(optLinkOf(optLinks, 'c1', '맛', '로제').swap.itemId, '701');
   assert.throws(() => cleanOptLinks([{ m: 'c1', g: 'a', n: 'b', c: '@x' }]), (e) => e.code === 'INVALID_OPT_LINK');
+});
+
+test('285차: 옵션 → 다른 포스 상품 + 줄 할인(리뷰 이벤트 감자튀김 3,500원 −3,500원)', () => {
+  const potato = { id: '900', title: '케이준 감자 튀김', category: { id: 5, title: '튀김' }, price: { priceValue: 3500 }, state: 'ON_SALE',
+    options: [{ id: '9', title: '소스', minChoices: 1, maxChoices: 1, choices: [{ id: '91', title: '케찹', priceValue: 500 }] }] };
+  const ev = { id: '800', title: '리뷰 이벤트', category: { id: 1, title: '이용' }, price: { priceValue: 0 }, state: 'ON_SALE', options: [] };
+  const cat = new Map([['800', ev], ['900', potato]]);
+  const optLinks = cleanOptLinks([{ m: 'r1', g: '리뷰', n: '감자 튀김', c: '@900:9=91!all' }, { m: 'r1', g: '리뷰', n: '일부', c: '@900:9=91!1000' }]);
+  assert.deepEqual(optLinkOf(optLinks, 'r1', '리뷰', '감자 튀김').discount, { all: true });
+  assert.deepEqual(optLinkOf(optLinks, 'r1', '리뷰', '일부').discount, { amount: 1000 });
+  const mk = (n, q) => ({ room: '#1', price: '', notes: '', lines: [line('r1', '리뷰 이벤트', 1000, q, [{ group: '리뷰', name: n, price: 0 }])] });
+  const r = buildTossOrder({ storeId: 's', orderId: 'o', menuMap: { r1: '800' }, optLinks, catalogById: cat, order: mk('감자 튀김', 2) });
+  const pl = pluginLineItems(r.body.order.lineItems, cat);
+  assert.equal(pl.length, 2); // 수량 2 → 1개씩 2줄
+  assert.equal(pl[0].item.id, 900);
+  assert.deepEqual(pl[0].discounts, [{ title: '리뷰 이벤트', amountMoney: { value: 4000 } }]); // 3500 + 케찹 500
+  assert.equal(pl[0].quantity.value, 1);
+  const r2 = buildTossOrder({ storeId: 's', orderId: 'o', menuMap: { r1: '800' }, optLinks, catalogById: cat, order: mk('일부', 1) });
+  assert.deepEqual(pluginLineItems(r2.body.order.lineItems, cat)[0].discounts[0].amountMoney.value, 1000);
+  assert.ok(!JSON.stringify(r.body).includes('lineDiscount'));
+  assert.throws(() => cleanOptLinks([{ m: 'r1', g: 'a', n: 'b', c: '@900!x' }]), (e) => e.code === 'INVALID_OPT_LINK');
 });
 
 test('buildTossOrder: 연결된 메뉴는 포스 상품·옵션 ID로, 나머지는 임의 상품', () => {
@@ -722,6 +743,13 @@ test('세트 구성품 (103차): 관리자가 세트 → 구성품 저장 → �
   assert.deepEqual(w.body.setMap['500'][1], { entry: '13', qty: 1, when: '8=81' });
   const pw = await call('POST', '/api/toss/plugin/poll', { body: { ...dev, token, setMapRev: p1.body.setMapRev } });
   assert.deepEqual(pw.body.sets[0].parts.map((x) => x.whenChoice), [undefined, 81, 82]);
+  // 284차: 조건 여러 개(모두 골랐을 때만)
+  assert.equal((await save({ 500: [{ entry: '12', qty: 1, when: '8=81,x' }] })).status, 400);
+  const w2 = await save({ 500: [{ entry: '12', qty: 1, when: '8=81,9=92' }] });
+  assert.equal(w2.status, 200);
+  const pw2 = await call('POST', '/api/toss/plugin/poll', { body: { ...dev, token, setMapRev: pw.body.setMapRev } });
+  assert.deepEqual(pw2.body.sets[0].parts[0].whenChoices, [81, 92]);
+  assert.equal(pw2.body.sets[0].parts[0].whenChoice, 81);
   // 비우기 → 빈 목록을 다시 보냄
   await call('POST', '/api/toss/set-map', { token: 'admin', body: { map: {} } });
   const p3 = await call('POST', '/api/toss/plugin/poll', { body: { ...dev, token, setMapRev: p1.body.setMapRev } });
