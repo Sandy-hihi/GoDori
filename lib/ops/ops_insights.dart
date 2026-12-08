@@ -325,8 +325,7 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
     final start = page * _pageSize;
     final menus = allMenus.skip(start).take(_pageSize).toList();
     final totalItems = _num(((d['summary'] as Map?) ?? const {})['items']);
-    final table = SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+    final table = OpsHScroll(
       child: DataTable(
         columnSpacing: 22,
         dataRowMinHeight: 58,
@@ -406,8 +405,7 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
     final page = _gamePage.clamp(0, pages - 1);
     final start = page * _pageSize;
     final games = allGames.skip(start).take(_pageSize).toList();
-    final table = SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+    final table = OpsHScroll(
       child: DataTable(
         columnSpacing: 22,
         dataRowMinHeight: 58,

@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 
 import 'package:boardpad/widgets/admin_colors.dart';
@@ -212,5 +213,43 @@ class OpsToc extends ChangeNotifier {
   void dispose() {
     scroll.dispose();
     super.dispose();
+  }
+}
+
+/// 가로로 넓은 표용 스크롤 (309차) — 눈에 보이는 스크롤 막대 + 마우스·터치패드로 끌어서도 움직임
+/// (웹 데스크톱은 기본이 마우스 드래그·막대 없음이라 잘린 열이 안 보였음)
+class OpsHScroll extends StatefulWidget {
+  final Widget child;
+  const OpsHScroll({super.key, required this.child});
+
+  @override
+  State<OpsHScroll> createState() => _OpsHScrollState();
+}
+
+class _OpsHScrollState extends State<OpsHScroll> {
+  final _c = ScrollController();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(
+        dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad, PointerDeviceKind.stylus},
+      ),
+      child: Scrollbar(
+        controller: _c,
+        thumbVisibility: true,
+        child: SingleChildScrollView(
+          controller: _c,
+          scrollDirection: Axis.horizontal,
+          child: Padding(padding: const EdgeInsets.only(bottom: 14), child: widget.child),
+        ),
+      ),
+    );
   }
 }

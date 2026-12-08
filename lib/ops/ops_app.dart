@@ -553,19 +553,91 @@ class _StoresTabState extends State<_StoresTab> {
     }
   }
 
-  Widget _featureSwitch(Map<String, dynamic> s, String key, String label, bool fallback, bool busy) {
+  // 309차: 매장 카드의 기능 스위치·토스 줄을 '설정' 팝업으로 모음 — 키 · 짧은 이름 · 설명 · 기본값
+  static const _featureDefs = <(String, String, String, bool)>[
+    ('tossPos', '토스 POS 연동', '패드 주문을 토스 POS로 보내는 연동 기능이에요. 토스 쪽 연동 승인·매장 연결이 끝난 뒤에 켜 주세요.', false),
+    ('adminDashboard', '패드 관리자 대시보드(방 0)', '관리자 패드(방 0)에 대시보드를 보여요.', true),
+    ('stock', '재고관리(신청 매장)', '관리자 웹 \'재고관리\' 탭과 재고 앱을 열어요.', false), // 148차
+    ('p6Sync', '월 정액권 앱 게임 연동(플랫폼6)', '보드게임 관리 [정액권 앱과 맞추기]와 정액권 앱 신호를 켜요. 플랫폼6 전용이에요.', false), // 149차
+    ('tasks', '업무 분배 허용', '매장용 패드 업무 탭을 허용해요. 켜면 사장님 매장 설정에 \'사용\' 스위치가 보여요(실제로 쓰려면 사장님이 켬).', false), // 232차
+    ('parking', '주차 관리 허용', '매장용 패드 주차 탭을 허용해요. 켜면 사장님 매장 설정에 \'사용\' 스위치가 보여요.', false),
+  ];
+
+  bool _featureOn(Map<String, dynamic> s, String key, bool fallback) {
     final f = s['features'] is Map ? s['features'] as Map : const {};
-    final on = f[key] is bool ? f[key] as bool : fallback;
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      SizedBox(
-        height: 32,
-        child: FittedBox(
-          child: Switch(value: on, activeTrackColor: _green, onChanged: busy ? null : (v) => _setFeature(s, key, v)),
-        ),
+    return f[key] is bool ? f[key] as bool : fallback;
+  }
+
+  Future<void> _openSettings(Map<String, dynamic> s) async {
+    final id = s['id'] as String;
+    final name = (s['name'] ?? '').toString().isEmpty ? id : '${s['name']}';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) {
+          final busy = _busy.contains(id);
+          Widget row((String, String, String, bool) d) {
+            final on = _featureOn(s, d.$1, d.$4);
+            return Container(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: kAdminBorder))),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(d.$2, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                    const SizedBox(height: 2),
+                    Text(d.$3, style: const TextStyle(color: kAdminMuted, fontSize: 12, height: 1.4)),
+                  ]),
+                ),
+                const SizedBox(width: 12),
+                Switch(
+                  value: on,
+                  activeTrackColor: _green,
+                  onChanged: busy
+                      ? null
+                      : (v) async {
+                          await _setFeature(s, d.$1, v);
+                          if (ctx.mounted) setD(() {});
+                        },
+                ),
+              ]),
+            );
+          }
+
+          return ToolDialogShell(
+            icon: Icons.tune,
+            title: '$name — 설정',
+            subtitle: '아이디 $id',
+            width: 640,
+            children: [
+              const ToolHeading('기능 켜기·끄기'),
+              for (final d in _featureDefs) row(d),
+              if (_featureOn(s, 'tossPos', false)) ...[
+                const SizedBox(height: 16),
+                const ToolHeading('토스 POS 연결'),
+                OpsTossRow(
+                  storeId: id,
+                  overview: _toss,
+                  onChanged: () {
+                    _loadToss().then((_) {
+                      if (ctx.mounted) setD(() {});
+                    });
+                  },
+                ),
+              ],
+            ],
+            actions: [ToolDialogButton(label: '닫기', primary: true, onPressed: () => Navigator.pop(ctx))],
+          );
+        },
       ),
-      const SizedBox(width: 4),
-      Text(label, style: TextStyle(fontSize: 13, color: on ? Colors.black87 : Colors.black45, fontWeight: FontWeight.w600)),
-    ]);
+    );
+  }
+
+  /// 카드에 보이는 '켜진 기능' 배지 (바꾸려면 [설정])
+  Widget _featureBadges(Map<String, dynamic> s) {
+    final on = [for (final d in _featureDefs) if (_featureOn(s, d.$1, d.$4)) d.$2.replaceAll(RegExp(r'\(.*\)'), '').trim()];
+    if (on.isEmpty) return const Text('켜진 기능 없음', style: TextStyle(color: kAdminMuted, fontSize: 13));
+    return Wrap(spacing: 6, runSpacing: 6, children: [for (final t in on) AdminBadge(t, color: kAdminInfo)]);
   }
 
   Widget _statusChip(String status) {
@@ -586,6 +658,8 @@ class _StoresTabState extends State<_StoresTab> {
         AdminToolButton(icon: Icons.pause_circle_outline, label: '정지', color: kAdminDanger, onPressed: busy ? null : () => _act(s, 'suspended')),
       if (status == 'pending' || status == 'rejected')
         AdminToolButton(icon: Icons.delete_outline, label: '삭제', color: kAdminDanger, onPressed: busy ? null : () => _act(s, 'delete')),
+      if (status == 'active' || status == 'suspended')
+        AdminToolButton(icon: Icons.tune, label: '설정', onPressed: busy ? null : () => _openSettings(s)),
       if (status == 'active' || status == 'suspended')
         AdminToolButton(icon: Icons.edit_outlined, label: '이름 바꾸기', onPressed: busy ? null : () => _rename(s)),
       if (status == 'active' || status == 'suspended')
@@ -633,17 +707,7 @@ class _StoresTabState extends State<_StoresTab> {
                     style: const TextStyle(color: Colors.black54, fontSize: 13),
                   ),
                   const SizedBox(height: 8),
-                  Wrap(spacing: 20, runSpacing: 4, children: [
-                    _featureSwitch(s, 'tossPos', '토스 POS 연동', false, busy),
-                    _featureSwitch(s, 'adminDashboard', '패드 관리자 대시보드(방 0)', true, busy),
-                    _featureSwitch(s, 'stock', '재고관리(신청 매장)', false, busy), // 148차: 관리자 웹 '재고관리' 탭 + 재고 앱
-                    _featureSwitch(s, 'p6Sync', '월 정액권 앱 게임 연동(플랫폼6)', false, busy), // 149차: 보드게임 관리 [정액권 앱과 맞추기] + 정액권 앱 신호
-                    // 232차: 매장용 패드 업무·주차 탭 허용 — 켜면 사장님 매장 설정에 '사용' 스위치가 보임(실제로 쓰려면 사장님이 켬)
-                    _featureSwitch(s, 'tasks', '업무 분배 허용', false, busy),
-                    _featureSwitch(s, 'parking', '주차 관리 허용', false, busy),
-                  ]),
-                  if ((s['features'] as Map?)?['tossPos'] == true)
-                    OpsTossRow(storeId: id, overview: _toss, onChanged: _loadToss),
+                  _featureBadges(s),
                 ],
               ),
             ),
@@ -710,8 +774,8 @@ class _ErrorBox extends StatelessWidget {
 
 /// 303차: R2 룰 영상 용량·요청·월 예상 요금 계산 (매장별 합계 → 전체)
 class _R2Calc {
-  _R2Calc(List stores, int days) {
-    var b = 0.0, f = 0.0, p = 0.0, u = 0.0;
+  _R2Calc(List stores, int days, {double sharedBytes = 0, double sharedFiles = 0}) {
+    var b = sharedBytes, f = sharedFiles, p = 0.0, u = 0.0; // 공용 영상 용량도 R2에 같이 저장됨
     for (final s in stores) {
       final m = s as Map;
       final t = (m['totals'] as Map?) ?? const {};
@@ -832,9 +896,25 @@ class _UsageTabState extends State<_UsageTab> {
   int _days = 30;
   late Future<(Map<String, dynamic>, Map<String, dynamic>)> _future = _load();
   String? _recounting;
+  double _sharedBytes = 0; // 공용 룰 영상 용량(매장별 r2Bytes에는 안 들어 있음)
+  double _sharedFiles = 0;
 
   Future<(Map<String, dynamic>, Map<String, dynamic>)> _load() async {
-    final results = await Future.wait([OpsService.usage(_days), OpsService.projectUsage(_days)]);
+    final results = await Future.wait([
+      OpsService.usage(_days),
+      OpsService.projectUsage(_days),
+      // 공용 영상 용량 — 못 가져와도 나머지 통계는 보여 줌
+      OpsService.sharedVideos().then<Map<String, dynamic>>((v) => v, onError: (_) => <String, dynamic>{}),
+    ]);
+    final sv = results[2];
+    _sharedBytes = _num(sv['totalBytes']).toDouble();
+    _sharedFiles = 0;
+    for (final v in (sv['videos'] as List? ?? const [])) {
+      if (v is Map) {
+        if (v['q1080'] is Map) _sharedFiles++;
+        if (v['q720'] is Map) _sharedFiles++;
+      }
+    }
     return (results[0], results[1]);
   }
 
@@ -1052,7 +1132,7 @@ class _UsageTabState extends State<_UsageTab> {
         ),
       ],
       OpsCardGrid(minWidth: 300, children: [
-        _meter('저장 용량 (무료 10GB)', pct, '${_gb(r.bytes)} / 10 GB', note: '${_n(r.files)}개 파일 · 10GB 넘으면 1GB당 월 \$0.015'),
+        _meter('저장 용량 (무료 10GB)', pct, '${_gb(r.bytes)} / 10 GB', note: '${_n(r.files)}개 파일 (공용 영상 포함) · 10GB 넘으면 1GB당 월 \$0.015'),
         _tile('R2 월 예상 요금', _usd(r.monthCost),
             color: r.monthCost > 0 ? _orange : _green,
             note: '저장 ${_usd(r.storageCost)} · 쓰기 요청 ${_usd(r.classACost)} · 읽기 요청 ${_usd(r.classBCost)}'),
@@ -1141,8 +1221,7 @@ class _UsageTabState extends State<_UsageTab> {
     final projReadsAvg = days.isEmpty ? 0.0 : _num(pTotals['firestoreReads']).toDouble() / days.length;
     DataCell c(String v) => DataCell(Text(v));
     final shownRows = OpsPager.slice(rows, _storePage, _storePageSize);
-    final table = SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
+    final table = OpsHScroll(
       child: DataTable(
         columnSpacing: 18,
         horizontalMargin: 8,
@@ -1249,7 +1328,7 @@ class _UsageTabState extends State<_UsageTab> {
         final (usage, project) = snap.data!;
         final stores = (usage['stores'] as List?) ?? const [];
         final pTotals = Map<String, dynamic>.from(project['totals'] as Map? ?? {});
-        final r2 = _R2Calc(stores, _days);
+        final r2 = _R2Calc(stores, _days, sharedBytes: _sharedBytes, sharedFiles: _sharedFiles);
         final wide = MediaQuery.sizeOf(context).width >= 1150;
         final list = ListView(
           key: _listKey,
