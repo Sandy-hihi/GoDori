@@ -638,8 +638,43 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
             ),
           ]),
         ],
+        _bottomSave(dirty: _setsDirty, saving: _savingSets, onSave: _saveSets), // 290차
       ],
     );
+  }
+
+  // 290차: 포스로 보내지 못한 주문 지우기 (목록에서만 — 주문 기록엔 '포스 안 보냄(지움)'으로 남음)
+  Future<void> _dismiss(Map f) async {
+    final id = '${f['id']}';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('이 주문을 목록에서 지울까요?'),
+        content: Text('${f['room']}  ${f['time']}\n${((f['items'] as List?) ?? const []).join(', ')}\n\n'
+            '포스로는 보내지 않아요. 포스에 직접 입력했거나 필요 없는 주문일 때만 지워 주세요.\n'
+            '주문 기록에는 \'포스 안 보냄(지움)\'으로 남아요.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: _red),
+            child: const Text('지우기'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _retrying.add(id));
+    try {
+      await TossPosService.dismissFailed(id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('목록에서 지웠어요.')));
+      await _load();
+    } on TossPosException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _retrying.remove(id));
+    }
   }
 
   Future<void> _retry(String orderId) async {
@@ -1274,7 +1309,31 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
           const Text('포스에 상품이 없거나 아직 연결 전이에요.', style: TextStyle(color: Colors.black45)),
         if (_menus.isEmpty) const Text('고도리 메뉴가 없어요.', style: TextStyle(color: Colors.black45)),
         ..._menuList(),
+        _bottomSave(dirty: _dirty, saving: _saving, onSave: _save), // 290차
       ],
+    );
+  }
+
+  // 290차: 칸 맨 아래에도 저장 — 위로 올라가지 않아도 저장하게, 저장 안 한 변경이 있으면 빨간 안내
+  Widget _bottomSave({required bool dirty, required bool saving, required VoidCallback onSave}) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 16),
+      child: Row(children: [
+        Expanded(
+          child: dirty
+              ? const Text('저장하지 않은 변경이 있어요 — 저장을 눌러야 반영돼요.', style: TextStyle(color: _red, fontSize: 13))
+              : const SizedBox.shrink(),
+        ),
+        const SizedBox(width: 12),
+        FilledButton.icon(
+          onPressed: !dirty || saving ? null : onSave,
+          style: FilledButton.styleFrom(backgroundColor: _navy, disabledBackgroundColor: _navy.withValues(alpha: 0.35), disabledForegroundColor: Colors.white70),
+          icon: saving
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+              : const Icon(Icons.save_outlined, size: 18),
+          label: const Text('저장'),
+        ),
+      ]),
     );
   }
 
@@ -1357,7 +1416,7 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
     final failed = (_status['failed'] as List?) ?? const [];
     return _card(
       title: '포스로 보내지 못한 주문 (${failed.length})',
-      subtitle: '이유를 해결한 뒤(예: 포스 품절 풀기, 메뉴 연결 고치기) 다시 보내거나, 포스에 직접 입력해 주세요.',
+      subtitle: '이유를 해결한 뒤(예: 포스 품절 풀기, 메뉴 연결 고치기) 다시 보내거나, 포스에 직접 입력한 뒤 삭제해 주세요.',
       children: [
         if (failed.isEmpty) const Text('없어요 👍', style: TextStyle(color: Colors.black45)),
         for (final f in failed.cast<Map>())
@@ -1381,6 +1440,14 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
                 child: _retrying.contains('${f['id']}')
                     ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
                     : const Text('다시 보내기'),
+              ),
+              const SizedBox(width: 8),
+              // 290차: 지우기 (다시 보내기·지우기 중엔 흐림)
+              TextButton.icon(
+                onPressed: _retrying.contains('${f['id']}') ? null : () => _dismiss(f),
+                style: TextButton.styleFrom(foregroundColor: _red),
+                icon: const Icon(Icons.delete_outline, size: 18),
+                label: const Text('삭제'),
               ),
             ]),
           ),

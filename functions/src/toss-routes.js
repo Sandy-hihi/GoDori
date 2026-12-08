@@ -49,7 +49,7 @@
 
 const {
   TossError, createFakeToss, fakeCatalogFromMenus, buildTossOrder, parseOrderKey, orderKeyOf, verifyWebhook, catalogView, parseMapEntry,
-  pluginLineItems, cleanSetMap, setMapForPlugin, posSoldOutScan, posSoldOutOptionKeys, cleanOptLinks, tossLinkHealth,
+  pluginLineItems, cleanSetMap, setMapForPlugin, posSoldOutScan, posSoldOutOptionKeys, posSoldOutRescued, cleanOptLinks, tossLinkHealth,
 } = require('./toss');
 const { cycleEntry, CLAIM_TIMEOUT_MS } = require('./toss-data');
 const crypto = require('crypto');
@@ -231,6 +231,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     if (user.pad === true && order.room !== `#${Number(user.room)}`) throw httpError(403, 'FORBIDDEN', '이 방의 주문이 아니에요.');
     const t = order.tossPos || {};
     if (['sent', 'queued', 'claimed'].includes(t.state)) return { ok: true, already: true, tossPos: t };
+    if (t.state === 'dismissed') return { ok: false, already: true, tossPos: t }; // 290차: 관리자가 지운 주문은 다시 안 보냄
     const nowIso = new Date(now()).toISOString();
     if (!Array.isArray(order.lines) || !order.lines.length) {
       const patch = { state: 'failed', mode: 'plugin', failedAt: nowIso, code: 'NO_LINES', error: '예전 패드에서 들어온 주문이라 포스로 보낼 수 없어요. 포스에 직접 입력해 주세요.' };
@@ -342,6 +343,14 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     cfg.posSoldOutChoices = [];
     console.log(`[토스] 포스 품절 따라가기 꺼짐 → 따라온 품절 표시 풀음 ${storeId}: 메뉴 ${menus.length}개 · 선택지 ${choiceIds.length}개`);
   }
+  // 289차: 메뉴·옵션 연결을 바꾸면 다음 확인 때 선택지 품절을 모든 메뉴 다시 계산(같은 품절이어도 품절로 갈 옵션이 바뀔 수 있음)
+  //   — 비우지 않고 표식(',~')만 붙여야 서명이 사라진 메뉴의 옛 품절 표시도 풀림. 메뉴 읽기는 저장할 때 한 번만 늘어남
+  async function staleSoldOutChoices(storeId) {
+    const cfg = (await data.getConfig(storeId)) || {};
+    const list = Array.isArray(cfg.posSoldOutChoices) ? cfg.posSoldOutChoices.map(String) : [];
+    if (list.length) await data.patchConfig(storeId, { posSoldOutChoices: list.map((s) => (s.endsWith(',~') ? s : `${s},~`)) });
+    soldOutSyncAt.delete(storeId);
+  }
   async function syncPosSoldOut(storeId, cfg) {
     if (cfg.soldOutSync === false) {
       try { await clearPosSoldOut(storeId, cfg); } catch (e) { console.error('[토스] 포스 품절 표시 풀기 실패', storeId, e && e.message ? e.message : e); }
@@ -354,17 +363,10 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       const catalog = await catalogOf(cfg);
       // 120차: 골라 둔 필수 선택(예: 에이드 › 자몽)이 품절이어도 그 메뉴 품절 + 옵션 선택지 품절은 menus/{id}.posSoldOutOptions
       const scan = posSoldOutScan(cfg.menuMap, catalog, cfg.optLinks || []); // 287차: 바꿔 보낼 상품 품절도
-      const next = scan.menus;
-      const before = (Array.isArray(cfg.posSoldOutMenus) ? cfg.posSoldOutMenus.map(String) : []).sort();
-      if (before.join(',') !== next.join(',')) {
-        const changes = {};
-        for (const id of next) if (!before.includes(id)) changes[id] = true;
-        for (const id of before) if (!next.includes(id)) changes[id] = false;
-        await data.setMenusPosSoldOut(storeId, changes);
-        await data.patchConfig(storeId, { posSoldOutMenus: next });
-        cfg.posSoldOutMenus = next;
-        console.log(`[토스] 포스 품절 → 고도리 ${storeId}: 품절 ${next.length}개 (바뀐 메뉴 ${Object.keys(changes).length}개)`);
-      }
+      // 289차: 메인 상품 품절이지만 '다른 포스 상품' 옵션으로 살릴 수 있는 후보 — 선택지(choiceSig '!main')가 바뀔 때만 메뉴를 보고 정함,
+      //   안 바뀌었으면 지난번 결정(posSoldOutMenus에 있었는지) 그대로 → 메뉴 읽기 늘지 않음
+      const partial = new Set(scan.partial || []);
+      const rescued = new Map();
       // 선택지 품절: 바뀐 메뉴만 고도리 메뉴 옵션 이름으로 다시 계산 (바뀐 게 있을 때만 메뉴를 읽음)
       const sigOf = (list) => new Map((list || []).map((s) => [String(s).split(':')[0], String(s)]));
       const prev = sigOf(Array.isArray(cfg.posSoldOutChoices) ? cfg.posSoldOutChoices : []);
@@ -379,11 +381,27 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
           if (!menu) continue;
           const e = parseMapEntry((cfg.menuMap || {})[id]);
           optChanges[id] = cur.has(id) && e ? posSoldOutOptionKeys({ ...menu, id }, cfg.menuMap[id], byId.get(e.itemId), cfg.optLinks || [], byId) : [];
+          if (partial.has(id)) rescued.set(id, posSoldOutRescued({ ...menu, id }, cfg.optLinks || [], byId)); // 289차
         }
         await data.setMenusPosSoldOutOptions(storeId, optChanges);
-        await data.patchConfig(storeId, { posSoldOutChoices: scan.choiceSig });
-        cfg.posSoldOutChoices = scan.choiceSig;
         console.log(`[토스] 포스 선택지 품절 → 고도리 ${storeId}: 바뀐 메뉴 ${Object.keys(optChanges).length}개`);
+      }
+      const before = (Array.isArray(cfg.posSoldOutMenus) ? cfg.posSoldOutMenus.map(String) : []).sort();
+      const partialSold = [...partial].filter((id) => (rescued.has(id) ? !rescued.get(id) : before.includes(id)));
+      const next = [...new Set([...scan.menus, ...partialSold])].sort();
+      const menusChanged = before.join(',') !== next.join(',');
+      if (menusChanged) {
+        const changes = {};
+        for (const id of next) if (!before.includes(id)) changes[id] = true;
+        for (const id of before) if (!next.includes(id)) changes[id] = false;
+        await data.setMenusPosSoldOut(storeId, changes);
+        console.log(`[토스] 포스 품절 → 고도리 ${storeId}: 품절 ${next.length}개 (바뀐 메뉴 ${Object.keys(changes).length}개)`);
+      }
+      // 289차: 기억(posSoldOutChoices·posSoldOutMenus)은 메뉴를 다 쓴 뒤 한 번에 — 중간에 실패하면 다음 분에 다시 계산
+      if (changedIds.length || menusChanged) {
+        await data.patchConfig(storeId, { posSoldOutChoices: scan.choiceSig, posSoldOutMenus: next });
+        cfg.posSoldOutChoices = scan.choiceSig;
+        cfg.posSoldOutMenus = next;
       }
     } catch (e) {
       console.error('[토스] 포스 품절 확인 실패', storeId, e && e.message ? e.message : e);
@@ -912,6 +930,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         clean[cleanMenuId(k)] = itemId;
       }
       await data.setMenuMap(user.store, clean);
+      await staleSoldOutChoices(user.store); // 289차
       return { ok: true, menuMap: ((await data.getConfig(user.store)) || {}).menuMap || {} };
     }
     // 113차: 연결 안 된 메뉴를 받을 포스 상품
@@ -939,6 +958,15 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       }
       console.log(`[토스] 관리자 방 비우기 ${user.store} ${room}번 방 — 결제 대기 ${r.open.length}건(${r.open.join(', ')}) · 진행 중 주문 완료 ${r.orders}건 · 호출 확인 ${r.calls}건`);
       return { ok: true, cleared: r.open.length, orders: r.orders, calls: r.calls };
+    }
+    // 290차: 포스로 보내지 못한 주문 지우기 — 목록·관리자 패드 '포스 실패'에서만 빠짐(주문 기록은 그대로, tossPos.state 'dismissed')
+    if (path === '/api/toss/dismiss-failed' && req.method === 'POST') {
+      const orderId = String(body.orderId || '');
+      if (!/^[A-Za-z0-9]{1,40}$/.test(orderId)) throw httpError(400, 'INVALID_ORDER', '주문 ID가 올바르지 않아요.');
+      const r = await data.dismissFailed(user.store, orderId, new Date(now()).toISOString()); // 'failed'일 때만 (트랜잭션)
+      if (r === 'none') throw httpError(404, 'NO_ORDER', '없는 주문이에요.');
+      if (r !== 'ok') throw httpError(409, 'NOT_FAILED', '포스 실패 상태인 주문만 지울 수 있어요. 새로고침해 주세요.');
+      return { ok: true };
     }
     // 287차: 포스 품절 → 고도리 따라가기 켜고 끄기 (끄면 따라온 품절 표시도 바로 풀림)
     if (path === '/api/toss/sold-out-sync' && req.method === 'POST') {
@@ -991,6 +1019,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         throw err;
       }
       await data.patchConfig(user.store, { optLinks: clean });
+      await staleSoldOutChoices(user.store); // 289차
       linkCache.clear();
       return { ok: true, optLinks: clean };
     }

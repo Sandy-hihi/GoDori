@@ -219,6 +219,11 @@ class TossPosService {
     return TossOptLink.listFrom(r['optLinks']);
   }
 
+  /// 290차: 포스로 보내지 못한 주문을 목록에서 지우기 (주문 기록은 그대로, 포스로는 안 보냄)
+  static Future<void> dismissFailed(String orderId) async {
+    await _call('POST', '/api/toss/dismiss-failed', body: {'orderId': orderId});
+  }
+
   /// 287차: 포스 품절 → 고도리 따라가기 켜기·끄기 (끄면 따라온 품절 표시도 풀림)
   static Future<bool> setSoldOutSync(bool on) async {
     final r = await _call('POST', '/api/toss/sold-out-sync', body: {'on': on});

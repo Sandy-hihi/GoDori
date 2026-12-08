@@ -88,9 +88,21 @@ function createFirestoreTossData(db) {
         const order = d.data();
         const t = order.tossPos || {};
         const startedAt = t.startedAt && typeof t.startedAt.toMillis === 'function' ? t.startedAt.toMillis() : 0;
-        if (t.state === 'sent' || (t.state === 'sending' && nowMs - startedAt < SENDING_TIMEOUT_MS)) return { ok: false, order };
+        // 290차: 관리자가 지운 주문(dismissed — 포스에 직접 넣었을 수 있음)은 다시 보내지 않음
+        if (t.state === 'sent' || t.state === 'dismissed' || (t.state === 'sending' && nowMs - startedAt < SENDING_TIMEOUT_MS)) return { ok: false, order };
         tx.update(ref, { 'tossPos.state': 'sending', 'tossPos.startedAt': Timestamp.fromMillis(nowMs) });
         return { ok: true, order };
+      });
+    },
+    // 290차: 포스로 보내지 못한 주문 지우기 — 'failed'일 때만(그사이 다른 기기가 다시 보내기를 눌렀으면 덮지 않음)
+    async dismissFailed(storeId, orderId, nowIso) {
+      return db.runTransaction(async (tx) => {
+        const ref = orderRef(storeId, orderId);
+        const d = await tx.get(ref);
+        if (!d.exists) return 'none';
+        if (((d.data() || {}).tossPos || {}).state !== 'failed') return 'not_failed';
+        tx.update(ref, { 'tossPos.state': 'dismissed', 'tossPos.dismissedAt': nowIso });
+        return 'ok';
       });
     },
     async setOrderToss(storeId, orderId, patch, { countAttempt = false } = {}) {
@@ -650,9 +662,16 @@ function createMemoryTossData({ menus = {}, orders = {} } = {}) {
       const order = ordersMap.get(`${s}/${o}`);
       if (!order) return { ok: false, order: null };
       const t = order.tossPos || {};
-      if (t.state === 'sent' || (t.state === 'sending' && nowMs - (t.startedAt || 0) < SENDING_TIMEOUT_MS)) return { ok: false, order };
+      if (t.state === 'sent' || t.state === 'dismissed' || (t.state === 'sending' && nowMs - (t.startedAt || 0) < SENDING_TIMEOUT_MS)) return { ok: false, order };
       order.tossPos = { ...t, state: 'sending', startedAt: nowMs };
       return { ok: true, order: JSON.parse(JSON.stringify(order)) };
+    },
+    async dismissFailed(s, o, nowIso) {
+      const order = ordersMap.get(`${s}/${o}`);
+      if (!order) return 'none';
+      if ((order.tossPos || {}).state !== 'failed') return 'not_failed';
+      order.tossPos = { ...order.tossPos, state: 'dismissed', dismissedAt: nowIso };
+      return 'ok';
     },
     async setOrderToss(s, o, patch, { countAttempt = false } = {}) {
       const order = ordersMap.get(`${s}/${o}`);

@@ -546,6 +546,8 @@ function posSoldOutScan(menuMap, catalog, optLinks = []) {
   const menus = [];
   const choiceSig = [];
   const swapSold = swapSoldByMenu(optLinks, byId); // 287차: '다른 포스 상품으로 보내기' 옵션도 그 상품이 품절이면
+  const swapCount = swapCountByMenu(optLinks, byId); // 289차
+  const partial = [];
   for (const [menuId, v] of Object.entries(menuMap || {})) {
     const e = parseMapEntry(v);
     const item = e && byId.get(e.itemId);
@@ -557,9 +559,14 @@ function posSoldOutScan(menuMap, catalog, optLinks = []) {
       const c = opt && (opt.choices || []).find((x) => String(x.id) === f.choiceId);
       if (c && c.state === 'SOLD_OUT') sold = true;
     }
-    if (sold) menus.push(menuId);
     const fixedOpts = new Set(e.fixed.map((f) => f.optionId));
     const sc = [];
+    // 289차: 메인 상품이 품절이어도 팔 수 있는 '다른 포스 상품으로 보내기' 옵션이 있으면 메뉴 전체 품절 대신 후보(partial)
+    //   → 메뉴 문서(필수 그룹인지)를 보고 toss-routes가 정함. 그때 메인 상품으로 가는 옵션만 품절(posSoldOutOptionKeys)
+    if (sold && (swapCount.get(menuId) || 0) > (swapSold.get(menuId) || []).length) {
+      partial.push(menuId);
+      sc.push('!main');
+    } else if (sold) menus.push(menuId);
     for (const o of opts) {
       if (fixedOpts.has(String(o.id))) continue;
       for (const c of o.choices || []) if (c.state === 'SOLD_OUT') sc.push(`${o.id}=${c.id}`);
@@ -567,7 +574,46 @@ function posSoldOutScan(menuMap, catalog, optLinks = []) {
     for (const x of swapSold.get(menuId) || []) sc.push(x);
     if (sc.length) choiceSig.push(`${menuId}:${sc.sort().join(',')}`);
   }
-  return { menus: menus.sort(), choiceSig: choiceSig.sort() };
+  return { menus: menus.sort(), choiceSig: choiceSig.sort(), partial: partial.sort() };
+}
+// 289차: 메뉴 ID → '다른 포스 상품으로 보내기' 옵션 연결 개수 (포스에 그 상품이 있는 것만 — 사라진 상품으로는 메뉴를 살리지 않음)
+function swapCountByMenu(optLinks, byId) {
+  const out = new Map();
+  for (const l of Array.isArray(optLinks) ? optLinks : []) {
+    const c = String((l && l.c) || '');
+    if (!c.startsWith('@')) continue;
+    const e = parseMapEntry(c.slice(1).split('!')[0]);
+    if (!e || !byId.has(String(e.itemId))) continue;
+    out.set(String(l.m), (out.get(String(l.m)) || 0) + 1);
+  }
+  return out;
+}
+// 289차: 메인 포스 상품(+골라 둔 필수 선택)이 품절인지
+function mainItemSold(e, item) {
+  if (!e || !item) return false;
+  return swapItemSold(e, new Map([[String(item.id), item]]));
+}
+// 289차: '다른 포스 상품으로 보내기' 옵션이 든 그룹인지
+function swapGroupOf(menu, g, optLinks) {
+  const group = String((g && g.groupName) || '');
+  return (Array.isArray(g && g.options) ? g.options : []).some((o) => {
+    const l = optLinkOf(optLinks, menu && menu.id, group, String((o && o.name) || ''));
+    return !!(l && l.swap);
+  });
+}
+// 289차: 메인 상품이 품절이어도 손님이 주문할 수 있는지 — 필수 그룹에 팔 수 있는 '다른 포스 상품' 옵션이 있으면
+//   (필수가 아니면 안 고르고 담을 수 있어 메인 상품으로 감 → 메뉴 품절 그대로)
+function posSoldOutRescued(menu, optLinks = [], byId = new Map()) {
+  for (const g of Array.isArray(menu && menu.optionGroups) ? menu.optionGroups : []) {
+    if (!g || g.isRequired !== true) continue;
+    const group = String(g.groupName || '');
+    for (const o of Array.isArray(g.options) ? g.options : []) {
+      if (o && o.soldOut === true) continue; // 손으로 켠 선택지 품절
+      const l = optLinkOf(optLinks, menu.id, group, String((o && o.name) || ''));
+      if (l && l.swap && byId.has(String(l.swap.itemId)) && !swapItemSold(l.swap, byId)) return true;
+    }
+  }
+  return false;
 }
 // 287차: 메뉴 ID → 포스에서 품절인 '바꿔 보낼 상품' 표식 ['@상품ID'] (고른 필수 선택이 품절이어도 품절)
 function swapItemSold(swap, byId) {
@@ -596,18 +642,21 @@ function posSoldOutOptionKeys(menu, mapValue, item, optLinks = [], byId = new Ma
   const e = parseMapEntry(mapValue);
   if (!e || !item) return [];
   const free = item.options || []; // 279차: 골라 둔 옵션은 기본값이라 손님 옵션도 그 칸에 들어갈 수 있음
+  const mainSold = mainItemSold(e, item); // 289차
   const keys = [];
   for (const g of Array.isArray(menu && menu.optionGroups) ? menu.optionGroups : []) {
     const group = String((g && g.groupName) || '');
+    const toMainSold = mainSold && swapGroupOf(menu, g, optLinks); // 289차: 이 그룹에서 메인 상품으로 가는 옵션은 품절
     for (const o of Array.isArray(g && g.options) ? g.options : []) {
       const name = String((o && o.name) || '');
       const link = optLinkOf(optLinks, menu && menu.id, group, name); // 279차: 직접 연결
+      if (link && link.swap) { // 287차: 바꿔 보낼 포스 상품이 품절이면 그 옵션 품절
+        if (swapItemSold(link.swap, byId)) keys.push(`${group}|${name}`);
+        continue;
+      }
+      if (toMainSold) { keys.push(`${group}|${name}`); continue; } // 289차: '포스에 안 보냄'·메인 옵션 연결·자동 모두 메인 상품
       if (link) {
         if (link.skip) continue;
-        if (link.swap) { // 287차: 바꿔 보낼 포스 상품이 품절이면 그 옵션 품절
-          if (swapItemSold(link.swap, byId)) keys.push(`${group}|${name}`);
-          continue;
-        }
         const lo = free.find((x) => String(x.id) === link.optionId);
         const lc = lo && (lo.choices || []).find((c) => String(c.id) === link.choiceId);
         if (lc && lc.state === 'SOLD_OUT') keys.push(`${group}|${name}`);
@@ -734,6 +783,7 @@ module.exports = {
   normName,
   posSoldOutScan,
   posSoldOutOptionKeys,
+  posSoldOutRescued,
   pluginLineItems,
   tossLinkHealth,
   cleanSetMap,

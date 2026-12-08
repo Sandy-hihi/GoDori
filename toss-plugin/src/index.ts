@@ -36,6 +36,7 @@
 //   115차 0.4.2: 단체손님을 풀어도 묶음이 남던 것 — group.tableIds에 자기 테이블이 있고 2개 이상일 때만 묶음으로 봄,
 //     테이블 이벤트를 놓쳐도 1분마다 묶음을 다시 읽어(포스 안이라 무료) 바뀌었을 때만 신호. 토스 묶음 색(group.color)도 보냄
 //   125차 0.4.8: 같은 포스 주문 알림이 한꺼번에 여러 번 와도 서버엔 한 번(도는 중이면 끝난 뒤 한 번 더만)
+//   284차 0.4.12: 구성품 조건 여러 개(whenChoices — 모두 골랐을 때만, 예: 로제 + 치즈 추가)
 //   251차 0.4.11: 0.4.10의 '포스 설정 → 외부서비스 설정에 연결 코드'는 웹 워커 플러그인엔 그 화면이 없어서 못 씀 →
 //     운영자가 운영자 페이지에서 이 포스의 시리얼을 미리 등록 → 30분 안에 이 포스가 보낸 신호에 한 번만 열쇠(서버).
 //     플러그인은 열쇠가 없으면 그냥 신호(hello)만 보내고, 등록 전이면 포스 화면에 시리얼을 한 번 알려 줌. 설정 화면 코드는 뺌
@@ -66,7 +67,7 @@ import { posPluginSdk } from "@tossplace/pos-plugin-sdk";
 import * as Sentry from "@sentry/browser";
 
 const SERVER = "https://godori-pad.web.app";
-const VERSION = "0.4.11";
+const VERSION = "0.4.12";
 const PLUGIN_ID = "godori-pad-pos";
 const HELLO_EVERY_MS = 10 * 60 * 1000;
 const WAIT_MS = 30 * 1000; // 승인 전·플러그인으로 안 보내는 매장
@@ -498,7 +499,7 @@ async function loop() {
 }
 
 // ── 세트 구성품 덧붙이기 (103차) ──
-type SetPart = { itemId: number; qty: number; choices: { id: number; quantity: number }[]; whenChoice?: number };
+type SetPart = { itemId: number; qty: number; choices: { id: number; quantity: number }[]; whenChoice?: number; whenChoices?: number[] };
 const sets = { rev: -1, map: new Map<number, SetPart[]>() };
 function applySets(json: Obj) {
   if (!Array.isArray(json.sets)) return; // 바뀐 게 없으면 서버가 안 보냄
@@ -567,7 +568,9 @@ async function addSetParts(posOrderId: string) {
     const n = num(li.quantity && li.quantity.value);
     const picked = new Set(((li.optionChoices as Obj[]) || []).map((c) => num(c && c.id)));
     for (const p of parts) {
-      if (p.whenChoice != null && !picked.has(num(p.whenChoice))) continue; // 그 옵션을 안 고른 세트
+      // 284차: 조건이 여러 개면(whenChoices) 모두 골랐을 때만
+      const need2 = Array.isArray(p.whenChoices) && p.whenChoices.length ? p.whenChoices : p.whenChoice != null ? [p.whenChoice] : [];
+      if (need2.some((c) => !picked.has(num(c)))) continue; // 그 옵션을 안 고른 세트
       const cur = need.get(p.itemId);
       need.set(p.itemId, { qty: (cur ? cur.qty : 0) + n * num(p.qty), part: cur ? cur.part : p, dining: cur ? cur.dining : String(li.diningOption || "HERE") });
     }

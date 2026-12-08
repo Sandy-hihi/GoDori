@@ -365,6 +365,7 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
       'sent' => '포스 보냄',
       'queued' || 'claimed' => '포스 대기',
       'failed' => '포스 실패',
+      'dismissed' => '포스 안 보냄(지움)', // 290차
       _ => '',
     };
     return Container(
