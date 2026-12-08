@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind, PointerScrollEvent;
 import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/store_scope.dart';
@@ -705,6 +706,28 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
           '포스의 품절은 고도리와 따로라서, 포스에서만 품절이면 그 주문은 포스로 못 가고 아래 \'보내지 못한 주문\'에 남아요.',
           style: TextStyle(color: Colors.black54, height: 1.5),
         ),
+        const SizedBox(height: 8),
+        // 287차: 포스 품절 따라가기 — 포스 재고 숫자가 꼬여 잘못 품절일 때 끌 수 있게
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('포스 품절을 손님 패드에 따라가기', style: TextStyle(fontWeight: FontWeight.bold)),
+          subtitle: const Text(
+            '켜면 포스에서 품절인 상품·옵션이 손님 패드에서도 품절로 보여요(1분마다 확인). '
+            '포스 재고 숫자가 맞지 않아 잘못 품절이 되는 매장은 끄세요 — 끄면 따라온 품절 표시가 바로 풀리고, 고도리 품절은 아래 메뉴 관리에서 직접 정해요.',
+            style: TextStyle(fontSize: 13, height: 1.4),
+          ),
+          value: _status['soldOutSync'] != false,
+          onChanged: (v) async {
+            try {
+              final on = await TossPosService.setSoldOutSync(v);
+              if (!mounted) return;
+              setState(() => _status = {..._status, 'soldOutSync': on});
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(on ? '포스 품절을 따라가요.' : '포스 품절을 따라가지 않아요. (따라온 품절 표시를 풀었어요)')));
+            } on TossPosException catch (e) {
+              if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+            }
+          },
+        ),
       ],
     ]);
   }
@@ -1395,6 +1418,7 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _statusCard(),
+                      if (ready) const TossHealthCard(), // 287차
                       if (ready) _menuCard(),
                       if (ready) _etcCard(), // 113차
                       if (ready) _setCard(),
@@ -1402,6 +1426,82 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
                     ],
                   ),
                 ),
+    );
+  }
+}
+
+/// 287차: 토스 연동 점검 — 서버가 고도리에서 지운 메뉴의 연결은 자동으로 정리하고, 포스에서 사라진 상품·옵션·세트는 목록으로 알려 줌.
+///   문제가 없으면 아무것도 안 보임. 매장 설정(onOpen 있음)과 토스 POS 연동 화면(onOpen 없음) 위쪽에서 같이 씀
+class TossHealthCard extends StatefulWidget {
+  final VoidCallback? onOpen;
+  const TossHealthCard({super.key, this.onOpen});
+
+  @override
+  State<TossHealthCard> createState() => _TossHealthCardState();
+}
+
+class _TossHealthCardState extends State<TossHealthCard> {
+  List<String> _problems = const [];
+  int _pruned = 0;
+  bool _catalogOk = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = await TossPosService.health();
+      if (!mounted) return;
+      final p = (r['pruned'] as Map?) ?? const {};
+      setState(() {
+        _problems = [for (final x in (r['problems'] as List? ?? const [])) if (x is Map) '${x['text'] ?? ''}'];
+        _pruned = (int.tryParse('${p['menus'] ?? 0}') ?? 0) + (int.tryParse('${p['optLinks'] ?? 0}') ?? 0);
+        _catalogOk = r['catalogOk'] != false;
+      });
+    } on TossPosException {
+      // 토스 연동을 안 쓰거나 아직 연결 전 — 조용히 숨김
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_problems.isEmpty && _pruned == 0) return const SizedBox.shrink();
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 960),
+      margin: const EdgeInsets.only(bottom: 24),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: _problems.isEmpty ? const Color(0xFFF4F6F8) : const Color(0xFFFFF4E5),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _problems.isEmpty ? const Color(0xFFE6E8EB) : Colors.orange.shade300),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(_problems.isEmpty ? Icons.cleaning_services_outlined : Icons.warning_amber_rounded, color: _problems.isEmpty ? Colors.black45 : Colors.orange.shade800),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(_problems.isEmpty ? '토스 연동 정리' : '토스 연동 점검 필요 (${_problems.length})',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          ),
+          if (widget.onOpen != null && _problems.isNotEmpty) TextButton(onPressed: widget.onOpen, child: const Text('토스 POS 연동 열기')),
+        ]),
+        if (_pruned > 0) ...[
+          const SizedBox(height: 6),
+          Text('고도리에서 지운 메뉴·옵션의 포스 연결 $_pruned개를 자동으로 정리했어요.', style: const TextStyle(fontSize: 13, color: Colors.black54)),
+        ],
+        if (_problems.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          const Text('포스에서 상품이나 옵션이 바뀌거나 지워져서, 아래 연결은 이 상태로는 주문이 포스에 안 들어가거나 구성품이 안 붙어요.',
+              style: TextStyle(fontSize: 13, color: Colors.black54, height: 1.4)),
+          const SizedBox(height: 6),
+          for (final t in _problems.take(12)) Padding(padding: const EdgeInsets.only(top: 3), child: Text('• $t', style: const TextStyle(fontSize: 13, height: 1.4))),
+          if (_problems.length > 12) Text('… 외 ${_problems.length - 12}개', style: const TextStyle(fontSize: 13, color: Colors.black45)),
+        ],
+        if (!_catalogOk) const Padding(padding: EdgeInsets.only(top: 6), child: Text('포스 상품 목록을 읽지 못해 포스 쪽 점검은 건너뛰었어요.', style: TextStyle(fontSize: 12, color: Colors.orange))),
+      ]),
     );
   }
 }
@@ -1437,6 +1537,7 @@ class _PosItemPickerState extends State<_PosItemPicker> {
   final _focus = FocusNode();
   String _q = '';
   String? _cat; // 283차: 카테고리 칩
+  final _catScroll = ScrollController();
 
   @override
   void initState() {
@@ -1450,6 +1551,7 @@ class _PosItemPickerState extends State<_PosItemPicker> {
   void dispose() {
     _ctrl.dispose();
     _focus.dispose();
+    _catScroll.dispose();
     super.dispose();
   }
 
@@ -1530,20 +1632,41 @@ class _PosItemPickerState extends State<_PosItemPicker> {
               ),
               const SizedBox(height: 8),
               // 283차: 카테고리 칩 — 누르면 그 카테고리만
+              // 286차: 가로 스크롤 — 마우스 끌기·터치 모두 되고(dragDevices), 아래에 스크롤 막대가 보이게. 마우스 휠은 가로로 넘김
               SizedBox(
-                height: 34,
-                child: ListView(scrollDirection: Axis.horizontal, children: [
-                  for (final c in <String?>[null, ...cats])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text(c ?? '전체', style: const TextStyle(fontSize: 12)),
-                        selected: _cat == c,
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (_) => setState(() => _cat = c),
+                height: 48,
+                child: Listener(
+                  onPointerSignal: (e) {
+                    if (e is PointerScrollEvent && _catScroll.hasClients) {
+                      final to = (_catScroll.offset + e.scrollDelta.dy + e.scrollDelta.dx).clamp(0.0, _catScroll.position.maxScrollExtent);
+                      _catScroll.jumpTo(to);
+                    }
+                  },
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context).copyWith(dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad, PointerDeviceKind.stylus}),
+                    child: Scrollbar(
+                      controller: _catScroll,
+                      thumbVisibility: true,
+                      child: ListView(
+                        controller: _catScroll,
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.only(bottom: 12),
+                        children: [
+                          for (final c in <String?>[null, ...cats])
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ChoiceChip(
+                                label: Text(c ?? '전체', style: const TextStyle(fontSize: 12)),
+                                selected: _cat == c,
+                                visualDensity: VisualDensity.compact,
+                                onSelected: (_) => setState(() => _cat = c),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                ]),
+                  ),
+                ),
               ),
             ]),
           ),

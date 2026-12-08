@@ -49,7 +49,7 @@
 
 const {
   TossError, createFakeToss, fakeCatalogFromMenus, buildTossOrder, parseOrderKey, orderKeyOf, verifyWebhook, catalogView, parseMapEntry,
-  pluginLineItems, cleanSetMap, setMapForPlugin, posSoldOutScan, posSoldOutOptionKeys, cleanOptLinks,
+  pluginLineItems, cleanSetMap, setMapForPlugin, posSoldOutScan, posSoldOutOptionKeys, cleanOptLinks, tossLinkHealth,
 } = require('./toss');
 const { cycleEntry, CLAIM_TIMEOUT_MS } = require('./toss-data');
 const crypto = require('crypto');
@@ -330,14 +330,30 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
   // 113차: 포스 품절 → 고도리 메뉴 posSoldOut (메뉴 연결된 포스 상품 기준, 1분마다, 바뀐 메뉴만 씀)
   //   토스는 품절을 바꾸는 API가 없어서 반대 방향(고도리 → 포스)은 못 함
   const soldOutSyncAt = new Map(); // storeId → ms
+  // 287차: 포스 품절 따라가기를 끄거나 꺼 둔 매장 — 따라온 품절 표시를 모두 풀어 줌 (포스 재고 숫자가 꼬여 잘못 품절일 때 사장님이 끌 수 있게)
+  async function clearPosSoldOut(storeId, cfg) {
+    const menus = Array.isArray(cfg.posSoldOutMenus) ? cfg.posSoldOutMenus.map(String) : [];
+    const choiceIds = (Array.isArray(cfg.posSoldOutChoices) ? cfg.posSoldOutChoices : []).map((s) => String(s).split(':')[0]);
+    if (!menus.length && !choiceIds.length) return;
+    await data.setMenusPosSoldOut(storeId, Object.fromEntries(menus.map((id) => [id, false])));
+    await data.setMenusPosSoldOutOptions(storeId, Object.fromEntries(choiceIds.map((id) => [id, []])));
+    await data.patchConfig(storeId, { posSoldOutMenus: [], posSoldOutChoices: [] });
+    cfg.posSoldOutMenus = [];
+    cfg.posSoldOutChoices = [];
+    console.log(`[토스] 포스 품절 따라가기 꺼짐 → 따라온 품절 표시 풀음 ${storeId}: 메뉴 ${menus.length}개 · 선택지 ${choiceIds.length}개`);
+  }
   async function syncPosSoldOut(storeId, cfg) {
+    if (cfg.soldOutSync === false) {
+      try { await clearPosSoldOut(storeId, cfg); } catch (e) { console.error('[토스] 포스 품절 표시 풀기 실패', storeId, e && e.message ? e.message : e); }
+      return;
+    }
     const t = now();
     if (t - (soldOutSyncAt.get(storeId) || 0) < SOLD_OUT_SYNC_MS) return;
     soldOutSyncAt.set(storeId, t);
     try {
       const catalog = await catalogOf(cfg);
       // 120차: 골라 둔 필수 선택(예: 에이드 › 자몽)이 품절이어도 그 메뉴 품절 + 옵션 선택지 품절은 menus/{id}.posSoldOutOptions
-      const scan = posSoldOutScan(cfg.menuMap, catalog);
+      const scan = posSoldOutScan(cfg.menuMap, catalog, cfg.optLinks || []); // 287차: 바꿔 보낼 상품 품절도
       const next = scan.menus;
       const before = (Array.isArray(cfg.posSoldOutMenus) ? cfg.posSoldOutMenus.map(String) : []).sort();
       if (before.join(',') !== next.join(',')) {
@@ -362,7 +378,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
           const menu = menus.get(id);
           if (!menu) continue;
           const e = parseMapEntry((cfg.menuMap || {})[id]);
-          optChanges[id] = cur.has(id) && e ? posSoldOutOptionKeys({ ...menu, id }, cfg.menuMap[id], byId.get(e.itemId), cfg.optLinks || []) : [];
+          optChanges[id] = cur.has(id) && e ? posSoldOutOptionKeys({ ...menu, id }, cfg.menuMap[id], byId.get(e.itemId), cfg.optLinks || [], byId) : [];
         }
         await data.setMenusPosSoldOutOptions(storeId, optChanges);
         await data.patchConfig(storeId, { posSoldOutChoices: scan.choiceSig });
@@ -872,6 +888,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         setMap: cfg.setMap || {},
         etcItemId: cfg.etcItemId || null, // 113차
         posSoldOutMenus: Array.isArray(cfg.posSoldOutMenus) ? cfg.posSoldOutMenus : [], // 113차
+        soldOutSync: cfg.soldOutSync !== false, // 287차: 포스 품절 따라가기 (기본 켜짐)
         failed,
       };
     }
@@ -922,6 +939,38 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       }
       console.log(`[토스] 관리자 방 비우기 ${user.store} ${room}번 방 — 결제 대기 ${r.open.length}건(${r.open.join(', ')}) · 진행 중 주문 완료 ${r.orders}건 · 호출 확인 ${r.calls}건`);
       return { ok: true, cleared: r.open.length, orders: r.orders, calls: r.calls };
+    }
+    // 287차: 포스 품절 → 고도리 따라가기 켜고 끄기 (끄면 따라온 품절 표시도 바로 풀림)
+    if (path === '/api/toss/sold-out-sync' && req.method === 'POST') {
+      await linkedConfig(user.store);
+      const on = body.on === true;
+      await data.patchConfig(user.store, { soldOutSync: on });
+      linkCache.clear();
+      if (!on) await clearPosSoldOut(user.store, (await data.getConfig(user.store)) || {});
+      return { ok: true, soldOutSync: on };
+    }
+    // 287차: 연결 점검 — 고도리 메뉴가 지워져 쓸모없어진 연결은 자동으로 지우고, 포스에서 사라진 상품·옵션은 목록으로 알려 줌
+    if (path === '/api/toss/health' && req.method === 'GET') {
+      const cfg = await linkedConfig(user.store);
+      const menus = await data.listMenus(user.store);
+      let catalog = null;
+      try {
+        catalog = await catalogOf(cfg);
+      } catch (e) {
+        console.warn('[토스] 연결 점검 — 포스 상품 목록 못 읽음', user.store, e && e.message);
+      }
+      const h = tossLinkHealth({ menuMap: cfg.menuMap, optLinks: cfg.optLinks, setMap: cfg.setMap, menus, catalog });
+      const pruned = { menus: h.orphans.menuIds.length, optLinks: h.orphans.optLinks.length };
+      if (pruned.menus || pruned.optLinks) {
+        if (pruned.menus) await data.setMenuMap(user.store, Object.fromEntries(h.orphans.menuIds.map((id) => [id, null])));
+        if (pruned.optLinks) {
+          const drop = new Set(h.orphans.optLinks.map((l) => `${l.m}|${l.g}|${l.n}`));
+          await data.patchConfig(user.store, { optLinks: (cfg.optLinks || []).filter((l) => !drop.has(`${l.m}|${l.g}|${l.n}`)) });
+        }
+        linkCache.clear();
+        console.log(`[토스] 연결 점검 자동 정리 ${user.store}: 지운 메뉴의 연결 ${pruned.menus}개 · 없어진 옵션의 연결 ${pruned.optLinks}개`);
+      }
+      return { ok: true, catalogOk: !!catalog, pruned, problems: h.problems };
     }
     if (path === '/api/toss/etc-item' && req.method === 'POST') {
       await linkedConfig(user.store);

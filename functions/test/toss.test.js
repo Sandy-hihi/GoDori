@@ -9,7 +9,7 @@ const { createMemoryTossData } = require('../src/toss-data');
 const { createTossRoutes } = require('../src/toss-routes');
 const {
   TossError, createTossClient, buildTossOrder, fakeCatalogFromMenus, signWebhook, verifyWebhook, parseOrderKey, orderKeyOf, parseMapEntry, normName,
-  cleanOptLinks, optLinkOf, pluginLineItems,
+  cleanOptLinks, optLinkOf, pluginLineItems, tossLinkHealth,
 } = require('../src/toss');
 
 const MENUS = [
@@ -951,6 +951,67 @@ test('120차: 포스 옵션 선택지 품절 → 고도리 posSoldOutOptions, �
   m = await data.listMenus('platform6');
   assert.equal(m.find((x) => x.id === 'm2').posSoldOut, false);
   assert.deepEqual(m.find((x) => x.id === 'm1').posSoldOutOptions, []);
+});
+
+test('287차: 포스 품절 따라가기 끄기(꺼지면 따라온 품절 표시도 풀림) · 켜면 다시', async () => {
+  const menus = MENUS.map((m) => ({ ...m, optionGroups: [...m.optionGroups] }));
+  const { call, data, poll, tick, catalog } = await pluginSetup({ menus });
+  await call('POST', '/api/toss/menu-map', { token: 'admin', body: { map: { m3: catalog[2].id } } });
+  tick(61 * 1000);
+  await poll();
+  assert.equal((await data.listMenus('platform6')).find((m) => m.id === 'm3').posSoldOut, true);
+  assert.equal((await call('GET', '/api/toss/status', { token: 'admin' })).body.soldOutSync, true);
+  const off = await call('POST', '/api/toss/sold-out-sync', { token: 'admin', body: { on: false } });
+  assert.equal(off.status, 200);
+  assert.equal((await data.listMenus('platform6')).find((m) => m.id === 'm3').posSoldOut, false); // 바로 풀림
+  assert.equal((await call('GET', '/api/toss/status', { token: 'admin' })).body.soldOutSync, false);
+  tick(61 * 1000);
+  await poll();
+  assert.equal((await data.listMenus('platform6')).find((m) => m.id === 'm3').posSoldOut, false); // 꺼져 있으면 다시 안 따라감
+  await call('POST', '/api/toss/sold-out-sync', { token: 'admin', body: { on: true } });
+  tick(61 * 1000);
+  await poll();
+  assert.equal((await data.listMenus('platform6')).find((m) => m.id === 'm3').posSoldOut, true);
+  assert.equal((await call('POST', '/api/toss/sold-out-sync', { token: 'pad3', body: { on: false } })).status, 403);
+});
+
+test('287차: 연결 점검 — 지운 메뉴의 연결은 자동 정리, 포스에서 사라진 상품·옵션·세트는 목록', async () => {
+  const menus = [{ id: 'k1', name: '치즈 떡볶이', price: 9900, optionGroups: [{ groupName: '떡볶이', options: [{ name: '매콤', price: 0 }, { name: '로제', price: 0 }] }] }];
+  const catalog = [
+    { id: '700', title: '매콤 떡볶이', category: { id: 1, title: '음식' }, price: { priceValue: 7000 }, options: [{ id: '8', title: '토핑', choices: [{ id: '82', title: '치즈 추가' }] }] },
+  ];
+  const h = tossLinkHealth({
+    menus, catalog,
+    menuMap: { k1: '700:8=82', gone: '700', k2: '555' },
+    optLinks: [
+      { m: 'k1', g: '떡볶이', n: '로제', c: '@701:8=82' }, // 바꿀 상품이 포스에 없음
+      { m: 'k1', g: '떡볶이', n: '매콤', c: '-' },
+      { m: 'gone', g: 'a', n: 'b', c: '-' }, // 메뉴가 없음
+      { m: 'k1', g: '떡볶이', n: '없는옵션', c: '-' }, // 옵션이 없음
+    ],
+    setMap: { 999: [{ entry: '700', qty: 1 }], 700: [{ entry: '888', qty: 1 }] },
+  });
+  assert.deepEqual(h.orphans.menuIds, ['gone', 'k2']); // 둘 다 고도리 메뉴 목록에 없음
+  assert.equal(h.orphans.optLinks.length, 2);
+  const kinds = h.problems.map((p) => p.kind);
+  assert.deepEqual(kinds, ['opt', 'set', 'set']);
+  assert.match(h.problems[0].text, /바꿔 보낼 포스 상품이 포스에서 사라졌어요/);
+  // 포스 목록을 못 읽으면 포스 쪽 점검은 건너뜀(지운 메뉴 정리만)
+  assert.deepEqual(tossLinkHealth({ menus, catalog: null, menuMap: { k1: '999', gone: '1' } }).problems, []);
+});
+
+test('287차: 바꿔 보낼 포스 상품이 품절이면 그 옵션 품절 (품절 스캔·옵션 키)', () => {
+  const { posSoldOutScan, posSoldOutOptionKeys } = require('../src/toss');
+  const cat = [
+    { id: '700', title: '매콤', state: 'ON_SALE', options: [] },
+    { id: '701', title: '로제', state: 'SOLD_OUT', options: [] },
+  ];
+  const optLinks = [{ m: 'k1', g: '떡볶이', n: '로제', c: '@701' }];
+  const scan = posSoldOutScan({ k1: '700' }, cat, optLinks);
+  assert.deepEqual(scan.menus, []);
+  assert.deepEqual(scan.choiceSig, ['k1:@701']);
+  const keys = posSoldOutOptionKeys({ id: 'k1', optionGroups: [{ groupName: '떡볶이', options: [{ name: '매콤' }, { name: '로제' }] }] }, '700', cat[0], optLinks, new Map(cat.map((i) => [i.id, i])));
+  assert.deepEqual(keys, ['떡볶이|로제']);
 });
 
 test('방 결제 대기 비우기 (102차): 운영자만, 남은 방 목록 → 비우면 open·cycle 비고 정산 표시는 없음', async () => {

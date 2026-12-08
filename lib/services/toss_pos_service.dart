@@ -219,6 +219,15 @@ class TossPosService {
     return TossOptLink.listFrom(r['optLinks']);
   }
 
+  /// 287차: 포스 품절 → 고도리 따라가기 켜기·끄기 (끄면 따라온 품절 표시도 풀림)
+  static Future<bool> setSoldOutSync(bool on) async {
+    final r = await _call('POST', '/api/toss/sold-out-sync', body: {'on': on});
+    return r['soldOutSync'] == true;
+  }
+
+  /// 287차: 연결 점검 — 지운 메뉴의 연결은 서버가 자동으로 정리, 포스에서 사라진 상품·옵션은 problems 로
+  static Future<Map<String, dynamic>> health() => _call('GET', '/api/toss/health');
+
   static Future<Map<String, String>> saveMenuMap(Map<String, String?> map) async {
     final r = await _call('POST', '/api/toss/menu-map', body: {'map': map});
     return {for (final e in ((r['menuMap'] as Map?) ?? const {}).entries) '${e.key}': '${e.value}'};

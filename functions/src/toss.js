@@ -541,10 +541,11 @@ function cleanSetMap(raw) {
 // 120차: 포스 품절 → 고도리 (상품 + 옵션 선택지)
 //   menuMap·포스 상품 목록 → { menus: 품절인 고도리 메뉴 ID(상품 품절 또는 골라 둔 필수 선택이 품절),
 //                              choiceSig: ['메뉴ID:옵션ID=선택ID,…'] (골라 두지 않은 옵션에서 품절인 선택지 — 바뀌었는지 볼 때만 씀) }
-function posSoldOutScan(menuMap, catalog) {
+function posSoldOutScan(menuMap, catalog, optLinks = []) {
   const byId = new Map((catalog || []).map((i) => [String(i.id), i]));
   const menus = [];
   const choiceSig = [];
+  const swapSold = swapSoldByMenu(optLinks, byId); // 287차: '다른 포스 상품으로 보내기' 옵션도 그 상품이 품절이면
   for (const [menuId, v] of Object.entries(menuMap || {})) {
     const e = parseMapEntry(v);
     const item = e && byId.get(e.itemId);
@@ -563,12 +564,35 @@ function posSoldOutScan(menuMap, catalog) {
       if (fixedOpts.has(String(o.id))) continue;
       for (const c of o.choices || []) if (c.state === 'SOLD_OUT') sc.push(`${o.id}=${c.id}`);
     }
+    for (const x of swapSold.get(menuId) || []) sc.push(x);
     if (sc.length) choiceSig.push(`${menuId}:${sc.sort().join(',')}`);
   }
   return { menus: menus.sort(), choiceSig: choiceSig.sort() };
 }
+// 287차: 메뉴 ID → 포스에서 품절인 '바꿔 보낼 상품' 표식 ['@상품ID'] (고른 필수 선택이 품절이어도 품절)
+function swapItemSold(swap, byId) {
+  const item = byId.get(String(swap.itemId));
+  if (!item) return false;
+  if (item.state === 'SOLD_OUT') return true;
+  for (const f of swap.fixed || []) {
+    const opt = (item.options || []).find((x) => String(x.id) === f.optionId);
+    const c = opt && (opt.choices || []).find((x) => String(x.id) === f.choiceId);
+    if (c && c.state === 'SOLD_OUT') return true;
+  }
+  return false;
+}
+function swapSoldByMenu(optLinks, byId) {
+  const out = new Map();
+  for (const l of Array.isArray(optLinks) ? optLinks : []) {
+    const c = String((l && l.c) || '');
+    if (!c.startsWith('@')) continue;
+    const e = parseMapEntry(c.slice(1).split('!')[0]);
+    if (e && swapItemSold(e, byId)) (out.get(String(l.m)) || out.set(String(l.m), []).get(String(l.m))).push(`@${e.itemId}`);
+  }
+  return out;
+}
 // 고도리 메뉴 옵션 중 포스에서 품절인 선택지 → ['그룹 이름|선택지 이름'] (주문 보낼 때와 같은 이름 맞추기 — buildTossOrder)
-function posSoldOutOptionKeys(menu, mapValue, item, optLinks = []) {
+function posSoldOutOptionKeys(menu, mapValue, item, optLinks = [], byId = new Map()) {
   const e = parseMapEntry(mapValue);
   if (!e || !item) return [];
   const free = item.options || []; // 279차: 골라 둔 옵션은 기본값이라 손님 옵션도 그 칸에 들어갈 수 있음
@@ -579,7 +603,11 @@ function posSoldOutOptionKeys(menu, mapValue, item, optLinks = []) {
       const name = String((o && o.name) || '');
       const link = optLinkOf(optLinks, menu && menu.id, group, name); // 279차: 직접 연결
       if (link) {
-        if (link.skip || link.swap) continue; // 282차: 다른 상품으로 보내는 옵션은 품절 표시 안 함
+        if (link.skip) continue;
+        if (link.swap) { // 287차: 바꿔 보낼 포스 상품이 품절이면 그 옵션 품절
+          if (swapItemSold(link.swap, byId)) keys.push(`${group}|${name}`);
+          continue;
+        }
         const lo = free.find((x) => String(x.id) === link.optionId);
         const lc = lo && (lo.choices || []).find((c) => String(c.id) === link.choiceId);
         if (lc && lc.state === 'SOLD_OUT') keys.push(`${group}|${name}`);
@@ -591,6 +619,65 @@ function posSoldOutOptionKeys(menu, mapValue, item, optLinks = []) {
     }
   }
   return keys;
+}
+
+// 287차: 연결 점검 — ① 고도리 메뉴가 지워져 쓸모없어진 연결(orphans: 자동으로 지움) ② 포스에서 사라진 상품·옵션(problems: 사람이 고쳐야 함)
+//   menus = 고도리 메뉴 목록([{id, name, optionGroups}]), catalog = 포스 상품 목록(null이면 포스 쪽 점검은 건너뜀)
+function tossLinkHealth({ menuMap = {}, optLinks = [], setMap = {}, menus = [], catalog = null }) {
+  const byMenu = new Map((menus || []).map((m) => [String(m.id), m]));
+  const byId = catalog ? new Map(catalog.map((i) => [String(i.id), i])) : null;
+  const orphans = { menuIds: [], optLinks: [] };
+  const problems = [];
+  const label = (id) => { const m = byMenu.get(String(id)); return m ? String(m.name || id) : String(id); };
+  const hasChoice = (item, optionId, choiceId) => {
+    const o = (item.options || []).find((x) => String(x.id) === String(optionId));
+    return !!(o && (o.choices || []).some((c) => String(c.id) === String(choiceId)));
+  };
+  // 이 연결 값('상품ID[:옵션ID=선택ID,…]')이 포스에 그대로 있는지 → 이유 문구 또는 ''
+  const entryGone = (entry) => {
+    if (!byId) return '';
+    const item = byId.get(entry.itemId);
+    if (!item) return '포스 상품이 포스에서 사라졌어요';
+    for (const f of entry.fixed || []) if (!hasChoice(item, f.optionId, f.choiceId)) return '골라 둔 포스 옵션이 포스에서 사라졌어요';
+    return '';
+  };
+  for (const [id, v] of Object.entries(menuMap || {})) {
+    if (!byMenu.has(String(id))) { orphans.menuIds.push(String(id)); continue; }
+    const e = parseMapEntry(v);
+    const why = e && entryGone(e);
+    if (why) problems.push({ kind: 'menu', menuId: String(id), text: `메뉴 '${label(id)}' 연결: ${why} — 토스 POS 연동 › 메뉴 연결에서 다시 골라 주세요` });
+  }
+  for (const l of Array.isArray(optLinks) ? optLinks : []) {
+    const m = byMenu.get(String(l.m));
+    const names = m ? new Set() : null;
+    if (m) for (const g of m.optionGroups || []) for (const o of (g && g.options) || []) names.add(`${normName(g.groupName)}|${normName(o.name)}`);
+    if (!m || !names.has(`${normName(l.g)}|${normName(l.n)}`)) { orphans.optLinks.push(l); continue; }
+    if (!byId) continue;
+    const c = String(l.c || '');
+    let why = '';
+    if (c.startsWith('@')) {
+      const e = parseMapEntry(c.slice(1).split('!')[0]);
+      why = e ? entryGone(e) : '';
+      if (why) why = `바꿔 보낼 ${why}`;
+    } else if (c !== '-') {
+      const [oid, cid] = c.split('=');
+      const owner = byId.get(String(parseMapEntry(menuMap[l.m]) ? parseMapEntry(menuMap[l.m]).itemId : ''));
+      if (owner && !hasChoice(owner, oid, cid)) why = '연결한 포스 옵션이 포스에서 사라졌어요';
+    }
+    if (why) problems.push({ kind: 'opt', menuId: String(l.m), text: `메뉴 '${label(l.m)}'의 옵션 '${l.n}': ${why} — 메뉴 연결에서 다시 골라 주세요` });
+  }
+  if (byId) {
+    for (const [setId, parts] of Object.entries(setMap || {})) {
+      const set = byId.get(String(setId));
+      if (!set) { problems.push({ kind: 'set', text: `세트 구성품: 세트 상품(${setId})이 포스에서 사라졌어요 — 세트 구성품에서 지워 주세요` }); continue; }
+      for (const p of parts || []) {
+        const e = parseMapEntry(p.entry);
+        const why = e && entryGone(e);
+        if (why) problems.push({ kind: 'set', text: `세트 '${set.title}'의 구성품: ${why} — 세트 구성품에서 다시 골라 주세요` });
+      }
+    }
+  }
+  return { orphans, problems };
 }
 
 // 플러그인에 보낼 모양: [{ setId, parts: [{ itemId(숫자), qty, choices: [{ id(숫자), quantity: 1 }], whenChoice?(숫자 — 세트 줄의 옵션 선택 ID) }] }]
@@ -648,6 +735,7 @@ module.exports = {
   posSoldOutScan,
   posSoldOutOptionKeys,
   pluginLineItems,
+  tossLinkHealth,
   cleanSetMap,
   setMapForPlugin,
   cleanOptLinks,
