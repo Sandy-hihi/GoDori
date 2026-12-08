@@ -283,7 +283,7 @@ function pluginLineItems(lineItems, catalogById = new Map()) {
 // 279차: 고도리 옵션 → 포스 옵션 선택 직접 연결 (이름이 달라서 자동으로 못 맞추는 옵션)
 //   optLinks: [{ m: 고도리 메뉴 ID, g: 옵션 그룹 이름, n: 옵션 이름, c: '포스옵션ID=선택ID' 또는 '-'(포스에 안 보냄 — 0원 옵션만) }] (최대 500)
 const OPT_LINKS_MAX = 500;
-const OPT_LINK_RE = /^(?:-|\d{1,19}=\d{1,19})$/;
+const OPT_LINK_RE = /^(?:-|\d{1,19}=\d{1,19}|@\d{1,19}(?::\d{1,19}=\d{1,19}(?:,\d{1,19}=\d{1,19})*)?)$/; // 282차: '@상품ID[:옵션ID=선택ID,…]' = 이 옵션을 고르면 다른 포스 상품으로 보냄
 function cleanOptLinks(raw) {
   if (!Array.isArray(raw)) throw new TossError(400, 'INVALID_OPT_LINKS', '옵션 연결이 올바르지 않아요.');
   if (raw.length > OPT_LINKS_MAX) throw new TossError(400, 'TOO_MANY_OPT_LINKS', `옵션 연결은 ${OPT_LINKS_MAX}개까지예요.`);
@@ -308,6 +308,7 @@ function optLinkOf(optLinks, menuId, group, name) {
     if (!l || String(l.m) !== String(menuId)) continue;
     if (normName(l.g) !== normName(group) || normName(l.n) !== normName(name)) continue;
     if (l.c === '-') return { skip: true };
+    if (String(l.c || '').startsWith('@')) { const e = parseMapEntry(String(l.c).slice(1)); return e ? { swap: e } : null; }
     const [optionId, choiceId] = String(l.c || '').split('=');
     if (optionId && choiceId) return { optionId, choiceId };
   }
@@ -331,9 +332,20 @@ function buildTossOrder({ storeId, orderId, order, menuMap = {}, optLinks = [], 
     const itemPrice = { title: name, priceType: 'FIXED', priceUnit: 1, priceValue: base, isTaxFree: false, taxInclusive: true };
 
     // 99차: 연결 값 = '상품ID' 또는 '상품ID:옵션ID=선택ID,…' (포스에서 한 상품에 필수 옵션으로 묶인 메뉴 — 예: 에이드 › 자몽에이드)
-    const entry = parseMapEntry(menuMap[line.menuId]);
-    const item = entry ? catalogById.get(entry.itemId) : null;
-    if (entry && !item) warnings.push(`'${name}'에 연결한 포스 상품이 포스에 없어요 — 이름만 보냈어요.`);
+    // 282차: 옵션 하나가 '다른 포스 상품으로 보내기'면 그 상품으로 바꿔 보냄 (예: 치즈 떡볶이 › 로제 → 로제 떡볶이(치즈 추가)). 그 옵션은 따로 안 보냄
+    let entry = parseMapEntry(menuMap[line.menuId]);
+    let swapOpt = null;
+    let swapErr = '';
+    for (const o of options) {
+      const l = optLinkOf(optLinks, line.menuId, o.group, o.name);
+      if (!l || !l.swap) continue;
+      if (swapOpt) { swapErr = `'${name}'에 '다른 포스 상품으로 보내기' 옵션이 둘 이상 골라졌어요 — 이름만 보냈어요.`; break; }
+      swapOpt = o;
+      entry = l.swap;
+    }
+    const item = entry && !swapErr ? catalogById.get(entry.itemId) : null;
+    if (swapErr) warnings.push(swapErr);
+    if (entry && !swapErr && !item) warnings.push(`'${name}'에 연결한 포스 상품이 포스에 없어요 — 이름만 보냈어요.`);
     if (item) {
       const all = item.options || [];
       const picked = [];
@@ -342,6 +354,7 @@ function buildTossOrder({ storeId, orderId, order, menuMap = {}, optLinks = [], 
       // 279차: 손님이 고른 옵션 먼저 (직접 연결 → 이름 같은 선택). 골라 둔 포스 옵션(fixed)은 '기본값' —
       //   손님 옵션이 그 포스 옵션 칸에 안 들어갔을 때만 씀 (예전엔 늘 골라 둔 값이라 세트에서 손님이 고른 옵션이 무시됐음)
       for (const o of options) {
+        if (o === swapOpt) continue;
         const link = optLinkOf(optLinks, line.menuId, o.group, o.name);
         if (link && link.skip) {
           if (asInt(o.price) > 0) {
@@ -384,11 +397,12 @@ function buildTossOrder({ storeId, orderId, order, menuMap = {}, optLinks = [], 
       if (missing) problem = `'${name}'에 포스 필수 옵션 '${missing.title}'이 빠져서 이름만 보냈어요. (관리자 웹 메뉴 연결에서 골라 두세요)`;
       if (!problem) {
         const posPrice = item.price && item.price.priceValue;
-        if (posPrice != null && asInt(posPrice) + fixedPrice !== base) {
-          warnings.push(`'${name}' 가격이 포스(${asInt(posPrice) + fixedPrice}원)와 고도리(${base}원)가 달라요.`);
+        const want = base + (swapOpt ? Math.max(0, asInt(swapOpt.price)) : 0);
+        if (posPrice != null && asInt(posPrice) + fixedPrice !== want) {
+          warnings.push(`'${name}' 가격이 포스(${asInt(posPrice) + fixedPrice}원)와 고도리(${want}원)가 달라요.`);
         }
         // 골라 둔 옵션 값만큼 상품 값에서 빼서 합계는 고도리 가격 그대로
-        const priced = { ...itemPrice, priceValue: Math.max(0, base - fixedPrice) };
+        const priced = { ...itemPrice, priceValue: Math.max(0, base + (swapOpt ? Math.max(0, asInt(swapOpt.price)) : 0) - fixedPrice) };
         return { diningOption: 'HERE', targetType: 'ITEM', targetId: String(item.id), itemPrice: priced, quantity, optionChoices: picked };
       }
       warnings.push(problem);
@@ -538,7 +552,7 @@ function posSoldOutOptionKeys(menu, mapValue, item, optLinks = []) {
       const name = String((o && o.name) || '');
       const link = optLinkOf(optLinks, menu && menu.id, group, name); // 279차: 직접 연결
       if (link) {
-        if (link.skip) continue;
+        if (link.skip || link.swap) continue; // 282차: 다른 상품으로 보내는 옵션은 품절 표시 안 함
         const lo = free.find((x) => String(x.id) === link.optionId);
         const lc = lo && (lo.choices || []).find((c) => String(c.id) === link.choiceId);
         if (lc && lc.state === 'SOLD_OUT') keys.push(`${group}|${name}`);

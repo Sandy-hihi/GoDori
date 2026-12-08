@@ -110,6 +110,34 @@ test('279차: 세트 — 손님이 고른 옵션이 골라 둔 기본값보다 �
   assert.throws(() => cleanOptLinks([{ m: 's1', g: 'a', n: 'b', c: 'x' }]), (e) => e.code === 'INVALID_OPT_LINK');
 });
 
+test('282차: 옵션 → 다른 포스 상품으로 보내기 (치즈 떡볶이 › 로제 → 로제 떡볶이)', () => {
+  const topping = { id: '8', title: '토핑', minChoices: 1, maxChoices: 1, choices: [{ id: '81', title: '추가 없음', priceValue: 0 }, { id: '82', title: '치즈 추가', priceValue: 1000 }] };
+  const cat = new Map([
+    ['700', { id: '700', title: '매콤 떡볶이', price: { priceValue: 7000 }, state: 'ON_SALE', options: [topping] }],
+    ['701', { id: '701', title: '로제 떡볶이', price: { priceValue: 7500 }, state: 'ON_SALE', options: [topping] }],
+  ]);
+  const menuMap = { c1: '700:8=82' };
+  const optLinks = cleanOptLinks([
+    { m: 'c1', g: '맛', n: '매콤', c: '-' },
+    { m: 'c1', g: '맛', n: '로제', c: '@701:8=82' },
+  ]);
+  const mk = (opts, base = 8000) => ({ room: '#1', price: '', notes: '', lines: [line('c1', '치즈 떡볶이', base, 1, opts)] });
+  const a = buildTossOrder({ storeId: 's', orderId: 'o', menuMap, optLinks, catalogById: cat, order: mk([{ group: '맛', name: '매콤', price: 0 }]) });
+  assert.equal(a.body.order.lineItems[0].targetId, '700');
+  assert.deepEqual(a.body.order.lineItems[0].optionChoices.map((c) => c.optionChoiceId), ['82']);
+  assert.deepEqual(a.warnings, []);
+  const b = buildTossOrder({ storeId: 's', orderId: 'o', menuMap, optLinks, catalogById: cat, order: mk([{ group: '맛', name: '로제', price: 500 }], 8000) });
+  const li = b.body.order.lineItems[0];
+  assert.equal(li.targetId, '701');
+  assert.deepEqual(li.optionChoices.map((c) => c.optionChoiceId), ['82']);
+  assert.equal(li.itemPrice.priceValue, 8500 - 1000);
+  // 바꿀 상품이 포스에 없으면 이름만
+  const c = buildTossOrder({ storeId: 's', orderId: 'o', menuMap, optLinks: cleanOptLinks([{ m: 'c1', g: '맛', n: '로제', c: '@999' }]), catalogById: cat, order: mk([{ group: '맛', name: '로제', price: 0 }]) });
+  assert.equal(c.body.order.lineItems[0].targetType, 'AD_HOC');
+  assert.deepEqual(optLinkOf(optLinks, 'c1', '맛', '로제').swap.itemId, '701');
+  assert.throws(() => cleanOptLinks([{ m: 'c1', g: 'a', n: 'b', c: '@x' }]), (e) => e.code === 'INVALID_OPT_LINK');
+});
+
 test('buildTossOrder: 연결된 메뉴는 포스 상품·옵션 ID로, 나머지는 임의 상품', () => {
   const catalog = fakeCatalogFromMenus(MENUS);
   const americano = catalog[0];
