@@ -6,6 +6,7 @@ import '../widgets/rule_video_chapters_editor.dart';
 import '../widgets/game_admin/game_form.dart' show pickVideoFile, ruleVideoMaxBytes, PickedVideo;
 import '../widgets/game_admin/tool_dialog_kit.dart';
 import '../widgets/admin_page.dart';
+import 'ops_pager.dart';
 import 'ops_service.dart';
 
 /// 운영자 페이지 '공용 룰 영상' 탭 (92차) — 서버 functions/src/video.js shared*
@@ -26,6 +27,8 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
   final _moveStore = TextEditingController(text: 'platform6'); // 93차: 매장 영상 → 공용 옮기기
   bool _moving = false;
   List<Map<String, dynamic>> _videos = [];
+  int _page = 0; // 309차: 쪽 넘기기
+  static const _pageSize = 10;
   int _totalBytes = 0;
   bool _loading = true;
   String? _error;
@@ -109,6 +112,7 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
       if (!mounted) return;
       setState(() {
         _videos = [for (final v in (r['videos'] as List? ?? const [])) Map<String, dynamic>.from(v as Map)];
+        _page = 0;
         _totalBytes = (r['totalBytes'] as num?)?.toInt() ?? 0;
         _loading = false;
       });
@@ -278,10 +282,10 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
         child: Text('올리는 중 ${(_progress * 100).toStringAsFixed(0)}%'),
       );
     }
-    return TextButton.icon(
+    return AdminToolButton(
+      icon: Icons.upload,
+      label: label ?? '${quality}p 올리기',
       onPressed: _busyKey != null ? null : () => _upload(bggId, title, quality),
-      icon: const Icon(Icons.upload, size: 18),
-      label: Text(label ?? '${quality}p 올리기'),
     );
   }
 
@@ -329,7 +333,7 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
                 ),
                 ListenableBuilder(
                   listenable: Listenable.merge([_bggId, _title]),
-                  builder: (context, _) => Wrap(children: [
+                  builder: (context, _) => AdminToolGroup(children: [
                     _uploadButton(_bggId.text.trim(), _title.text.trim(), '1080'),
                     _uploadButton(_bggId.text.trim(), _title.text.trim(), '720', label: '720p 올리기 (선택)'),
                   ]),
@@ -357,11 +361,13 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
                 ),
                 _moving
                     ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
-                    : OutlinedButton.icon(
-                        onPressed: _busyKey != null ? null : _moveFromStore,
-                        icon: const Icon(Icons.drive_file_move_outline, size: 18),
-                        label: const Text('미리 보기'),
-                      ),
+                    : AdminToolGroup(children: [
+                        AdminToolButton(
+                          icon: Icons.drive_file_move_outlined,
+                          label: '미리 보기',
+                          onPressed: _busyKey != null ? null : _moveFromStore,
+                        ),
+                      ]),
               ],
             ),
         ),
@@ -371,7 +377,7 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
         else if (_error != null)
           Row(children: [
             Expanded(child: Text(_error!, style: const TextStyle(color: Color(0xFFD64545)))),
-            TextButton(onPressed: _load, child: const Text('다시')),
+            AdminToolGroup(children: [AdminToolButton(icon: Icons.refresh, label: '다시', onPressed: _load)]),
           ])
         else if (_videos.isEmpty)
           const Padding(padding: EdgeInsets.all(24), child: Text('아직 올린 공용 영상이 없어요.'))
@@ -380,28 +386,40 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
             margin: EdgeInsets.zero,
             padding: EdgeInsets.zero,
             child: Column(children: [
-              for (final v in _videos)
+              for (final v in OpsPager.slice(_videos, _page, _pageSize))
                 ListTile(
                   title: Text("${(v['title'] ?? '').toString().isEmpty ? '(이름 없음)' : v['title']}  ·  BGG #${v['bggId']}"),
                   subtitle: Text('${_qualityText(v, '1080')}   /   ${_qualityText(v, '720')}'
                       '${v['chapters'] is List && (v['chapters'] as List).isNotEmpty ? '   /   목차 ${(v['chapters'] as List).length}개' : '   /   목차 없음'}'
                       '${_chaptersStale(v) ? '  ⚠ 목차가 예전 영상 기준일 수 있음' : ''}'),
-                  trailing: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-                    _uploadButton(v['bggId'].toString(), (v['title'] ?? '').toString(), '1080', label: '1080p 바꾸기'),
-                    _uploadButton(v['bggId'].toString(), (v['title'] ?? '').toString(), '720',
-                        label: v['q720'] is Map ? '720p 바꾸기' : '720p 올리기'),
-                    TextButton.icon(
-                      onPressed: _busyKey != null ? null : () => _editChapters(v),
-                      icon: const Icon(Icons.format_list_numbered, size: 18),
-                      label: Text(v['chapters'] is List && (v['chapters'] as List).isNotEmpty ? '목차 고치기' : '목차 넣기'),
+                  trailing: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 640),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: AdminToolGroup(children: [
+                        _uploadButton(v['bggId'].toString(), (v['title'] ?? '').toString(), '1080', label: '1080p 바꾸기'),
+                        _uploadButton(v['bggId'].toString(), (v['title'] ?? '').toString(), '720',
+                            label: v['q720'] is Map ? '720p 바꾸기' : '720p 올리기'),
+                        AdminToolButton(
+                          icon: Icons.format_list_numbered,
+                          label: v['chapters'] is List && (v['chapters'] as List).isNotEmpty ? '목차 고치기' : '목차 넣기',
+                          onPressed: _busyKey != null ? null : () => _editChapters(v),
+                        ),
+                        AdminToolButton(
+                          icon: Icons.delete_outline,
+                          label: '지우기',
+                          color: kAdminDanger,
+                          onPressed: _busyKey != null ? null : () => _delete(v),
+                        ),
+                      ]),
                     ),
-                    IconButton(
-                      tooltip: '지우기',
-                      icon: const Icon(Icons.delete_outline, color: Color(0xFFD64545)),
-                      onPressed: _busyKey != null ? null : () => _delete(v),
-                    ),
-                  ]),
+                  ),
                 ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: OpsPager(page: _page, total: _videos.length, pageSize: _pageSize, onPage: (v) => setState(() => _page = v)),
+              ),
             ]),
           ),
       ],

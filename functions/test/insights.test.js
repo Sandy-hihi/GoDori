@@ -211,3 +211,57 @@ test('통계 서버가 없으면 503', async () => {
   const r = await h({ method: 'POST', path: '/api/stats/order', query: {}, body: { orderId: 'o1' }, headers: { authorization: 'Bearer pad3' } });
   assert.equal(r.status, 503);
 });
+
+test('통계 수량 조절 (307차): 원본은 두고 빼는 수량만큼 보이는 값을 줄이고, 0이면 원래대로', async () => {
+  const { call } = make();
+  assert.equal((await call('POST', '/api/stats/order', { token: 'pad3', body: { orderId: 'o1' } })).status, 200);
+  assert.equal((await call('POST', '/api/stats/order', { token: 'pad4', body: { orderId: 'o2' } })).status, 200);
+  assert.equal((await call('POST', '/api/stats/report', { token: 'pad3', body: { gameViews: { g2: 5 } } })).status, 200);
+  const get = async (path = '/api/ops/insights', query = { storeId: 'platform6', days: '30' }) => (await call('GET', path, { token: 'ops', query })).body;
+  const before = await get();
+  const m1 = before.menus.find((m) => m.key === 'm1');
+  assert.equal(m1.qty, 4);
+  assert.equal(m1.adjQty, 0);
+  const g2 = before.games.find((g) => g.id === 'g2');
+  assert.equal(g2.views, 5);
+  assert.equal(g2.plays, 3);
+
+  const adj = (body, token = 'ops') => call('POST', '/api/ops/insights/adjust', { token, body: { storeId: 'platform6', ...body } });
+  assert.equal((await adj({ kind: 'menu', key: 'm1', amount: 1 })).status, 200);
+  assert.equal((await adj({ kind: 'gameViews', key: 'g2', amount: 2 })).status, 200);
+  assert.equal((await adj({ kind: 'videoPlays', key: 'g2', amount: 10 })).status, 200); // 있는 것보다 많이 빼도 0까지만
+
+  const after = await get();
+  const m1b = after.menus.find((m) => m.key === 'm1');
+  assert.equal(m1b.qty, 3);
+  assert.equal(m1b.rawQty, 4);
+  assert.equal(m1b.adjQty, 1);
+  assert.equal(m1b.revenue, m1.revenue - Math.round(m1.revenue / 4)); // 금액도 같은 비율로
+  assert.equal(after.summary.items, before.summary.items - 1);
+  assert.equal(after.summary.revenue, before.summary.revenue - Math.round(m1.revenue / 4));
+  const g2b = after.games.find((g) => g.id === 'g2');
+  assert.equal(g2b.views, 3);
+  assert.equal(g2b.plays, 0);
+  assert.equal(g2b.rawViews, 5);
+  assert.equal(g2b.rawPlays, 3);
+  assert.equal(g2b.adjPlays, 10); // 0이 돼도 줄에 남아 되돌릴 수 있음
+  assert.equal(after.summary.gameViews, before.summary.gameViews - 2);
+  assert.equal(after.summary.videoPlays, before.summary.videoPlays - 3);
+
+  // 룰 영상 통계에도 같은 재생 조절이 적용됨
+  const vs = await get('/api/ops/video-stats', { storeId: 'platform6', days: '30' });
+  assert.equal(vs.games.find((g) => g.id === 'g2').plays, 0);
+  assert.equal(vs.total, 0);
+
+  // 0 = 원래대로
+  assert.equal((await adj({ kind: 'menu', key: 'm1', amount: 0 })).status, 200);
+  assert.equal((await get()).menus.find((m) => m.key === 'm1').qty, 4);
+
+  // 검사
+  assert.equal((await adj({ kind: 'menu', key: 'm1', amount: 1 }, 'admin')).status, 403);
+  assert.equal((await adj({ kind: 'nope', key: 'm1', amount: 1 })).status, 400);
+  assert.equal((await adj({ kind: 'menu', key: 'm1', amount: -1 })).status, 400);
+  assert.equal((await adj({ kind: 'menu', key: 'a.b', amount: 1 })).status, 400);
+  assert.equal((await adj({ kind: 'gameViews', key: 'g 1', amount: 1 })).status, 400);
+  assert.equal((await adj({ kind: 'menu', key: 'm1', amount: 1, storeId: 'nope' })).status, 404);
+});

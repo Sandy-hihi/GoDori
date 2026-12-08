@@ -584,6 +584,29 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
     _tryUpdate(layout.copyWith(sidebarItems: items));
   }
 
+  /// 왼쪽 영역 요소를 보관함으로 (설정은 그대로)
+  void _parkSidebarItem(int index) {
+    final layout = _layout!;
+    final item = layout.sidebarItems[index];
+    final items = [...layout.sidebarItems]..removeAt(index);
+    if (_tryUpdate(layout.copyWith(sidebarItems: items, sidebarParked: [...layout.sidebarParked, item]))) {
+      _snack('${sidebarSpecOf(item.type)?.name ?? '요소'}을(를) 보관함에 넣었어요.');
+    }
+  }
+
+  /// 보관함에서 왼쪽 영역 맨 아래로
+  void _unparkSidebarItem(int index) {
+    final layout = _layout!;
+    final item = layout.sidebarParked[index];
+    final rest = [...layout.sidebarParked]..removeAt(index);
+    _tryUpdate(layout.copyWith(sidebarItems: [...layout.sidebarItems, item], sidebarParked: rest));
+  }
+
+  void _deleteSidebarParked(int index) {
+    final layout = _layout!;
+    _update(layout.copyWith(sidebarParked: [...layout.sidebarParked]..removeAt(index)));
+  }
+
   void _reorderSidebar(int oldIndex, int newIndex) {
     final layout = _layout!;
     final items = [...layout.sidebarItems];
@@ -679,10 +702,8 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _buildErrors(),
-                  if (_tab == 0) ...[
-                    _buildParkingTray(),
-                    const SizedBox(height: 12),
-                  ],
+                  _buildParkingTray(),
+                  const SizedBox(height: 12),
                   _previewHint(below: true),
                   const SizedBox(height: 12),
                   _buildPanel(compact: true),
@@ -770,10 +791,9 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
     return Column(
       children: [
         Flexible(child: Center(child: _previewFrame())),
-        if (_tab == 0) ...[
-          const SizedBox(height: 12),
-          _buildParkingTray(),
-        ],
+        // 두 탭 모두 보관함·안내 높이를 똑같이 (탭을 바꿔도 미리보기 크기가 그대로)
+        const SizedBox(height: 12),
+        _buildParkingTray(),
         const SizedBox(height: 12),
         _previewHint(),
       ],
@@ -835,22 +855,26 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
 
   /// below: 좁은 화면 (목록이 미리보기 아래에 있음)
   Widget _previewHint({bool below = false}) {
-    return Text(
+    final text = Text(
       _tab == 0
           ? below
               ? '위젯을 끌어서 옮기고, 다른 위젯 위에 놓으면 자리가 바뀌어요. 미리보기가 작을 때는 아래 목록의 크기·열·행으로 바꾸면 편해요. 미리보기는 7번 룸 기준이에요.'
               : '빈칸의 ＋를 누르면 그 자리에 들어가는 위젯을 골라 넣어요. 위젯을 끌어서 옮기고, 다른 위젯 위에 놓으면 자리가 바뀌어요. 선택한 위젯의 오른쪽 아래 손잡이로 크기를 바꿔요. 미리보기는 7번 룸 기준이에요.'
-          : '왼쪽 영역은 ${below ? '아래' : '오른쪽'} 목록에서 순서를 바꾸고, 로고 설정에서 사진과 매장 이름을 바꿔요.',
+          : '왼쪽 영역은 ${below ? '아래' : '오른쪽'} 목록에서 순서를 바꾸고, 보관 버튼으로 잠깐 빼 둘 수 있어요. 로고 설정에서 사진과 매장 이름을 바꿔요.',
       style: TextStyle(color: Colors.black.withValues(alpha: 0.5), fontSize: 13),
     );
+    return below ? text : SizedBox(height: 58, child: text);
   }
 
   /// 보관함 띠: 위젯을 끌어 놓으면 잠깐 빼 두고, 칩을 미리보기로 끌거나 '넣기'로 다시 넣음.
   /// 미리보기에서 위젯을 끄는 동안에는 크게 펼쳐서 놓을 곳을 분명하게 보여 줌
   Widget _buildParkingTray() {
+    final side = _tab == 1; // 왼쪽 영역 탭: 요소 보관함 (끌어 놓기 없이 버튼으로)
     final parked = _layout!.parked;
-    final hover = _parkingHover;
-    final moving = _movingWidget;
+    final sideParked = _layout!.sidebarParked;
+    final count = side ? sideParked.length : parked.length;
+    final hover = !side && _parkingHover;
+    final moving = !side && _movingWidget;
     final active = moving || hover;
     return AnimatedContainer(
       key: _parkingKey,
@@ -875,7 +899,7 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
               Icon(Icons.archive_outlined, size: 20, color: active ? _accent : _adminNavy),
               const SizedBox(width: 8),
               Text(
-                parked.isEmpty ? '보관함' : '보관함 · ${parked.length}개',
+                count == 0 ? '보관함' : '보관함 · $count개',
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: active ? _accent : null),
               ),
               const SizedBox(width: 12),
@@ -889,29 +913,35 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
           // 높이가 바뀌면 미리보기가 줄었다 늘었다 해서, 끄는 중 표시는 내용 위에 겹쳐서 보여 줌
           Stack(
             children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 60),
-                child: parked.isEmpty
+              // 높이를 고정해서 보관함에 든 개수·탭과 상관없이 미리보기 크기가 안 바뀜 (넘치면 안에서 스크롤)
+              SizedBox(
+                height: 92,
+                child: count == 0
                     ? Container(
-                        height: 60,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
                           color: const Color(0xFFF7F7F8),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: const Text(
-                          '미리보기의 위젯을 여기로 끌어 놓으면 빈 칸을 만들 수 있어요',
+                        child: Text(
+                          side
+                              ? '오른쪽 목록의 보관 버튼을 누르면 요소가 여기로 와요 (설정은 그대로 남아요)'
+                              : '미리보기의 위젯을 여기로 끌어 놓으면 빈 칸을 만들 수 있어요',
                           textAlign: TextAlign.center,
-                          style: TextStyle(fontSize: 13, color: Colors.black45),
+                          style: const TextStyle(fontSize: 13, color: Colors.black45),
                         ),
                       )
-                    : Align(
-                        alignment: Alignment.centerLeft,
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [for (final item in parked) _parkedChip(item)],
+                    : SingleChildScrollView(
+                        child: Align(
+                          alignment: Alignment.topLeft,
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: side
+                                ? [for (var i = 0; i < sideParked.length; i++) _sideParkedChip(i, sideParked[i])]
+                                : [for (final item in parked) _parkedChip(item)],
+                          ),
                         ),
                       ),
               ),
@@ -948,6 +978,39 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// 왼쪽 영역 보관함 칩 (끌 수는 없고 [넣기]·삭제 버튼만)
+  Widget _sideParkedChip(int index, SidebarItem item) {
+    final spec = sidebarSpecOf(item.type);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF7F4EF),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFE2DAD0)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(spec?.icon ?? Icons.widgets_outlined, size: 18, color: _adminNavy),
+          const SizedBox(width: 6),
+          Flexible(child: Text(spec?.name ?? item.type, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
+          const SizedBox(width: 4),
+          TextButton(
+            onPressed: () => _unparkSidebarItem(index),
+            style: TextButton.styleFrom(minimumSize: const Size(0, 32), padding: const EdgeInsets.symmetric(horizontal: 8)),
+            child: const Text('넣기'),
+          ),
+          IconButton(
+            tooltip: '완전히 삭제',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.close, size: 18, color: Color(0xFFB33A2A)),
+            onPressed: () => _deleteSidebarParked(index),
+          ),
+        ],
       ),
     );
   }
@@ -1027,14 +1090,14 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
         mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SegmentedButton<int>(
-            segments: const [
-              // 왼쪽 영역 버튼을 왼쪽에 (미리보기 화면 배치와 같은 방향)
-              ButtonSegment(value: 1, label: Text('왼쪽 영역'), icon: Icon(Icons.view_sidebar_outlined)),
-              ButtonSegment(value: 0, label: Text('격자 위젯'), icon: Icon(Icons.grid_view)),
+          ToolSegment<int>(
+            // 왼쪽 영역 버튼을 왼쪽에 (미리보기 화면 배치와 같은 방향)
+            options: const [
+              (1, '왼쪽 영역', Icons.view_sidebar_outlined),
+              (0, '격자 위젯', Icons.grid_view),
             ],
-            selected: {_tab},
-            onSelectionChanged: (s) => setState(() => _tab = s.first),
+            value: _tab,
+            onChanged: (v) => setState(() => _tab = v),
           ),
           const SizedBox(height: 16),
           if (compact) body else Expanded(child: body),
@@ -1233,7 +1296,7 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
 
   Widget _buildSidebarPanel({bool compact = false}) {
     final layout = _layout!;
-    final present = layout.sidebarItems.map((e) => e.type).toSet();
+    final present = {...layout.sidebarItems.map((e) => e.type), ...layout.sidebarParked.map((e) => e.type)};
     final addable = sidebarCatalog.where((s) => s.type == 'spacer' || !present.contains(s.type)).toList();
     return Column(
       mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
@@ -1244,6 +1307,7 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
           title: const Text('왼쪽 영역 보이기', style: TextStyle(fontWeight: FontWeight.bold)),
           subtitle: const Text('끄면 격자가 7×4칸이 돼요. 직원 호출을 격자에 넣어야 저장돼요.', style: TextStyle(fontSize: 12)),
           value: layout.sidebarVisible,
+          activeTrackColor: _adminNavy,
           onChanged: (v) => _tryUpdate(layout.copyWith(sidebarVisible: v)),
         ),
         if (layout.sidebarVisible) ...[
@@ -1271,6 +1335,9 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
               ),
               PopupMenuButton<String>(
                 tooltip: '요소 추가',
+                color: Colors.white,
+                elevation: 6,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: const BorderSide(color: kAdminBorder)),
                 onSelected: _addSidebarItem,
                 itemBuilder: (_) => [
                   for (final s in addable)
@@ -1279,7 +1346,20 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
                       child: Row(children: [Icon(s.icon, size: 18), const SizedBox(width: 8), Text(s.name)]),
                     ),
                 ],
-                child: const Chip(avatar: Icon(Icons.add, size: 18), label: Text('요소 추가')),
+                child: Container(
+                  height: 38,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: kAdminBorder),
+                  ),
+                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.add, size: 18, color: _adminNavy),
+                    SizedBox(width: 6),
+                    Text('요소 추가', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: _adminNavy)),
+                  ]),
+                ),
               ),
             ],
           ),
@@ -1340,13 +1420,20 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
                               padding: EdgeInsets.all(8),
                               child: Icon(Icons.lock_outline, size: 20, color: Colors.black38),
                             )
-                          else
+                          else ...[
+                            IconButton(
+                              tooltip: '보관함에 넣기',
+                              visualDensity: compact ? VisualDensity.compact : null,
+                              icon: const Icon(Icons.archive_outlined, size: 20),
+                              onPressed: () => _parkSidebarItem(i),
+                            ),
                             IconButton(
                               tooltip: '빼기',
                               visualDensity: compact ? VisualDensity.compact : null,
                               icon: const Icon(Icons.close, size: 20),
                               onPressed: () => _removeSidebarItem(i),
                             ),
+                          ],
                         ],
                       ),
                     ),

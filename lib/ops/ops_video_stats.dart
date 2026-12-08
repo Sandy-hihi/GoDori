@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
+import 'ops_pager.dart';
 import 'ops_service.dart';
 
 /// 운영자 페이지 '룰 영상 통계' 탭 (112차) — 매장별·전체 매장 룰 영상 재생 횟수
@@ -61,7 +62,8 @@ class _OpsVideoStatsTabState extends State<OpsVideoStatsTab> {
   Future<Map<String, dynamic>>? _future;
   String? _storesError;
   bool _first = true;
-  bool _showAll = false;
+  int _gamePage = 0; // 309차: 전체 보기 버튼 대신 쪽 넘기기
+  static const _gamePageSize = 10;
   bool _showUnwatched = false;
 
   @override
@@ -91,7 +93,7 @@ class _OpsVideoStatsTabState extends State<OpsVideoStatsTab> {
   }
 
   void _reload() => setState(() {
-        _showAll = false;
+        _gamePage = 0;
         _showUnwatched = false;
         _future = OpsService.videoStats(_storeId, _days);
       });
@@ -248,14 +250,15 @@ class _OpsVideoStatsTabState extends State<OpsVideoStatsTab> {
       );
     }
     final top = _num(games.first['plays']) == 0 ? 1 : _num(games.first['plays']);
-    final shown = _showAll ? games : games.take(20).toList();
+    final shown = OpsPager.slice(games, _gamePage, _gamePageSize);
+    final startRank = _gamePage.clamp(0, OpsPager.pages(games.length, _gamePageSize) - 1) * _gamePageSize;
     final ever = _num(d['days']) == 0;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       for (var i = 0; i < shown.length; i++)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 7),
           child: Row(children: [
-            _rank(i),
+            _rank(startRank + i),
             const SizedBox(width: 12),
             Expanded(
               flex: 3,
@@ -292,14 +295,7 @@ class _OpsVideoStatsTabState extends State<OpsVideoStatsTab> {
             ),
           ]),
         ),
-      if (games.length > 20)
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            onPressed: () => setState(() => _showAll = !_showAll),
-            child: Text(_showAll ? '20개만 보기' : '전체 ${games.length}개 보기'),
-          ),
-        ),
+      OpsPager(page: _gamePage, total: games.length, pageSize: _gamePageSize, onPage: (v) => setState(() => _gamePage = v)),
     ]);
   }
 
@@ -388,9 +384,15 @@ class _OpsVideoStatsTabState extends State<OpsVideoStatsTab> {
           unwatched.isEmpty ? null : '영상 있는 게임 ${_n(videoGames)}개 중',
           [
             if (unwatched.isNotEmpty) ...[
-              TextButton(
-                onPressed: () => setState(() => _showUnwatched = !_showUnwatched),
-                child: Text(_showUnwatched ? '접기' : '이름 보기'),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: AdminToolGroup(children: [
+                  AdminToolButton(
+                    icon: _showUnwatched ? Icons.expand_less : Icons.expand_more,
+                    label: _showUnwatched ? '접기' : '이름 보기',
+                    onPressed: () => setState(() => _showUnwatched = !_showUnwatched),
+                  ),
+                ]),
               ),
               if (_showUnwatched)
                 Wrap(
@@ -499,7 +501,7 @@ class _Retry extends StatelessWidget {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Text(message, textAlign: TextAlign.center, style: const TextStyle(color: _red)),
           const SizedBox(height: 12),
-          OutlinedButton(onPressed: onRetry, child: const Text('다시 시도')),
+          AdminToolGroup(children: [AdminToolButton(icon: Icons.refresh, label: '다시 시도', onPressed: onRetry)]),
         ]),
       ),
     );

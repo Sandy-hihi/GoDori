@@ -5,6 +5,7 @@ import '../utils/mp4_info.dart';
 import '../widgets/game_admin/game_form.dart' show pickVideoFile, PickedVideo;
 import '../widgets/game_admin/tool_dialog_kit.dart';
 import '../widgets/admin_page.dart';
+import 'ops_pager.dart';
 import 'ops_service.dart';
 
 /// 운영자 페이지 '매장 인트로 영상' 탭 (146차) — 서버 functions/src/video.js intro*
@@ -20,6 +21,8 @@ class OpsIntroVideosTab extends StatefulWidget {
 }
 
 class _OpsIntroVideosTabState extends State<OpsIntroVideosTab> {
+  int _page = 0; // 309차: 쪽 넘기기
+  static const _pageSize = 10;
   static const int _maxBytes = 50 * 1024 * 1024; // 서버 INTRO_MAX_BYTES와 같게
   static const double _minSec = 3;
   static const double _maxSec = 10;
@@ -222,7 +225,7 @@ class _OpsIntroVideosTabState extends State<OpsIntroVideosTab> {
         else if (_error != null)
           Row(children: [
             Expanded(child: Text(_error!, style: const TextStyle(color: Color(0xFFD64545)))),
-            TextButton(onPressed: _load, child: const Text('다시')),
+            AdminToolGroup(children: [AdminToolButton(icon: Icons.refresh, label: '다시', onPressed: _load)]),
           ])
         else if (_stores.isEmpty)
           const Padding(padding: EdgeInsets.all(24), child: Text('운영 중인 매장이 없어요.'))
@@ -231,7 +234,11 @@ class _OpsIntroVideosTabState extends State<OpsIntroVideosTab> {
             margin: EdgeInsets.zero,
             padding: EdgeInsets.zero,
             child: Column(children: [
-              for (final s in _stores) _row(s),
+              for (final s in OpsPager.slice(_stores, _page, _pageSize)) _row(s),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: OpsPager(page: _page, total: _stores.length, pageSize: _pageSize, onPage: (v) => setState(() => _page = v)),
+              ),
             ]),
           ),
       ],
@@ -252,25 +259,29 @@ class _OpsIntroVideosTabState extends State<OpsIntroVideosTab> {
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Text('올리는 중 ${(_progress * 100).toStringAsFixed(0)}%'),
             )
-          : Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-              if (it != null && it['previewUrl'] is String)
-                TextButton.icon(
-                  onPressed: () => _preview(it['previewUrl'] as String),
-                  icon: const Icon(Icons.play_circle_outline, size: 18),
-                  label: const Text('미리 보기'),
-                ),
-              TextButton.icon(
-                onPressed: _busyStore != null ? null : () => _upload(s),
-                icon: const Icon(Icons.upload, size: 18),
-                label: Text(it != null ? '바꾸기' : '올리기'),
+          : ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: AdminToolGroup(children: [
+                  if (it != null && it['previewUrl'] is String)
+                    AdminToolButton(icon: Icons.play_circle_outline, label: '미리 보기', onPressed: () => _preview(it['previewUrl'] as String)),
+                  AdminToolButton(
+                    icon: Icons.upload,
+                    label: it != null ? '바꾸기' : '올리기',
+                    onPressed: _busyStore != null ? null : () => _upload(s),
+                  ),
+                  if (it != null)
+                    AdminToolButton(
+                      icon: Icons.delete_outline,
+                      label: '지우기',
+                      color: kAdminDanger,
+                      onPressed: _busyStore != null ? null : () => _delete(s),
+                    ),
+                ]),
               ),
-              if (it != null)
-                IconButton(
-                  tooltip: '지우기',
-                  icon: const Icon(Icons.delete_outline, color: Color(0xFFD64545)),
-                  onPressed: _busyStore != null ? null : () => _delete(s),
-                ),
-            ]),
+            ),
     );
   }
 }

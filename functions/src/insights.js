@@ -5,6 +5,8 @@
 //   POST /api/stats/report     (패드) { gameViews: { 게임 ID: 횟수 }, searchViews?: { 게임 ID: 횟수 } }  손님이 게임 상세를 연 횟수 (패드가 모아서 10분마다)
 //                              197차 searchViews = 그중 검색해서 연 횟수 (인기 보드게임 순위 src/popular.js가 가중치를 더 줌)
 //   GET  /api/ops/insights?storeId=<매장 아이디 | all>&days=7|30|90   (운영자) 기간 합계 — 인기 메뉴·인기 게임·시간대별 주문
+//   POST /api/ops/insights/adjust  { storeId, kind: 'menu'|'gameViews'|'videoPlays', key, amount }  (운영자, 307차) 테스트로 잘못 들어간 숫자를
+//        '빼는 수량'으로 조절 — 원본 기록은 그대로 두고 보여 줄 때만 뺌(0이면 원래대로). stores/{매장}/statsAdjust/current 한 문서
 //   GET  /api/ops/video-stats?storeId=<매장 아이디 | all>&days=1|7|30|90|0   (운영자, 112차) 룰 영상 재생 통계 — 0 = 전체(누적)
 //        (관리자 웹에서 보던 화면을 112차에 운영자 페이지로 옮김 — videoStats·videoStatsDaily는 보안 규칙상 이제 서버만 읽음)
 //
@@ -136,6 +138,65 @@ function aggregate(rows, videoRows = []) {
   return { summary, hours, menus, games, daily: [...daily.values()].filter((d) => d.date).sort((a, b) => a.date.localeCompare(b.date)) };
 }
 
+// 307차: 운영자가 정한 '빼는 수량'을 합계에 적용 — adj = { menus: { 메뉴 키: n }, gameViews: { 게임 ID: n }, videoPlays: { 게임 ID: n } }
+// 원본 기록은 그대로, 보여 줄 숫자만 줄임(0 아래로는 안 내려감). 금액·주문 수·옵션은 메뉴 개수 비율로 같이 줄임. 시간대·날짜별 그래프는 그대로
+function applyAdjustments(a, adj) {
+  const am = (adj && adj.menus) || {};
+  const av = (adj && adj.gameViews) || {};
+  const ap = (adj && adj.videoPlays) || {};
+  const want = (o, k) => Math.max(0, Math.trunc(num(o[k])));
+  for (const m of a.menus.values()) {
+    const w = want(am, m.key);
+    m.rawQty = m.qty;
+    m.adjQty = w;
+    const n = Math.min(w, Math.max(0, m.qty));
+    if (!n) continue;
+    const ratio = (m.qty - n) / m.qty;
+    const revDrop = Math.round(m.revenue * n / m.qty);
+    const ordDrop = Math.round(m.orders * n / m.qty);
+    m.qty -= n;
+    m.revenue -= revDrop;
+    m.orders = Math.max(0, m.orders - ordDrop);
+    for (const k of Object.keys(m.options)) m.options[k] = Math.round(m.options[k] * ratio);
+    a.summary.items = Math.max(0, a.summary.items - n);
+    a.summary.revenue = Math.max(0, a.summary.revenue - revDrop);
+    a.summary.orders = Math.max(0, a.summary.orders - ordDrop);
+  }
+  for (const g of a.games.values()) {
+    const vw = want(av, g.id);
+    const pw = want(ap, g.id);
+    const vn = Math.min(vw, g.views);
+    const pn = Math.min(pw, g.plays);
+    g.rawViews = g.views;
+    g.rawPlays = g.plays;
+    g.adjViews = vw;
+    g.adjPlays = pw;
+    g.views -= vn;
+    g.plays -= pn;
+    a.summary.gameViews = Math.max(0, a.summary.gameViews - vn);
+    a.summary.videoPlays = Math.max(0, a.summary.videoPlays - pn);
+  }
+  return a;
+}
+
+// 307차: 룰 영상 통계(videoStatsOf 결과)에 '빼는 재생 수'를 적용. 날짜별 막대는 그대로
+function applyVideoAdjust(r, plays) {
+  const ap = plays || {};
+  let dropped = 0;
+  for (const g of r.games) {
+    const w = Math.max(0, Math.trunc(num(ap[g.id])));
+    g.rawPlays = g.plays;
+    g.adjPlays = w;
+    const n = Math.min(w, g.plays);
+    g.plays -= n;
+    dropped += n;
+  }
+  r.total = Math.max(0, r.total - dropped);
+  r.gamesPlayed = r.games.filter((g) => g.plays > 0).length;
+  r.games.sort((a, b) => b.plays - a.plays || a.title.localeCompare(b.title));
+  return r;
+}
+
 function topOptions(options, n = 3) {
   return Object.entries(options || {})
     .map(([name, qty]) => ({ name, qty }))
@@ -145,15 +206,19 @@ function topOptions(options, n = 3) {
 
 function menuRows(menus, top = TOP) {
   return [...menus.values()]
-    .map((m) => ({ key: m.key, name: m.name || '(이름 없음)', category: m.category, qty: m.qty, revenue: m.revenue, orders: m.orders, options: topOptions(m.options) }))
+    .map((m) => ({ key: m.key, name: m.name || '(이름 없음)', category: m.category, qty: m.qty, revenue: m.revenue, orders: m.orders, options: topOptions(m.options), rawQty: m.rawQty == null ? m.qty : m.rawQty, adjQty: m.adjQty || 0 }))
     .sort((a, b) => b.qty - a.qty || b.revenue - a.revenue || a.name.localeCompare(b.name))
     .slice(0, top);
 }
 
 function gameRows(games, top = TOP) {
   return [...games.values()]
-    .map((g) => ({ id: g.id, views: g.views, plays: g.plays, total: g.views + g.plays }))
-    .filter((g) => g.total > 0)
+    .map((g) => ({
+      id: g.id, views: g.views, plays: g.plays, total: g.views + g.plays,
+      rawViews: g.rawViews == null ? g.views : g.rawViews, rawPlays: g.rawPlays == null ? g.plays : g.rawPlays,
+      adjViews: g.adjViews || 0, adjPlays: g.adjPlays || 0,
+    }))
+    .filter((g) => g.rawViews + g.rawPlays > 0) // 307차: 조절로 0이 돼도 남겨 둠(되돌릴 수 있게)
     .sort((a, b) => b.total - a.total || b.views - a.views || a.id.localeCompare(b.id))
     .slice(0, top);
 }
@@ -323,6 +388,18 @@ function createFirestoreInsights(db) {
       const snap = await store(storeId).collection('videoStatsDaily').where('date', '>=', from).get();
       return snap.docs.map((d) => d.data());
     },
+    // 307차: 운영자가 정한 '빼는 수량' (stores/{매장}/statsAdjust/current 한 문서 — 서버만 읽고 씀)
+    async adjustments(storeId) {
+      const d = await store(storeId).collection('statsAdjust').doc('current').get();
+      return d.exists ? d.data() : {};
+    },
+    // field = 'menus' | 'gameViews' | 'videoPlays'. amount 0이면 그 칸을 지움(원래대로)
+    async setAdjustment(storeId, field, key, amount) {
+      await store(storeId).collection('statsAdjust').doc('current').set(
+        { [field]: { [key]: amount > 0 ? amount : FieldValue.delete() }, updatedAt: FieldValue.serverTimestamp() },
+        { merge: true },
+      );
+    },
     // 112차: 룰 영상 누적 재생 (videoStats — 게임마다 한 문서)
     async videoTotals(storeId) {
       const snap = await store(storeId).collection('videoStats').get();
@@ -365,7 +442,7 @@ function createFirestoreInsights(db) {
 
 // 테스트용 — orders: { 매장: { 주문 ID: 주문 } }, games: { 매장: { 게임 ID: 이름 } }, video: { 매장: [videoStatsDaily 문서] }
 // videoTotals: { 매장: [{ gameId, title, plays, lastPlayedAt }] }, videoGames: { 매장: [매장 영상이 있는 게임 ID] } (112차)
-function createMemoryInsights({ orders = {}, games = {}, video = {}, videoTotals = {}, videoGames = {} } = {}) {
+function createMemoryInsights({ orders = {}, games = {}, video = {}, videoTotals = {}, videoGames = {}, adjust = {} } = {}) {
   const daily = new Map(); // `${매장}/${날짜}` → 문서
   const doc = (storeId, date) => {
     const k = `${storeId}/${date}`;
@@ -418,6 +495,15 @@ function createMemoryInsights({ orders = {}, games = {}, video = {}, videoTotals
     async videoDaysSince(storeId, from) {
       return (video[storeId] || []).filter((d) => d.date >= from);
     },
+    async adjustments(storeId) {
+      return JSON.parse(JSON.stringify(adjust[storeId] || {}));
+    },
+    async setAdjustment(storeId, field, key, amount) {
+      const cur = adjust[storeId] || (adjust[storeId] = {});
+      cur[field] = cur[field] || {};
+      if (amount > 0) cur[field][key] = amount;
+      else delete cur[field][key];
+    },
     async videoTotals(storeId) {
       return JSON.parse(JSON.stringify(videoTotals[storeId] || []));
     },
@@ -437,8 +523,8 @@ function createMemoryInsights({ orders = {}, games = {}, video = {}, videoTotals
 // data: 위 저장소   stores: src/stores.js (매장 목록)   httpError(status, code, message)
 function createInsightRoutes({ data, stores, now = () => Date.now(), httpError }) {
   async function storeInsights(storeId, from, top = TOP) {
-    const [rows, vrows] = await Promise.all([data.daysSince(storeId, from), data.videoDaysSince(storeId, from)]);
-    const a = aggregate(rows, vrows);
+    const [rows, vrows, adj] = await Promise.all([data.daysSince(storeId, from), data.videoDaysSince(storeId, from), data.adjustments(storeId)]);
+    const a = applyAdjustments(aggregate(rows, vrows), adj);
     const games = gameRows(a.games, top);
     const titles = await data.gameTitles(storeId, games.map((g) => g.id));
     for (const g of games) g.title = titles[g.id] || '(이름 없음)';
@@ -564,6 +650,22 @@ function createInsightRoutes({ data, stores, now = () => Date.now(), httpError }
       if (!s) throw httpError(404, 'NO_STORE', '없는 매장이에요.');
       return { storeId: s.id, name: s.name, storeCount: 1, from, days, ...(await storeInsights(s.id, from)) };
     }
+    // 307차: 테스트로 잘못 들어간 숫자를 '빼는 수량'으로 조절 (원본은 그대로). 한 번에 한 칸, amount 0 = 원래대로
+    if (path === '/api/ops/insights/adjust' && req.method === 'POST') {
+      const b = req.body && typeof req.body === 'object' ? req.body : {};
+      const FIELDS = { menu: 'menus', gameViews: 'gameViews', videoPlays: 'videoPlays' };
+      const field = FIELDS[String(b.kind || '')];
+      if (!field) throw httpError(400, 'INVALID', '조절 종류가 올바르지 않아요.');
+      const key = String(b.key == null ? '' : b.key);
+      if (field === 'menus' ? !/^[^.\/\[\]`*~#$]{1,110}$/.test(key) : !ID_RE.test(key)) throw httpError(400, 'INVALID', '항목 키가 올바르지 않아요.');
+      const amount = Math.trunc(Number(b.amount));
+      if (!Number.isFinite(amount) || amount < 0 || amount > 1000000) throw httpError(400, 'INVALID', '수량은 0 이상 정수로 정해 주세요.');
+      const storeId = String(b.storeId || '');
+      const s = (await stores.listStores()).find((x) => x.id === storeId);
+      if (!s) throw httpError(404, 'NO_STORE', '없는 매장이에요.');
+      await data.setAdjustment(storeId, field, key, amount);
+      return { ok: true, storeId, kind: String(b.kind), key, amount };
+    }
     // 112차: 룰 영상 재생 통계 (예전 관리자 웹 화면을 운영자 페이지로)
     if (path === '/api/ops/video-stats' && req.method === 'GET') {
       const q = req.query || {};
@@ -572,10 +674,10 @@ function createInsightRoutes({ data, stores, now = () => Date.now(), httpError }
       const nowMs = now();
       const from = days ? seoulDateKey(new Date(nowMs - (days - 1) * DAY_MS)) : null;
       const one = async (id) => {
-        const [dailyRows, totals, games] = await Promise.all([
-          days ? data.videoDaysSince(id, from) : [], data.videoTotals(id), data.gamesWithVideo(id),
+        const [dailyRows, totals, games, adj] = await Promise.all([
+          days ? data.videoDaysSince(id, from) : [], data.videoTotals(id), data.gamesWithVideo(id), data.adjustments(id),
         ]);
-        return videoStatsOf({ days, nowMs, dailyRows, totals, games });
+        return applyVideoAdjust(videoStatsOf({ days, nowMs, dailyRows, totals, games }), adj.videoPlays);
       };
       const storeId = String(q.storeId || '');
       const list = await stores.listStores();
@@ -599,5 +701,5 @@ function createInsightRoutes({ data, stores, now = () => Date.now(), httpError }
 
 module.exports = {
   createFirestoreInsights, createMemoryInsights, createInsightRoutes, summarizeOrder, aggregate, seoulHour,
-  videoStatsOf, mergeVideoStats, hasStoreVideo,
+  videoStatsOf, mergeVideoStats, hasStoreVideo, applyAdjustments, applyVideoAdjust,
 };

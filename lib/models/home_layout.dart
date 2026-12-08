@@ -440,12 +440,16 @@ class HomeLayout {
   /// 보관함: 관리자가 잠깐 빼 둔 위젯 (설정은 그대로 남음). 손님 화면에는 안 그려지고 검사에서도 빠짐
   final List<GridItem> parked;
 
+  /// 왼쪽 영역 보관함: 잠깐 빼 둔 요소 (설정은 그대로 남음). 손님 화면에는 안 그려지고 검사에서도 빠짐
+  final List<SidebarItem> sidebarParked;
+
   const HomeLayout({
     required this.sidebarVisible,
     required this.sidebarColor,
     required this.sidebarItems,
     required this.widgets,
     this.parked = const [],
+    this.sidebarParked = const [],
   });
 
   int get cols => sidebarVisible ? 6 : 7;
@@ -459,6 +463,7 @@ class HomeLayout {
     List<SidebarItem>? sidebarItems,
     List<GridItem>? widgets,
     List<GridItem>? parked,
+    List<SidebarItem>? sidebarParked,
   }) =>
       HomeLayout(
         sidebarVisible: sidebarVisible ?? this.sidebarVisible,
@@ -466,6 +471,7 @@ class HomeLayout {
         sidebarItems: sidebarItems ?? this.sidebarItems,
         widgets: widgets ?? this.widgets,
         parked: parked ?? this.parked,
+        sidebarParked: sidebarParked ?? this.sidebarParked,
       );
 
   Map<String, dynamic> toMap() => {
@@ -474,6 +480,7 @@ class HomeLayout {
           'visible': sidebarVisible,
           'color': colorToHex(sidebarColor),
           'items': sidebarItems.map((e) => e.toMap()).toList(),
+          if (sidebarParked.isNotEmpty) 'parked': sidebarParked.map((e) => e.toMap()).toList(),
         },
         'grid': {'cols': cols, 'rows': rows},
         'widgets': widgets.map((e) => e.toMap()).toList(),
@@ -490,6 +497,16 @@ class HomeLayout {
         for (final raw in sidebar['items'] as List) {
           final item = SidebarItem.fromAny(raw);
           if (item != null) items.add(item);
+        }
+      }
+      final sidebarParked = <SidebarItem>[];
+      if (sidebar['parked'] is List) {
+        for (final raw in sidebar['parked'] as List) {
+          final item = SidebarItem.fromAny(raw);
+          if (item == null) continue;
+          // 왼쪽 영역에 이미 있는 요소(빈 공간 제외)는 보관함에서 버림
+          if (item.type != 'spacer' && items.any((e) => e.type == item.type)) continue;
+          sidebarParked.add(item);
         }
       }
       var widgets = <GridItem>[];
@@ -543,6 +560,7 @@ class HomeLayout {
         sidebarItems: items,
         widgets: widgets,
         parked: parked,
+        sidebarParked: sidebarParked,
       );
       // 저장된 배치가 규칙에 안 맞으면(손으로 고친 문서 등) 쓰지 않음
       return layout.validate().isEmpty ? layout : null;

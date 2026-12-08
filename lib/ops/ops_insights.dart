@@ -47,6 +47,9 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
   Future<Map<String, dynamic>>? _future;
   String? _storesError;
   bool _first = true;
+  static const _pageSize = 10; // 인기 메뉴·많이 찾는 게임 표 한 쪽 줄 수 (서버는 상위 50개를 보냄 — 화면에서만 나눔)
+  int _menuPage = 0;
+  int _gamePage = 0;
 
   @override
   void initState() {
@@ -75,7 +78,28 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
     }
   }
 
-  void _reload() => setState(() => _future = OpsService.insights(_storeId, _days));
+  void _reload() => setState(() {
+        _menuPage = 0;
+        _gamePage = 0;
+        _future = OpsService.insights(_storeId, _days);
+      });
+
+  /// 표 아래 쪽 넘기기 (이전 / n / 전체 쪽 · 총 개수)
+  Widget _pager(int page, int total, ValueChanged<int> onPage) {
+    final pages = (total / _pageSize).ceil();
+    if (pages <= 1) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Row(children: [
+        AdminToolGroup(children: [
+          AdminToolButton(icon: Icons.chevron_left, label: '이전', onPressed: page > 0 ? () => onPage(page - 1) : null),
+          AdminToolButton(icon: Icons.chevron_right, label: '다음', onPressed: page < pages - 1 ? () => onPage(page + 1) : null),
+        ]),
+        const SizedBox(width: 14),
+        Text('${page + 1} / $pages쪽 · 총 ${_n(total)}개', style: const TextStyle(color: kAdminMuted, fontSize: 13)),
+      ]),
+    );
+  }
 
   // ── CSV (엑셀에 붙여 넣기) ──
   String _csv(Map<String, dynamic> d) {
@@ -163,12 +187,86 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
             style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: i < 3 ? _orange : Colors.black54)),
       );
 
+  /// 잘못 들어간 시험 데이터 수량 조절 — 원본은 그대로 두고 보이는 값에서 뺌 (307차)
+  Future<void> _adjust({
+    required String kind,
+    required String key,
+    required String name,
+    required num raw,
+    required num current,
+    required num adjusted,
+    required String unit,
+    String? extra,
+  }) async {
+    final ctrl = TextEditingController(text: adjusted > 0 ? '${adjusted.toInt()}' : '');
+    final amount = await showDialog<int>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) {
+          final v = int.tryParse(ctrl.text.trim()) ?? 0;
+          final after = (raw - v).clamp(0, double.infinity);
+          return ToolDialogShell(
+            icon: Icons.tune,
+            title: '수량 조절',
+            subtitle: name,
+            width: 440,
+            children: [
+              Text('원래 기록 ${_n(raw)}$unit · 지금 보이는 값 ${_n(current)}$unit'),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: toolInput(label: '빼는 수량', hint: '0이면 원래대로', suffix: unit),
+                onChanged: (_) => setD(() {}),
+              ),
+              const SizedBox(height: 8),
+              Text('저장하면 보이는 값: ${_n(after)}$unit', style: const TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 12),
+              ToolNotice(
+                text: '원래 기록은 지워지지 않아요. 입력한 수량이 지금까지의 빼는 수량을 대신해요(더하는 게 아님). '
+                    '${extra ?? ''}기간(7·30·90일)과 상관없이 적용되고, 시간대·날짜별 그래프는 그대로예요.',
+              ),
+            ],
+            actions: [
+              ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx)),
+              ToolDialogButton(label: '저장', primary: true, onPressed: () => Navigator.pop(ctx, v)),
+            ],
+          );
+        },
+      ),
+    );
+    if (amount == null) return;
+    try {
+      await OpsService.adjustInsight(_storeId, kind, key, amount);
+      if (!mounted) return;
+      _reload();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('조절하지 못했어요. ($e)')));
+    }
+  }
+
+  Widget _adjBtn(VoidCallback onTap, num adj, [String tag = '']) => Tooltip(
+        message: '수량 조절 $tag'.trim(),
+        child: TextButton.icon(
+          onPressed: onTap,
+          icon: const Icon(Icons.tune, size: 16),
+          label: Text(adj > 0 ? '$tag −${_n(adj)}'.trim() : '$tag 조절'.trim(), style: const TextStyle(fontSize: 12)),
+        ),
+      );
+
   Widget _menuTable(Map<String, dynamic> d) {
     final all = d['storeId'] == 'all';
-    final menus = _rows(d['menus']);
-    if (menus.isEmpty) return const Text('아직 주문 기록이 없어요.', style: TextStyle(color: Colors.black54));
+    final allMenus = _rows(d['menus']);
+    if (allMenus.isEmpty) return const Text('아직 주문 기록이 없어요.', style: TextStyle(color: Colors.black54));
+    final pages = (allMenus.length / _pageSize).ceil();
+    final page = _menuPage.clamp(0, pages - 1);
+    final start = page * _pageSize;
+    final menus = allMenus.skip(start).take(_pageSize).toList();
     final totalItems = _num(((d['summary'] as Map?) ?? const {})['items']);
-    return SingleChildScrollView(
+    final table = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: DataTable(
         columnSpacing: 22,
@@ -183,6 +281,7 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
           const DataColumn(label: Text('금액'), numeric: true),
           if (all) const DataColumn(label: Text('매장 수'), numeric: true),
           const DataColumn(label: Text('많이 고른 옵션')),
+          if (!all) const DataColumn(label: Text('조절')),
         ],
         rows: [
           for (var i = 0; i < menus.length; i++)
@@ -192,7 +291,7 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
               final opts = _rows(m['options']).map((o) => '${o['name']} ${_n(_num(o['qty']))}').join(' · ');
               final cat = (m['category'] ?? '').toString();
               return DataRow(cells: [
-                DataCell(_rank(i)),
+                DataCell(_rank(start + i)),
                 DataCell(Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -206,18 +305,40 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
                 DataCell(Text(_won(_num(m['revenue'])))),
                 if (all) DataCell(Text(_n(_num(m['stores'])))),
                 DataCell(Text(opts.isEmpty ? '-' : opts, style: const TextStyle(fontSize: 12, color: Colors.black54))),
+                if (!all)
+                  DataCell(_adjBtn(
+                    () => _adjust(
+                      kind: 'menu',
+                      key: '${m['key']}',
+                      name: '${m['name']}',
+                      raw: _num(m['rawQty']),
+                      current: qty,
+                      adjusted: _num(m['adjQty']),
+                      unit: '개',
+                      extra: '금액·옵션 수도 같은 비율로 줄어요. ',
+                    ),
+                    _num(m['adjQty']),
+                  )),
               ]);
             }(),
         ],
       ),
     );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      table,
+      _pager(page, allMenus.length, (v) => setState(() => _menuPage = v)),
+    ]);
   }
 
   Widget _gameTable(Map<String, dynamic> d) {
     final all = d['storeId'] == 'all';
-    final games = _rows(d['games']);
-    if (games.isEmpty) return const Text('아직 게임 조회 기록이 없어요.', style: TextStyle(color: Colors.black54));
-    return SingleChildScrollView(
+    final allGames = _rows(d['games']);
+    if (allGames.isEmpty) return const Text('아직 게임 조회 기록이 없어요.', style: TextStyle(color: Colors.black54));
+    final pages = (allGames.length / _pageSize).ceil();
+    final page = _gamePage.clamp(0, pages - 1);
+    final start = page * _pageSize;
+    final games = allGames.skip(start).take(_pageSize).toList();
+    final table = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: DataTable(
         columnSpacing: 22,
@@ -229,20 +350,54 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
           const DataColumn(label: Text('룰 영상'), numeric: true),
           const DataColumn(label: Text('합계'), numeric: true),
           if (all) const DataColumn(label: Text('매장 수'), numeric: true),
+          if (!all) const DataColumn(label: Text('조절')),
         ],
         rows: [
           for (var i = 0; i < games.length; i++)
             DataRow(cells: [
-              DataCell(_rank(i)),
+              DataCell(_rank(start + i)),
               DataCell(Text('${games[i]['title']}', style: const TextStyle(fontWeight: FontWeight.w600))),
               DataCell(Text(_n(_num(games[i]['views'])))),
               DataCell(Text(_n(_num(games[i]['plays'])))),
               DataCell(Text(_n(_num(games[i]['total'])), style: const TextStyle(fontWeight: FontWeight.bold))),
               if (all) DataCell(Text(_n(_num(games[i]['stores'])))),
+              if (!all)
+                DataCell(Row(mainAxisSize: MainAxisSize.min, children: [
+                  _adjBtn(
+                    () => _adjust(
+                      kind: 'gameViews',
+                      key: '${games[i]['id']}',
+                      name: '${games[i]['title']} · 상세 조회',
+                      raw: _num(games[i]['rawViews']),
+                      current: _num(games[i]['views']),
+                      adjusted: _num(games[i]['adjViews']),
+                      unit: '회',
+                    ),
+                    _num(games[i]['adjViews']),
+                    '조회',
+                  ),
+                  _adjBtn(
+                    () => _adjust(
+                      kind: 'videoPlays',
+                      key: '${games[i]['id']}',
+                      name: '${games[i]['title']} · 룰 영상 재생',
+                      raw: _num(games[i]['rawPlays']),
+                      current: _num(games[i]['plays']),
+                      adjusted: _num(games[i]['adjPlays']),
+                      unit: '회',
+                    ),
+                    _num(games[i]['adjPlays']),
+                    '영상',
+                  ),
+                ])),
             ]),
         ],
       ),
     );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      table,
+      _pager(page, allGames.length, (v) => setState(() => _gamePage = v)),
+    ]);
   }
 
   Widget _content(Map<String, dynamic> d) {
@@ -428,7 +583,7 @@ class _Retry extends StatelessWidget {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Text(message, textAlign: TextAlign.center, style: const TextStyle(color: _red)),
           const SizedBox(height: 12),
-          OutlinedButton(onPressed: onRetry, child: const Text('다시 시도')),
+          AdminToolGroup(children: [AdminToolButton(icon: Icons.refresh, label: '다시 시도', onPressed: onRetry)]),
         ]),
       ),
     );

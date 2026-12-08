@@ -5,6 +5,7 @@ import 'package:boardpad/services/suggestion_service.dart' show Suggestion;
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
+import 'ops_pager.dart';
 import 'ops_service.dart';
 
 /// 221차: 운영자 페이지 '건의함' — 모든 매장 관리자가 보낸 건의 (최근 200개), 상태 바꾸기·답장
@@ -17,12 +18,17 @@ class OpsSuggestionsTab extends StatefulWidget {
 
 class _OpsSuggestionsTabState extends State<OpsSuggestionsTab> {
   bool _openOnly = true;
+  int _page = 0; // 309차
+  static const _pageSize = 8;
   late Future<List<Suggestion>> _future = _load();
   final Set<String> _busy = {};
 
   Future<List<Suggestion>> _load() => OpsService.suggestions(openOnly: _openOnly);
 
-  void _reload() => setState(() => _future = _load());
+  void _reload() => setState(() {
+        _page = 0;
+        _future = _load();
+      });
 
   static String _date(DateTime? t) => t == null
       ? ''
@@ -108,11 +114,13 @@ class _OpsSuggestionsTabState extends State<OpsSuggestionsTab> {
                   onChanged: busy ? null : (v) => _update(s, status: v),
                 ),
                 const SizedBox(width: 12),
-                TextButton.icon(
-                  onPressed: busy ? null : () => _replyDialog(s),
-                  icon: const Icon(Icons.reply, size: 18),
-                  label: Text(s.reply.isEmpty ? '답장' : '답장 고치기'),
-                ),
+                AdminToolGroup(children: [
+                  AdminToolButton(
+                    icon: Icons.reply,
+                    label: s.reply.isEmpty ? '답장' : '답장 고치기',
+                    onPressed: busy ? null : () => _replyDialog(s),
+                  ),
+                ]),
               ],
             ),
           ],
@@ -126,21 +134,29 @@ class _OpsSuggestionsTabState extends State<OpsSuggestionsTab> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-          child: Row(
-            children: [
-              ToolChip(
-                label: '끝나지 않은 것만',
-                selected: _openOnly,
-                icon: Icons.filter_list,
-                onTap: () {
-                  _openOnly = !_openOnly;
-                  _reload();
-                },
-              ),
-              const Spacer(),
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 8),
+          child: AdminPageHeader(
+            icon: Icons.inbox_outlined,
+            title: '건의함',
+            subtitle: '매장 관리자가 보낸 건의 (최근 200개) · 상태 바꾸기·답장',
+            actions: [
               AdminToolGroup(children: [AdminToolButton(icon: Icons.refresh, label: '새로 보기', onPressed: _reload)]),
             ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: ToolChip(
+              label: '끝나지 않은 것만',
+              selected: _openOnly,
+              icon: Icons.filter_list,
+              onTap: () {
+                _openOnly = !_openOnly;
+                _reload();
+              },
+            ),
           ),
         ),
         Expanded(
@@ -153,7 +169,10 @@ class _OpsSuggestionsTabState extends State<OpsSuggestionsTab> {
               if (items.isEmpty) return const Center(child: Text('건의가 없어요.', style: TextStyle(color: Colors.black45)));
               return ListView(
                 padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-                children: [for (final s in items) _card(s)],
+                children: [
+                  for (final s in OpsPager.slice(items, _page, _pageSize)) _card(s),
+                  OpsPager(page: _page, total: items.length, pageSize: _pageSize, onPage: (v) => setState(() => _page = v)),
+                ],
               );
             },
           ),

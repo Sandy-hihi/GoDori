@@ -198,6 +198,11 @@ class OpsService {
       _call('GET', '/api/ops/insights', query: {'storeId': storeId, 'days': '$days'});
 
   /// 룰 영상 재생 통계 (112차) — storeId: 매장 아이디 또는 'all', days: 1·7·30·90, 0 = 전체(누적)
+  /// 통계 수량 조절 (307차) — 원본은 두고 보이는 값에서 amount만큼 뺌. 0이면 원래대로.
+  /// kind: 'menu'(key=메뉴 키) · 'gameViews'(key=게임 ID, 상세 조회) · 'videoPlays'(key=게임 ID, 룰 영상 재생)
+  static Future<void> adjustInsight(String storeId, String kind, String key, int amount) =>
+      _call('POST', '/api/ops/insights/adjust', body: {'storeId': storeId, 'kind': kind, 'key': key, 'amount': amount});
+
   static Future<Map<String, dynamic>> videoStats(String storeId, int days) =>
       _call('GET', '/api/ops/video-stats', query: {'storeId': storeId, 'days': '$days'});
 

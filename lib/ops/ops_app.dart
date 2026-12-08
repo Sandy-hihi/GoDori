@@ -6,6 +6,7 @@ import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 import 'ops_insights.dart';
 import 'ops_intro_videos.dart';
+import 'ops_pager.dart';
 import 'ops_service.dart';
 import 'ops_suggestions.dart';
 import 'ops_toss.dart';
@@ -262,42 +263,87 @@ class _OpsHomeState extends State<_OpsHome> {
 
   @override
   Widget build(BuildContext context) {
+    // 309차: 관리자 웹처럼 왼쪽 남색 사이드바(폭 900 이상 250px, 좁으면 아이콘 줄 64px)
     return Scaffold(
       backgroundColor: kAdminPageBg,
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
-              child: Row(children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(color: kAdminAccent, borderRadius: BorderRadius.circular(12)),
-                  child: const Icon(Icons.admin_panel_settings_outlined, color: Colors.white, size: 22),
-                ),
-                const SizedBox(width: 12),
-                const Expanded(
+      body: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _OpsSidebar(tabs: _tabs, selected: _i, onChanged: (v) => setState(() => _i = v), onLogout: widget.onLogout),
+          Expanded(child: SafeArea(left: false, child: KeyedSubtree(key: ValueKey(_i), child: _page()))),
+        ],
+      ),
+    );
+  }
+}
+
+/// 309차: 운영자 페이지 왼쪽 사이드바 — 관리자 웹(AdminSidebar)과 같은 남색 모양
+class _OpsSidebar extends StatelessWidget {
+  final List<AdminTab> tabs;
+  final int selected;
+  final ValueChanged<int> onChanged;
+  final VoidCallback onLogout;
+  const _OpsSidebar({required this.tabs, required this.selected, required this.onChanged, required this.onLogout});
+
+  @override
+  Widget build(BuildContext context) {
+    final rail = MediaQuery.sizeOf(context).width < 900;
+    return Material(
+      color: kAdminAccent,
+      child: SizedBox(
+        width: rail ? 64 : 250,
+        child: SafeArea(
+          right: false,
+          child: Column(
+            children: [
+              if (rail)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(0, 16, 0, 12),
+                  child: Text('운영자', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
+                )
+              else
+                const Padding(
+                  padding: EdgeInsets.all(24),
                   child: Text('고도리 운영자',
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: kAdminAccent)),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)),
                 ),
-                AdminToolGroup(children: [
-                  AdminToolButton(icon: Icons.logout, label: '로그아웃', onPressed: widget.onLogout),
-                ]),
-              ]),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 14, 24, 0),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: AdminTabs(tabs: _tabs, selected: _i, onChanged: (v) => setState(() => _i = v)),
+              const Divider(color: Colors.white24, height: 1),
+              Expanded(
+                child: ListView(
+                  padding: EdgeInsets.zero,
+                  children: [for (var k = 0; k < tabs.length; k++) _item(k, rail)],
+                ),
               ),
-            ),
-            Expanded(child: KeyedSubtree(key: ValueKey(_i), child: _page())),
-          ],
+              const Divider(color: Colors.white24, height: 1),
+              _tile(Icons.logout, '로그아웃', false, onLogout, rail),
+              const SizedBox(height: 8),
+            ],
+          ),
         ),
       ),
+    );
+  }
+
+  Widget _item(int k, bool rail) => _tile(tabs[k].icon, tabs[k].label, k == selected, () => onChanged(k), rail);
+
+  Widget _tile(IconData icon, String label, bool sel, VoidCallback onTap, bool rail) {
+    final color = sel ? Colors.white : Colors.white54;
+    if (rail) {
+      return Tooltip(
+        message: label,
+        child: Material(
+          color: sel ? Colors.white12 : Colors.transparent,
+          child: InkWell(onTap: sel ? null : onTap, child: SizedBox(height: 56, child: Center(child: Icon(icon, color: color)))),
+        ),
+      );
+    }
+    return ListTile(
+      leading: Icon(icon, color: color),
+      title: Text(label, style: TextStyle(color: color)),
+      selected: sel,
+      selectedTileColor: Colors.white12,
+      onTap: sel ? () {} : onTap,
     );
   }
 }
@@ -313,6 +359,8 @@ class _StoresTab extends StatefulWidget {
 
 class _StoresTabState extends State<_StoresTab> {
   late Future<List<Map<String, dynamic>>> _future = OpsService.stores();
+  int _page = 0; // 309차: 매장 카드 쪽 넘기기
+  static const _pageSize = 6;
   final Set<String> _busy = {};
   Map<String, dynamic>? _toss; // 64차: 토스 POS 연결 현황 (/api/ops/toss/overview)
 
@@ -332,7 +380,10 @@ class _StoresTabState extends State<_StoresTab> {
   }
 
   void _reload() {
-    setState(() => _future = OpsService.stores());
+    setState(() {
+      _page = 0;
+      _future = OpsService.stores();
+    });
     _loadToss();
   }
 
@@ -631,7 +682,8 @@ class _StoresTabState extends State<_StoresTab> {
             ),
             const SizedBox(height: 16),
             if (list.isEmpty) const AdminEmpty(icon: Icons.storefront_outlined, title: '아직 가입한 매장이 없어요.'),
-            for (final s in list) _card(s),
+            for (final s in OpsPager.slice(list, _page, _pageSize)) _card(s),
+            OpsPager(page: _page, total: list.length, pageSize: _pageSize, onPage: (v) => setState(() => _page = v)),
           ],
         );
       },
@@ -701,6 +753,8 @@ class _UsageTab extends StatefulWidget {
 }
 
 class _UsageTabState extends State<_UsageTab> {
+  int _storePage = 0; // 309차: 매장별 표 쪽 넘기기
+  static const _storePageSize = 10;
   int _days = 30;
   late Future<(Map<String, dynamic>, Map<String, dynamic>)> _future = _load();
   String? _recounting;
@@ -710,7 +764,10 @@ class _UsageTabState extends State<_UsageTab> {
     return (results[0], results[1]);
   }
 
-  void _reload() => setState(() => _future = _load());
+  void _reload() => setState(() {
+        _storePage = 0;
+        _future = _load();
+      });
 
   Future<void> _recount(String id) async {
     setState(() => _recounting = id);
@@ -1008,7 +1065,8 @@ class _UsageTabState extends State<_UsageTab> {
     // 프로젝트 전체 하루 평균 읽기 (앱이 직접 세지 않은 읽기까지 포함) — 매장 몫으로 나눠 한도 점유를 봄
     final projReadsAvg = days.isEmpty ? 0.0 : _num(pTotals['firestoreReads']).toDouble() / days.length;
     DataCell c(String v) => DataCell(Text(v));
-    return SingleChildScrollView(
+    final shownRows = OpsPager.slice(rows, _storePage, _storePageSize);
+    final table = SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: DataTable(
         headingTextStyle: const TextStyle(fontWeight: FontWeight.bold, color: _ink),
@@ -1031,7 +1089,7 @@ class _UsageTabState extends State<_UsageTab> {
           DataColumn(label: Text('')),
         ],
         rows: [
-          for (final s in rows)
+          for (final s in shownRows)
             () {
               final t = Map<String, dynamic>.from(s['totals'] as Map? ?? {});
               final reads = _num(t['clientReads']);
@@ -1065,12 +1123,16 @@ class _UsageTabState extends State<_UsageTab> {
                 DataCell(Text(_usd(total), style: const TextStyle(fontWeight: FontWeight.w800))),
                 DataCell(_recounting == id
                     ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                    : TextButton(onPressed: () => _recount(id), child: const Text('R2 다시 세기'))),
+                    : AdminToolGroup(children: [AdminToolButton(icon: Icons.refresh, label: 'R2 다시 세기', onPressed: () => _recount(id))])),
               ]);
             }(),
         ],
       ),
     );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      table,
+      OpsPager(page: _storePage, total: rows.length, pageSize: _storePageSize, onPage: (v) => setState(() => _storePage = v)),
+    ]);
   }
 
   @override

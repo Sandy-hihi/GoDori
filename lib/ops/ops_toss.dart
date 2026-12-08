@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 import 'ops_service.dart';
@@ -34,18 +35,27 @@ class OpsTossRow extends StatelessWidget {
       child: Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
         Icon(Icons.point_of_sale, size: 16, color: link == null ? Colors.black38 : const Color(0xFF3182F6)),
         Text(text, style: TextStyle(fontSize: 13, color: link == null ? Colors.black45 : Colors.black87)),
-        TextButton(onPressed: () => _openLink(context), child: Text(link == null ? '포스 연결' : '연결 바꾸기')),
-        if (link != null && link['mode'] == 'fake')
-          TextButton(onPressed: () => _openFakeOrders(context), child: const Text('가짜 포스 주문')),
-        if (link != null)
-          TextButton(onPressed: () => _openLookup(context), child: const Text('포스 주문 확인')),
-        if (link != null && link['mode'] == 'live')
-          TextButton(onPressed: () => _openPlugin(context, link), child: const Text('포스 플러그인')),
-        if (link != null)
-          TextButton(
-            onPressed: () => showDialog(context: context, builder: (_) => _RoomsDialog(storeId: storeId)),
-            child: const Text('방 결제 대기'),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: AdminToolGroup(children: [
+              AdminToolButton(icon: Icons.link, label: link == null ? '포스 연결' : '연결 바꾸기', onPressed: () => _openLink(context)),
+              if (link != null && link['mode'] == 'fake')
+                AdminToolButton(icon: Icons.science_outlined, label: '가짜 포스 주문', onPressed: () => _openFakeOrders(context)),
+              if (link != null) AdminToolButton(icon: Icons.manage_search, label: '포스 주문 확인', onPressed: () => _openLookup(context)),
+              if (link != null && link['mode'] == 'live')
+                AdminToolButton(icon: Icons.extension_outlined, label: '포스 플러그인', onPressed: () => _openPlugin(context, link)),
+              if (link != null)
+                AdminToolButton(
+                  icon: Icons.meeting_room_outlined,
+                  label: '방 결제 대기',
+                  onPressed: () => showDialog(context: context, builder: (_) => _RoomsDialog(storeId: storeId)),
+                ),
+            ]),
           ),
+        ),
       ]),
     );
   }
@@ -183,11 +193,14 @@ class _RoomsDialogState extends State<_RoomsDialog> {
                               child: Text('$room번 방 · 결제 대기 $open건 · 주문 내역 ${r['cycle'] ?? 0}건',
                                   style: const TextStyle(fontWeight: FontWeight.bold)),
                             ),
-                            TextButton(
-                              onPressed: _busyRoom != null ? null : () => _clear(room, open),
-                              style: TextButton.styleFrom(foregroundColor: Colors.red),
-                              child: const Text('비우기'),
-                            ),
+                            AdminToolGroup(children: [
+                              AdminToolButton(
+                                icon: Icons.cleaning_services_outlined,
+                                label: '비우기',
+                                color: kAdminDanger,
+                                onPressed: _busyRoom != null ? null : () => _clear(room, open),
+                              ),
+                            ]),
                           ]),
                           for (final o in orders)
                             Text(
@@ -281,7 +294,9 @@ class _PluginDialogState extends State<_PluginDialog> {
             child: Text('등록 전 포스: $serial (마지막 신호 ${_time(at)}) — 포스 화면 알림의 번호와 같으면 등록하세요',
                 style: const TextStyle(fontSize: 13)),
           ),
-          TextButton(onPressed: _busy ? null : () => _register(serial), child: const Text('이 포스 등록')),
+          AdminToolGroup(children: [
+            AdminToolButton(icon: Icons.how_to_reg, label: '이 포스 등록', onPressed: _busy ? null : () => _register(serial)),
+          ]),
         ]),
       );
 
@@ -370,16 +385,18 @@ class _PluginDialogState extends State<_PluginDialog> {
                         subtitle: Text('${!byCode ? '예전 방식 열쇠 — 더 안 씀(이 시리얼을 다시 등록)' : approved ? '연결됨' : '승인 취소됨 — 주문을 받지 않아요'}'
                             ' · 처음 ${_time(d['firstSeenAt'])} · 마지막 ${_time(d['lastSeenAt'])}'
                             '${d['version'] == null ? '' : ' · v${d['version']}'}'),
-                        trailing: Wrap(spacing: 4, children: [
+                        trailing: AdminToolGroup(children: [
                           if (byCode)
-                            TextButton(
+                            AdminToolButton(
+                              icon: approved ? Icons.pause_circle_outline : Icons.verified_outlined,
+                              label: approved ? '승인 취소' : '다시 승인',
                               onPressed: _busy ? null : () => _run(() => OpsService.tossPluginDevice(_merchantId, e.key, approved: !approved)),
-                              child: Text(approved ? '승인 취소' : '다시 승인'),
                             ),
-                          TextButton(
+                          AdminToolButton(
+                            icon: Icons.delete_outline,
+                            label: '지우기',
+                            color: kAdminDanger,
                             onPressed: _busy ? null : () => _run(() => OpsService.tossPluginDevice(_merchantId, e.key, remove: true)),
-                            style: TextButton.styleFrom(foregroundColor: Colors.red),
-                            child: const Text('지우기'),
                           ),
                         ]),
                       );
@@ -611,10 +628,11 @@ class _LinkDialogState extends State<_LinkDialog> {
       ],
       leftActions: [
         if (widget.link != null)
-          TextButton(
+          AdminToolButton(
+            icon: Icons.link_off,
+            label: '연결 끊기',
+            color: kAdminDanger,
             onPressed: _busy ? null : () => _run(() => OpsService.tossUnlink(widget.storeId)),
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            child: const Text('연결 끊기'),
           ),
       ],
       actions: [
@@ -711,10 +729,13 @@ class _FakeOrdersDialogState extends State<_FakeOrdersDialog> {
                         child: o['posState'] == 'COMPLETED'
                             ? Text('결제 완료 ✓ ${_kst(o['completedAt'])}',
                                 style: const TextStyle(color: Color(0xFF27AE60), fontSize: 12, fontWeight: FontWeight.w600))
-                            : TextButton(
-                                onPressed: _busy.contains('${o['orderKey']}') ? null : () => _complete(o),
-                                child: const Text('결제 완료 (흉내)'),
-                              ),
+                            : AdminToolGroup(children: [
+                                AdminToolButton(
+                                  icon: Icons.check_circle_outline,
+                                  label: '결제 완료 (흉내)',
+                                  onPressed: _busy.contains('${o['orderKey']}') ? null : () => _complete(o),
+                                ),
+                              ]),
                       ),
                     ]),
                   ),
