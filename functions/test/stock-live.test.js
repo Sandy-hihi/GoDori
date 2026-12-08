@@ -113,3 +113,84 @@ test('247차: 직원 개인 아이디 — 기록 이름은 명단 이름, 멈춘
   await call(PAD, '/api/stock/qty', { changes: [{ itemId: 'sleeve', mode: 'set', value: 3 }], by: '지호' });
   assert.equal(data.st.logs.at(-1).by, '지호');
 });
+
+// ── 292차: 패드 주문 → 재고 자동 차감 ──
+const { orderStockChanges, orderNote } = require('../src/stock-live');
+const OWNER = { uid: 'stock-owner.p6', stock: true, store: 'p6' };
+const WEB = { uid: 'admin-web.p6', admin: true, store: 'p6' };
+
+test('292차 주문 → 뺄 재고 계산: 개수만큼, 옵션 조건, 같은 품목 합침, 잘못된 연결 무시', () => {
+  const menus = new Map([
+    ['ame', { stockUse: [{ item: 'cup', qty: 1 }, { item: 'bean', qty: 1, when: { group: '샷', name: '샷 추가' } }] }],
+    ['cola', { stockUse: [{ item: 'cola', qty: 1 }, { item: 'cup', qty: 0.5 }, { item: 'a/b', qty: 1 }, { item: 'x', qty: -1 }] }],
+    ['none', {}],
+  ]);
+  const lines = [
+    { menuId: 'ame', quantity: 2, options: [{ group: '샷', name: '샷 추가', price: 500 }] },
+    { menuId: 'ame', quantity: 1, options: [] },
+    { menuId: 'cola', quantity: 2 },
+    { menuId: 'none', quantity: 1 },
+  ];
+  assert.deepEqual(orderStockChanges(lines, menus), [{ itemId: 'cup', value: -4 }, { itemId: 'bean', value: -2 }, { itemId: 'cola', value: -2 }]);
+  assert.deepEqual(orderStockChanges([], menus), []);
+  assert.equal(orderNote({ room: '#3', lines: [{ name: '아메리카노', quantity: 2 }] }), '주문 #3 · 아메리카노 x2');
+});
+
+function makeOrder({ on = true, features = { stock: true } } = {}) {
+  const data = createMemoryStockLive({
+    p6: {
+      cola: { name: '콜라', unit: '캔', minQty: 24, alertOn: true, qty: 25 },
+      cup: { name: '종이컵', unit: '개', qty: 1 },
+      bean: { name: '원두', unit: 'g' }, // 지금 수량 모름
+    },
+  });
+  if (on) data.config.p6 = { orderDeduct: true };
+  const sent = [];
+  const t = Date.UTC(2026, 11, 3, 3, 0);
+  const r = createStockLiveRoutes({ data, notify: async (s, m) => { sent.push(m); return 1; }, httpError, now: () => t, features: async () => features });
+  const call = (user, path, body) => r.route({ method: 'POST', body }, path, {
+    requireStoreUser: async () => ({ ...user }), rate: () => {}, features: async () => features,
+  });
+  const menus = new Map([['cola', { stockUse: [{ item: 'cola', qty: 1 }, { item: 'cup', qty: 1 }, { item: 'bean', qty: 10 }] }]]);
+  const doc = { room: '#3', lines: [{ menuId: 'cola', name: '콜라', quantity: 2, options: [] }] };
+  return { data, sent, r, call, menus, doc };
+}
+
+test('292차 주문 차감: 켠 매장만, 모르는 수량은 안 뺌, 0 아래로 안 내려감, 부족 알림, 기록에 주문 번호', async () => {
+  const off = makeOrder({ on: false });
+  assert.deepEqual(await off.r.deductOrder('p6', 'o1', off.doc, off.menus), { skipped: 'OFF' });
+  const noStock = makeOrder({ features: { stock: false } });
+  assert.deepEqual(await noStock.r.deductOrder('p6', 'o1', noStock.doc, noStock.menus), { skipped: 'OFF' });
+
+  const { data, sent, r, doc, menus } = makeOrder();
+  const res = await r.deductOrder('p6', 'o1', doc, menus);
+  assert.deepEqual(res.items, [{ id: 'cola', before: 25, after: 23 }, { id: 'cup', before: 1, after: 0 }]);
+  assert.equal(data.st.items.p6.bean.qty, undefined); // 모름 → 그대로
+  assert.equal(sent.length, 1); // 콜라 적정 24 아래
+  const log = data.st.logs[0];
+  assert.equal(log.source, 'order');
+  assert.equal(log.orderId, 'o1');
+  assert.equal(log.note, '주문 #3 · 콜라 x2');
+  assert.deepEqual(await r.deductOrder('p6', 'o2', { room: '#1', lines: [{ menuId: 'x', quantity: 1 }] }, menus), { skipped: 'NO_LINK' });
+});
+
+test('292차 주문 되돌리기: 뺀 만큼만 다시 더함, 한 번만, 사장님·관리자만, 주문 기록만', async () => {
+  const { data, r, call, doc, menus } = makeOrder();
+  await r.deductOrder('p6', 'o1', doc, menus);
+  const logId = data.st.logs[0].id;
+  await assert.rejects(call(STAFF, '/api/stock/undo-order', { logId }), (e) => e.status === 403);
+  const res = await call(OWNER, '/api/stock/undo-order', { logId });
+  assert.deepEqual(res.items, [{ id: 'cola', before: 23, after: 25 }, { id: 'cup', before: 0, after: 1 }]); // 종이컵은 실제로 뺀 1개만
+  await assert.rejects(call(PAD, '/api/stock/undo-order', { logId }), (e) => e.status === 403); // 매장 패드(PIN)는 안 됨
+  await assert.rejects(call(WEB, '/api/stock/undo-order', { logId }), (e) => e.status === 409);
+  await call(PAD, '/api/stock/qty', { changes: [{ itemId: 'cola', mode: 'add', value: 1 }] });
+  const fixLog = data.st.logs[data.st.logs.length - 1];
+  fixLog.id = 'fix1';
+  await assert.rejects(call(WEB, '/api/stock/undo-order', { logId: 'fix1' }), (e) => e.status === 400);
+  await assert.rejects(call(WEB, '/api/stock/undo-order', { logId: 'nope' }), (e) => e.status === 404);
+  // 재고 앱이 주문인 척 못 함
+  await call(STAFF, '/api/stock/qty', { changes: [{ itemId: 'cola', mode: 'add', value: -1 }], source: 'order', reason: 'order' });
+  const last = data.st.logs[data.st.logs.length - 1];
+  assert.notEqual(last.source, 'order');
+  assert.notEqual(last.reason, 'order');
+});

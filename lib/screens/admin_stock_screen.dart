@@ -12,6 +12,7 @@ import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
 import 'package:boardpad/widgets/stock_admin_extra.dart';
 import 'package:boardpad/widgets/stock_board.dart';
+import 'package:boardpad/widgets/stock_menu_link.dart';
 
 /// 관리자 웹 '재고관리' (148차) — 재고관리를 신청한 매장(features.stock, 운영자가 켬)만 사이드바에 보임
 ///  - [조사 결과]: 직원이 휴대폰 재고 앱에서 센 숫자 (진행 중인 조사는 실시간), 직전 조사와 차이, 적정 재고보다 적으면 '부족'
@@ -121,6 +122,7 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
               AdminTab(Icons.inventory_outlined, '현재 재고', count: _lowCount, alert: (_lowCount ?? 0) > 0),
               AdminTab(Icons.receipt_long_outlined, '조사 결과', count: _counts?.length),
               AdminTab(Icons.inventory_2_outlined, '재고 항목', count: _items?.length),
+              const AdminTab(Icons.link, '메뉴 연결'), // 292차: 패드 주문 → 재고 자동 차감
               const AdminTab(Icons.report_outlined, '신고·유통기한'),
               const AdminTab(Icons.download_rounded, '기록'),
             ],
@@ -138,6 +140,7 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
                       0 => _resultsTab(narrow),
                       1 => _itemsTab(narrow),
                       2 => const StockBoard(admin: true), // 239차
+                      5 => StockMenuLinkPanel(items: _items!), // 292차
                       3 => const StockReportsAndExpiries(), // 239차
                       _ => const StockCsvPanel(), // 239차
                     },
@@ -147,7 +150,7 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
   }
 
   // 241차: 탭 순서(화면에 보이는 순서 → _tab 값)와 부족 품목 수
-  static const _tabOrder = [2, 0, 1, 3, 4]; // 256차: 직원 아이디 탭은 '직원 관리' 화면으로
+  static const _tabOrder = [2, 0, 1, 5, 3, 4]; // 292차: 재고 항목 다음에 '메뉴 연결'(5) // 256차: 직원 아이디 탭은 '직원 관리' 화면으로
   int? get _lowCount => _items?.where((e) => e.active && e.low).length;
 
   Widget _notApplied() => const Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

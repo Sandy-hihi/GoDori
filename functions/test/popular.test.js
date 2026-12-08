@@ -66,10 +66,25 @@ test('refreshAllStores: 운영 중인 매장만, 한 매장이 실패해도 계�
   data.daysSince = async (id, from) => { if (id === 'bad') throw new Error('boom'); return orig(id, from); };
   const warns = [];
   const r = await refreshAllStores({ data, stores, nowMs: Date.UTC(2026, 11, 1, 3), log: { warn: (...a) => warns.push(a) } });
-  assert.deepEqual(r, { stores: 2, ok: 1 });
+  assert.deepEqual(r, { stores: 2, ok: 1, skipped: 0 });
   assert.equal(warns.length, 1);
   assert.deepEqual(data.saved.p6.items.map((i) => i.id), ['a']);
   assert.equal(data.saved.waiting, undefined);
+});
+
+test('292차 refreshAllStores: 영업 시간을 정한 매장은 영업 시간 앞뒤 1시간에만 계산', async () => {
+  const stores = createMemoryStores({ p6: { name: '플랫폼6', account: {} }, free: { name: '영업 시간 없음', account: {} } });
+  const data = createMemoryPopular({
+    daily: { p6: [{ date: '2026-12-07', gameViews: { a: 1 } }], free: [{ date: '2026-12-07', gameViews: { a: 1 } }] },
+    available: { p6: ['a'], free: ['a'] },
+    hours: { p6: { open: '13:00', close: '02:00' } },
+  });
+  const kst = (d, h) => Date.UTC(2026, 11, d, h - 9);
+  assert.deepEqual(await refreshAllStores({ data, stores, nowMs: kst(8, 6) }), { stores: 2, ok: 1, skipped: 1 }); // 새벽 6시: p6 쉼
+  assert.equal(data.saved.p6, undefined);
+  assert.ok(data.saved.free);
+  assert.deepEqual(await refreshAllStores({ data, stores, nowMs: kst(8, 12) }), { stores: 2, ok: 2, skipped: 0 }); // 열기 1시간 전
+  assert.deepEqual(await refreshAllStores({ data, stores, nowMs: kst(9, 2) }), { stores: 2, ok: 2, skipped: 0 }); // 닫은 뒤 1시간 안
 });
 
 test('POST /api/popular/refresh: 관리자만, 자기 매장', async () => {

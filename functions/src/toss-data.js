@@ -55,6 +55,11 @@ function createFirestoreTossData(db) {
       const d = await cfgRef(storeId).get();
       return d.exists ? plain(d.data()) : null;
     },
+    // 292차: 매장 설정 영업 시간 (settings/storeInfo.hours, 없으면 null) — 영업 시간 밖엔 플러그인 확인 간격을 늘림
+    async getStoreHours(storeId) {
+      const d = await store(storeId).collection('settings').doc('storeInfo').get();
+      return d.exists ? plain(d.data()).hours || null : null;
+    },
     async setConfig(storeId, cfg) {
       await cfgRef(storeId).set({ ...cfg, updatedAt: FieldValue.serverTimestamp() });
     },
@@ -632,6 +637,10 @@ function createMemoryTossData({ menus = {}, orders = {} } = {}) {
     },
     async getConfig(s) {
       return configs.has(s) ? JSON.parse(JSON.stringify(configs.get(s))) : null;
+    },
+    storeHours: new Map(), // 292차 (시험용)
+    async getStoreHours(s) {
+      return this.storeHours.get(s) || null;
     },
     async setConfig(s, cfg) {
       configs.set(s, JSON.parse(JSON.stringify(cfg)));

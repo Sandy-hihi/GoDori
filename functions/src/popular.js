@@ -16,8 +16,12 @@
 //   읽기 수(매장 하나, 한 번): statsDaily ≤30 + videoStatsDaily ≤30 + 후보 게임 ≤40 + 순위 문서 1 ≈ 100
 
 const { seoulDateKey } = require('./stores');
+const { isOpenAt } = require('./store-hours');
 
 const DAYS = 30;
+// 292차: 영업 시간(매장 설정)이 있는 매장은 영업 시간 앞뒤 1시간 안에서만 매시간 계산 (밤·휴무일엔 순위가 거의 안 바뀜 — 서버 비용)
+//   영업 시간을 안 정한 매장은 예전처럼 24번. 계산 1번 ≈ 읽기 100, 영업 시간 확인 = 읽기 1(storeInfo)
+const HOURS_MARGIN_MIN = 60;
 const TOP = 20;
 const CANDIDATES = 40;
 const DAY_MS = 86400 * 1000;
@@ -78,15 +82,21 @@ async function computePopular({ data, storeId, nowMs }) {
 async function refreshAllStores({ data, stores, nowMs, log = console }) {
   const list = (await stores.listStores()).filter((s) => s.status === 'active');
   let ok = 0;
+  let skipped = 0;
   for (const s of list) {
     try {
+      const hours = data.getStoreHours ? await data.getStoreHours(s.id) : null;
+      if (isOpenAt(hours, nowMs, HOURS_MARGIN_MIN) === false) {
+        skipped++;
+        continue;
+      }
       await computePopular({ data, storeId: s.id, nowMs });
       ok++;
     } catch (e) {
       log.warn('[인기 순위] 계산 실패', s.id, e && e.message);
     }
   }
-  return { stores: list.length, ok };
+  return { stores: list.length, ok, skipped };
 }
 
 // ── 저장소 ──
@@ -102,6 +112,11 @@ function createFirestorePopular(db) {
     async videoDaysSince(storeId, from) {
       const snap = await store(storeId).collection('videoStatsDaily').where('date', '>=', from).get();
       return snap.docs.map((d) => d.data());
+    },
+    // 292차: 매장 설정 영업 시간 (없으면 null)
+    async getStoreHours(storeId) {
+      const d = await store(storeId).collection('settings').doc('storeInfo').get();
+      return d.exists ? d.data().hours || null : null;
     },
     async getPopular(storeId) {
       const d = await store(storeId).collection('settings').doc('popularGames').get();
@@ -121,9 +136,12 @@ function createFirestorePopular(db) {
 }
 
 // 테스트용 — daily: { 매장: [statsDaily 문서] }, video: { 매장: [videoStatsDaily 문서] }, available: { 매장: [게임 ID] }
-function createMemoryPopular({ daily = {}, video = {}, available = {}, saved = {} } = {}) {
+function createMemoryPopular({ daily = {}, video = {}, available = {}, saved = {}, hours = {} } = {}) {
   return {
     saved,
+    async getStoreHours(storeId) {
+      return hours[storeId] || null;
+    },
     async daysSince(storeId, from) {
       return (daily[storeId] || []).filter((d) => d.date >= from);
     },

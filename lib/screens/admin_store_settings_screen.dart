@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:boardpad/models/home_extra.dart' show StoreHours;
 import 'package:boardpad/models/order_flow.dart';
+import 'package:boardpad/services/home_layout_service.dart';
 import 'package:boardpad/services/admin_session.dart';
 import 'package:boardpad/services/app_update_service.dart' show outdatedRooms;
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -280,6 +282,8 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
                 : const SizedBox.shrink(),
           ),
           _PhoneCard(key: _phoneKey), // 120차: 손님 패드에 보이는 매장 전화번호
+          const SizedBox(height: 24),
+          const _HoursCard(), // 292차: 영업 시간 (홈 위젯 · 인기 순위 예약 작업 · 포스 플러그인 확인 간격)
           const SizedBox(height: 24),
           _PadDeviceCard(key: _deviceKey), // 142차: 태블릿이 켜지면 고도리 자동 실행
           const SizedBox(height: 24),
@@ -1381,4 +1385,232 @@ class _Section {
   final GlobalKey key;
   final IconData icon;
   final String label;
+}
+
+/// 영업 시간 카드 (292차) — settings/storeInfo.hours. 홈 '영업시간' 위젯이 보여 주고,
+/// 서버가 영업 시간 밖엔 인기 순위 계산을 쉬고(앞뒤 1시간 여유) 포스 플러그인 확인 간격을 늘림(서버 비용).
+/// 아직 저장한 적 없으면 예전 홈 위젯 설정에 넣어 둔 값을 불러옴 → [저장]으로 옮김.
+class _HoursCard extends StatefulWidget {
+  const _HoursCard();
+
+  @override
+  State<_HoursCard> createState() => _HoursCardState();
+}
+
+class _HoursCardState extends State<_HoursCard> {
+  final _open = TextEditingController();
+  final _close = TextEditingController();
+  final _last = TextEditingController();
+  Set<int> _closed = {};
+  StreamSubscription<Map<String, dynamic>?>? _sub;
+  bool _loaded = false;
+  bool _hasSaved = false; // 매장 설정에 저장된 영업 시간이 있는지
+  bool _fromWidget = false; // 홈 위젯 설정에서 불러왔는지
+  String _savedKey = '';
+  bool _saving = false;
+  String? _error;
+
+  String get _key => [_open.text.trim(), _close.text.trim(), _last.text.trim(), (_closed.toList()..sort()).join(',')].join('|');
+
+  @override
+  void initState() {
+    super.initState();
+    for (final c in [_open, _close, _last]) {
+      c.addListener(() => setState(() {}));
+    }
+    _sub = StoreInfoService.watchHours().listen((h) async {
+      if (!mounted) return;
+      final first = !_loaded;
+      final untouched = _loaded && _key == _savedKey;
+      if (h != null) {
+        // 빈 값 {} = 사장님이 지움(예전 위젯 값을 다시 불러오지 않음)
+        if (first || untouched) _fill(h);
+        setState(() {
+          _hasSaved = StoreHours.fromOptions(h).hasHours;
+          _fromWidget = false;
+          _savedKey = _keyOf(h);
+          _loaded = true;
+        });
+        return;
+      }
+      _hasSaved = false;
+      _savedKey = '';
+      if (first) {
+        // 예전엔 홈 '영업시간' 위젯 설정에 있었음 → 처음 한 번 불러와서 보여 줌
+        final layout = await HomeLayoutService.load();
+        if (!mounted) return;
+        final w = [...layout.widgets, ...layout.parked].where((g) => g.type == 'storeHours').toList();
+        final o = w.isEmpty ? null : w.first.options;
+        if (o != null && StoreHours.fromOptions(o).hasHours) {
+          _fill(o);
+          _fromWidget = true;
+        }
+      }
+      if (mounted) setState(() => _loaded = true);
+    }, onError: (_) {
+      if (mounted) setState(() => _loaded = true);
+    });
+  }
+
+  String _keyOf(Map<String, dynamic> h) {
+    final s = StoreHours.fromOptions(h);
+    String t(int? m) => m == null ? '' : StoreHours.timeText(m);
+    return [t(s.open), t(s.close), t(s.lastOrder), s.closedDays.join(',')].join('|');
+  }
+
+  void _fill(Map<String, dynamic> h) {
+    final s = StoreHours.fromOptions(h);
+    String t(int? m) => m == null ? '' : StoreHours.timeText(m);
+    _open.text = t(s.open);
+    _close.text = t(s.close);
+    _last.text = t(s.lastOrder);
+    _closed = s.closedDays.toSet();
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    _open.dispose();
+    _close.dispose();
+    _last.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save({bool clear = false}) async {
+    Map<String, dynamic>? hours;
+    if (!clear) {
+      final o = _open.text.trim(), c = _close.text.trim(), l = _last.text.trim();
+      final bad = <String>[
+        if (StoreHours.parseTime(o) == null) '여는 시각',
+        if (StoreHours.parseTime(c) == null) '닫는 시각',
+        if (l.isNotEmpty && StoreHours.parseTime(l) == null) '라스트 오더',
+      ];
+      if (bad.isNotEmpty) {
+        setState(() => _error = '${bad.join(', ')}을(를) 12:00처럼 24시간제로 적어 주세요.');
+        return;
+      }
+      String norm(String v) => v.isEmpty ? '' : StoreHours.timeText(StoreHours.parseTime(v)!);
+      hours = {'open': norm(o), 'close': norm(c), 'lastOrder': norm(l), 'closedDays': _closed.toList()..sort()};
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await StoreInfoService.saveHours(hours);
+      if (!mounted) return;
+      if (clear) {
+        _open.clear();
+        _close.clear();
+        _last.clear();
+        _closed = {};
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(clear ? '영업 시간을 지웠어요.' : '저장했어요. 손님 패드 홈 \'영업시간\' 위젯에는 10분 안에 바뀌어요.'),
+      ));
+    } catch (e) {
+      if (mounted) setState(() => _error = '저장하지 못했어요. Firestore 규칙(배포.bat 5번)을 확인해 주세요. ($e)');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Widget _timeField(TextEditingController c, String label, String hint) => SizedBox(
+        width: 150,
+        child: TextField(
+          controller: c,
+          readOnly: _saving || !_loaded,
+          decoration: InputDecoration(
+            labelText: label,
+            hintText: hint,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final dirty = _loaded && (_key != _savedKey || _fromWidget);
+    return Container(
+      width: double.infinity,
+      constraints: const BoxConstraints(maxWidth: 960),
+      padding: const EdgeInsets.all(28),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('영업 시간', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 6),
+          const Text(
+            '손님 패드 홈 \'영업시간\' 위젯에 보여요. 서버도 이 시간을 써서 영업 시간 밖에는 인기 순위 계산을 쉬고 '
+            '포스 플러그인 확인을 줄여요(서버 비용). 비워 두면 예전처럼 하루 종일 동작해요.',
+            style: TextStyle(color: Colors.black54, height: 1.4),
+          ),
+          if (_fromWidget) ...[
+            const SizedBox(height: 10),
+            const Text(
+              '홈 \'영업시간\' 위젯에 넣어 둔 값을 불러왔어요. [저장]을 누르면 매장 설정으로 옮겨져요.',
+              style: TextStyle(color: Color(0xFFB26A00), fontWeight: FontWeight.w600),
+            ),
+          ],
+          const SizedBox(height: 20),
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _timeField(_open, '여는 시각', '13:00'),
+              const Text('~'),
+              _timeField(_close, '닫는 시각', '02:00'),
+              _timeField(_last, '라스트 오더 (선택)', '01:00'),
+            ],
+          ),
+          const SizedBox(height: 16),
+          const Text('휴무일', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            for (var d = 1; d <= 7; d++)
+              FilterChip(
+                label: Text(StoreHours.dayShort[d - 1]),
+                selected: _closed.contains(d),
+                onSelected: _saving || !_loaded
+                    ? null
+                    : (v) => setState(() {
+                          if (v) {
+                            _closed.add(d);
+                          } else {
+                            _closed.remove(d);
+                          }
+                        }),
+              ),
+          ]),
+          const SizedBox(height: 10),
+          const Text(
+            '24시간제 "HH:MM"으로 적어 주세요. 닫는 시각이 여는 시각보다 이르면 다음 날 새벽까지예요(예: 13:00 ~ 02:00). '
+            '여는 시각과 닫는 시각이 같으면 24시간이에요. 휴무일은 그날 문을 여는 영업이 쉬는 날이에요.',
+            style: TextStyle(fontSize: 12, color: Colors.black54, height: 1.4),
+          ),
+          const SizedBox(height: 16),
+          Wrap(spacing: 12, runSpacing: 8, children: [
+            FilledButton.icon(
+              onPressed: (!dirty || _saving) ? null : _save,
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('저장', style: TextStyle(fontWeight: FontWeight.bold)),
+              style: FilledButton.styleFrom(backgroundColor: _navy, minimumSize: const Size(110, 48)),
+            ),
+            if (_hasSaved)
+              TextButton(
+                onPressed: _saving ? null : () => _save(clear: true),
+                child: const Text('영업 시간 지우기'),
+              ),
+          ]),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(_error!, style: const TextStyle(color: Colors.red)),
+          ],
+        ],
+      ),
+    );
+  }
 }

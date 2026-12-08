@@ -141,7 +141,8 @@ function buildOrder({ body, room, menus, flow, nowMs, err }) {
 
 // data: { getMenus(storeId, ids) → Map(id → 메뉴), getRoomCount(storeId) → 숫자|null, getFlow(storeId) → 글자|null,
 //         createOrder(storeId, doc) → 주문 ID (timestamp 는 data 가 서버 시각으로) }
-function createOrderRoutes({ data, now = () => Date.now(), httpError, afterCreate = null }) {
+// 292차 onCreated(storeId, orderId, doc, menus): 주문을 만든 뒤 재고 자동 차감(stock-live deductOrder) — 실패해도 주문은 성공
+function createOrderRoutes({ data, now = () => Date.now(), httpError, afterCreate = null, onCreated = null }) {
   const err = httpError;
 
   async function create(req, ctx) {
@@ -163,16 +164,20 @@ function createOrderRoutes({ data, now = () => Date.now(), httpError, afterCreat
     if (room < 1 || room > rooms) throw err(403, 'ROOM', MSG.room);
     const doc = buildOrder({ body, room, menus, flow, nowMs: now(), err });
     const orderId = await data.createOrder(user.store, doc);
+    // 포스 보내기(afterCreate)와 재고 차감(onCreated)은 서로 기대는 게 없어서 동시에 — 응답이 늦어져 패드가 다시 누르지 않게(292차)
+    const [toss, stock] = await Promise.allSettled([
+      afterCreate ? afterCreate(user, orderId) : Promise.resolve(null),
+      onCreated ? onCreated(user.store, orderId, doc, menus) : Promise.resolve(null),
+    ]);
     let tossPos;
-    if (afterCreate) {
-      try {
-        const r = await afterCreate(user, orderId);
-        if (r && r.tossPos) tossPos = r.tossPos;
-      } catch (e) {
-        const code = e && e.code;
-        if (code !== 'TOSS_OFF' && code !== 'TOSS_NOT_LINKED') console.error('[주문] 만든 뒤 포스 보내기 실패', user.store, orderId, e);
-      }
+    if (toss.status === 'fulfilled') {
+      if (toss.value && toss.value.tossPos) tossPos = toss.value.tossPos;
+    } else {
+      const e = toss.reason;
+      const code = e && e.code;
+      if (code !== 'TOSS_OFF' && code !== 'TOSS_NOT_LINKED') console.error('[주문] 만든 뒤 포스 보내기 실패', user.store, orderId, e);
     }
+    if (stock.status === 'rejected') console.error('[주문] 만든 뒤 재고 차감 실패', user.store, orderId, stock.reason);
     return { ok: true, orderId, price: Number(doc.price), ...(tossPos ? { tossPos } : {}) };
   }
 

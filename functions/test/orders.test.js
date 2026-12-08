@@ -33,7 +33,7 @@ const MENUS = {
   cafe2: { c1: { name: '쿠키', category: '디저트', price: 2000 } },
 };
 
-function make({ rooms = null, flow = null, afterCreate = null } = {}) {
+function make({ rooms = null, flow = null, afterCreate = null, onCreated = null } = {}) {
   const stores = createMemoryStores({
     platform6: { name: '플랫폼6', account: {} },
     cafe2: { name: '두번째', account: {} },
@@ -42,7 +42,7 @@ function make({ rooms = null, flow = null, afterCreate = null } = {}) {
   const data = createMemoryOrders({ menus: MENUS, rooms, flow });
   const t = Date.UTC(2026, 10, 24, 6, 7); // 한국 11-24 15:07
   const httpError = (status, code, message) => Object.assign(new Error(message), { status, code });
-  const orders = createOrderRoutes({ data, now: () => t, httpError, afterCreate });
+  const orders = createOrderRoutes({ data, now: () => t, httpError, afterCreate, onCreated });
   const h = createHandler({ bgg: {}, stores, verifyIdToken: fakeVerify, createToken: async () => 'x', attempts: createMemoryAttempts(), orders, now: () => t });
   const call = (body, token = 'pad3') =>
     h({ method: 'POST', path: '/api/order/create', query: {}, body, headers: token ? { authorization: `Bearer ${token}` } : {} });
@@ -189,4 +189,17 @@ test('주문: 만든 뒤 afterCreate(포스 보내기) — 결과는 tossPos로,
 test('seoulTime: 한국 시각 모양', () => {
   assert.equal(seoulTime(Date.UTC(2026, 10, 24, 15, 5)), '0시 05분');
   assert.equal(seoulTime(Date.UTC(2026, 10, 24, 14, 59)), '23시 59분');
+});
+
+// 292차: 주문을 만든 뒤 재고 자동 차감 — 주문 문서·메뉴 문서를 넘기고, 실패해도 주문은 200
+test('292차 주문: 만든 뒤 onCreated(재고 차감)에 주문 줄·메뉴를 넘김, 실패해도 주문은 성공', async () => {
+  const seen = [];
+  const ok = make({ onCreated: async (storeId, orderId, doc, menus) => { seen.push([storeId, orderId, doc.lines.length, menus.has('m2')]); } });
+  const r = await ok.call({ lines: [{ menuId: 'm2', quantity: 1 }] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(seen, [['platform6', r.body.orderId, 1, true]]);
+  const bad = make({ onCreated: async () => { throw new Error('재고 서버 오류'); } });
+  const r2 = await bad.call({ lines: [{ menuId: 'm2', quantity: 1 }] });
+  assert.equal(r2.status, 200);
+  assert.equal(bad.data.orders.size, 1);
 });

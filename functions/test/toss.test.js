@@ -638,6 +638,95 @@ test('포스 플러그인 2단계 (100차): 기기 승인 → 패드 주문 대�
   assert.equal(h4.body.needCode, true);
 });
 
+test('292차 포스 플러그인 비용: 대기 주문 표시가 있을 때만 주문 조회, 없으면 1분마다 한 번(다른 서버로 들어온 주문 대비)', async () => {
+  const live = { mode: 'live', listCatalogItems: async () => fakeCatalogFromMenus(MENUS), createOrder: async () => ({ id: '1' }) };
+  const cat = fakeCatalogFromMenus(MENUS);
+  const one = { ...ORDER, lines: ORDER.lines.slice(0, 1), price: '4000' };
+  const { call, data, tick } = make({ live, orders: { a: one, b: one } });
+  await call('POST', '/api/ops/toss/link', { token: 'ops', body: { storeId: 'platform6', mode: 'live', merchantId: '738910' } });
+  await call('POST', '/api/toss/menu-map', { token: 'admin', body: { map: { m1: cat[0].id } } });
+  await call('POST', '/api/ops/toss/config', { token: 'ops', body: { storeId: 'platform6', via: 'plugin' } });
+  const dev = { merchantId: '738910', serial: 'P', version: '0.4.11' };
+  const token = await linkDev(call, dev);
+  let queries = 0;
+  const list = data.listPluginOrders.bind(data);
+  data.listPluginOrders = async (...a) => { queries++; return list(...a); };
+  const poll = async () => (await call('POST', '/api/toss/plugin/poll', { body: { ...dev, token } })).body;
+
+  // 서버가 켜진 뒤 첫 확인은 조회, 그 뒤 1분 안엔 조회 안 함
+  assert.equal((await poll()).orders.length, 0);
+  assert.equal(queries, 1);
+  assert.equal((await poll()).pollMs, 3000);
+  assert.equal(queries, 1);
+
+  // 이 서버로 들어온 주문 → 다음 확인 때 바로 가져감
+  await call('POST', '/api/toss/send-order', { token: 'pad3', body: { orderId: 'a' } });
+  assert.deepEqual((await poll()).orders.map((o) => o.orderId), ['a']);
+  assert.equal(queries, 2);
+  // 가져갔는데 답이 없는 동안은 계속 조회(1분 30초 뒤 다시 가져갈 수 있게)
+  await poll();
+  assert.equal(queries, 3);
+  await call('POST', '/api/toss/plugin/ack', { body: { ...dev, token, orderId: 'a', ok: true, posOrderId: '5' } });
+  await poll(); // 남은 대기 주문 없음 → 표시 지움
+  assert.equal(queries, 4);
+  await poll();
+  assert.equal(queries, 4);
+
+  // 다른 서버(인스턴스)로 들어온 주문: 이 서버는 표시가 없어서 1분 안엔 못 봄 → 1분 뒤 안전 확인 때 가져감
+  await data.setOrderToss('platform6', 'b', { state: 'queued', mode: 'plugin', queuedAt: new Date().toISOString() });
+  assert.equal((await poll()).orders.length, 0);
+  assert.equal(queries, 4);
+  tick(61 * 1000);
+  assert.deepEqual((await poll()).orders.map((o) => o.orderId), ['b']);
+  assert.equal(queries, 5);
+
+  // 매장 설정 영업 시간 밖이면 확인 간격 1분 (설정을 저장하면 이 서버는 기억을 새로)
+  data.storeHours.set('platform6', { open: '13:00', close: '14:00', closedDays: [1, 2, 3, 4, 5, 6, 7] });
+  assert.equal((await poll()).pollMs, 3000); // 아직 5분 기억
+  await call('POST', '/api/toss/menu-map', { token: 'admin', body: { map: { m1: cat[0].id } } });
+  assert.equal((await poll()).pollMs, 60000);
+});
+
+test('292차 포스 플러그인: 조회하는 사이 들어온 주문 표시는 안 지움 · 가맹점을 다른 매장으로 옮기면 예전 매장 주문을 안 가져감', async () => {
+  const live = { mode: 'live', listCatalogItems: async () => fakeCatalogFromMenus(MENUS), createOrder: async () => ({ id: '1' }) };
+  const cat = fakeCatalogFromMenus(MENUS);
+  const one = { ...ORDER, lines: ORDER.lines.slice(0, 1), price: '4000' };
+  const { call, data } = make({ live, orders: { a: one, b: one } });
+  await call('POST', '/api/ops/toss/link', { token: 'ops', body: { storeId: 'platform6', mode: 'live', merchantId: '738910' } });
+  await call('POST', '/api/toss/menu-map', { token: 'admin', body: { map: { m1: cat[0].id } } });
+  await call('POST', '/api/ops/toss/config', { token: 'ops', body: { storeId: 'platform6', via: 'plugin' } });
+  const dev = { merchantId: '738910', serial: 'P', version: '0.4.11' };
+  const token = await linkDev(call, dev);
+  const poll = async () => (await call('POST', '/api/toss/plugin/poll', { body: { ...dev, token } })).body;
+  await poll(); // 첫 조회(비어 있음)
+
+  // 조회가 Firestore를 기다리는 사이 이 서버로 주문이 들어옴 → 빈 결과를 받아도 표시를 지우지 않음
+  const list = data.listPluginOrders.bind(data);
+  let once = true;
+  data.listPluginOrders = async (...a) => {
+    const r = await list(...a);
+    if (once) {
+      once = false;
+      await call('POST', '/api/toss/send-order', { token: 'pad3', body: { orderId: 'a' } });
+    }
+    return r;
+  };
+  await call('POST', '/api/toss/send-order', { token: 'pad3', body: { orderId: 'b' } }); // 표시 켜기
+  await data.setOrderToss('platform6', 'b', { state: 'sent' }); // b는 다른 포스가 이미 넣음 → 조회 결과 비어 있음
+  assert.equal((await poll()).orders.length, 0); // 이 조회 도중 a가 들어옴
+  assert.deepEqual((await poll()).orders.map((o) => o.orderId), ['a']); // 1분 안 기다리고 바로
+
+  // 다른 서버에서 연결을 끊음(이 서버는 5분 기억에 예전 연결이 남음) → 주문을 만들기 전에 새로 읽고 안 가져감
+  data.listPluginOrders = list;
+  await call('POST', '/api/toss/plugin/ack', { body: { ...dev, token, orderId: 'a', ok: true, posOrderId: '5' } });
+  await call('POST', '/api/toss/send-order', { token: 'pad3', body: { orderId: 'b' } }); // b를 다시 대기로 (표시 켜짐)
+  await data.setOrderToss('platform6', 'b', { state: 'queued', mode: 'plugin', queuedAt: new Date().toISOString() });
+  await data.clearConfig('platform6'); // 라우트를 안 거침 = 다른 서버에서 끊은 것
+  const r = await poll();
+  assert.equal(r.orders.length, 0);
+  assert.equal((await data.getOrder('platform6', 'b')).tossPos.state, 'queued');
+});
+
 test('포스 플러그인: 결제 없이 완료(남은 금액 있음)는 결제로 안 봄, 취소도 정산 아님', async () => {
   const live = { mode: 'live', listCatalogItems: async () => fakeCatalogFromMenus(MENUS), createOrder: async () => ({ id: '1' }) };
   const cat = fakeCatalogFromMenus(MENUS);

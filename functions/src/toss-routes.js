@@ -51,11 +51,19 @@ const {
   TossError, createFakeToss, fakeCatalogFromMenus, buildTossOrder, parseOrderKey, orderKeyOf, verifyWebhook, catalogView, parseMapEntry,
   pluginLineItems, cleanSetMap, setMapForPlugin, posSoldOutScan, posSoldOutOptionKeys, posSoldOutRescued, cleanOptLinks, tossLinkHealth,
 } = require('./toss');
+const { isOpenAt } = require('./store-hours');
 const { cycleEntry, CLAIM_TIMEOUT_MS } = require('./toss-data');
 const crypto = require('crypto');
 
 const PLUGIN_POLL_MS = 3000; // 100차: 포스 플러그인이 주문을 물어보는 간격 (폴링 — 웹소켓은 커지면 바꿀 것 23번)
 const PLUGIN_IDLE_MS = 30000; // 플러그인으로 보내지 않는 매장·승인 전 기기
+// 292차: 서버 비용 — 플러그인은 3초마다 묻지만 Firestore 주문 조회는 '대기 주문이 생겼다'는 표시가 있을 때만.
+//   표시는 이 서버(인스턴스) 메모리에만 있어서, 다른 인스턴스로 들어온 주문·서버 재시작을 위해 PLUGIN_SAFETY_MS마다 한 번은 조회.
+//   (예전: 3초마다 조회 → 결과가 없어도 1 읽기 → 포스 12시간 = 하루 약 14,400 읽기)
+const PLUGIN_SAFETY_MS = 60 * 1000;
+const PLUGIN_AUTH_CACHE_MS = 2 * 60 * 1000; // 기기 승인 기억 (예전 30초) — 승인 취소는 최대 2분 뒤 적용
+const PLUGIN_CLOSED_MS = 60 * 1000; // 292차: 매장 설정 영업 시간(앞뒤 30분) 밖이면 플러그인 확인 간격 1분 (포스를 켜 두는 매장 대비)
+const PLUGIN_LINK_CACHE_MS = 5 * 60 * 1000; // 매장 연결·설정 기억 (예전 30초) — 주문을 실제로 만들 땐 새로 읽음
 // 204차: 포스 플러그인 Sentry(오류·로그 수집) DSN — 승인된 기기에만 hello 답으로 줌. 비우면 플러그인은 Sentry를 안 켬.
 //   DSN은 공개돼도 되는 값(보내기 전용)이지만 공개 저장소 플러그인 코드에 박지 않고 여기서 줌 → 바꿔도 플러그인 재검수 없이 서버 배포(4번)만.
 //   ★토스 개발자센터 '고도리 보드게임 패드(포스)' ACL에 DSN의 수집 호스트(https://oNNN.ingest.<지역>.sentry.io)를 넣어야 보내짐.
@@ -224,6 +232,16 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     }
   }
 
+  // 292차: 매장별 '조회해 볼 주문이 있을 수 있음' 표시와 마지막 조회 시각 (이 인스턴스 메모리)
+  const pluginPending = new Map(); // storeId → 표시를 켠 횟수(세대) — 조회 중에 새로 켜진 표시는 안 지우려고
+  const pluginCheckedAt = new Map(); // storeId → ms
+  function pluginShouldCheck(storeId) {
+    return pluginPending.has(storeId) || now() - (pluginCheckedAt.get(storeId) || 0) >= PLUGIN_SAFETY_MS;
+  }
+  let pluginSeq = 0; // 계속 커지기만 하는 번호 — 지웠다 다시 켠 표시도 다른 세대로 보이게
+  function pluginMark(storeId) {
+    pluginPending.set(storeId, ++pluginSeq);
+  }
   // 100차: 포스 플러그인으로 보내는 매장 — 서버에 'queued'로 두면 포스 플러그인이 가져가서 방에 연결된 테이블에 넣음
   async function queueForPlugin(user, orderId) {
     const order = await data.getOrder(user.store, orderId);
@@ -243,6 +261,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       code: undefined, error: undefined, failedAt: undefined, claimedBy: undefined, claimedAtMs: undefined,
     };
     await data.setOrderToss(user.store, orderId, patch);
+    pluginMark(user.store); // 292차: 이 서버로 오는 다음 확인 때 바로 조회
     return { ok: true, queued: true, tossPos: patch };
   }
 
@@ -264,7 +283,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     const key = `${body.merchantId}:${body.serial}:${sha(body.token || '')}`;
     const hit = authCache.get(key);
     let auth;
-    if (hit && now() - hit.at < 30 * 1000) {
+    if (hit && now() - hit.at < PLUGIN_AUTH_CACHE_MS) {
       auth = hit.auth;
     } else {
       auth = await pluginDevice(body);
@@ -276,7 +295,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
   const linkCache = new Map(); // merchantId → { v: { storeId, cfg } | null, at }
   async function pluginStore(merchantId, { fresh = false } = {}) {
     const hit = linkCache.get(merchantId);
-    if (!fresh && hit && now() - hit.at < 30 * 1000) return hit.v;
+    if (!fresh && hit && now() - hit.at < PLUGIN_LINK_CACHE_MS) return hit.v;
     // 216차: 한 가맹점이 두 매장에 연결돼 있으면(예: 테스트 포스를 platform6에서 안 끊고 test1에도 연결) 예전엔 목록에서
     //   먼저 나온 매장으로 감 → 토스 연동을 켠 매장(features.tossPos)을 먼저, 없으면 예전처럼 처음 연결된 매장
     let v = null;
@@ -292,6 +311,9 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       }
     }
     if (!v) v = off;
+    if (v && data.getStoreHours) {
+      try { v.hours = await data.getStoreHours(v.storeId); } catch (e) { v.hours = null; }
+    }
     linkCache.set(merchantId, { v, at: now() });
     return v;
   }
@@ -350,6 +372,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     const list = Array.isArray(cfg.posSoldOutChoices) ? cfg.posSoldOutChoices.map(String) : [];
     if (list.length) await data.patchConfig(storeId, { posSoldOutChoices: list.map((s) => (s.endsWith(',~') ? s : `${s},~`)) });
     soldOutSyncAt.delete(storeId);
+    linkCache.clear(); // 292차: 연결 설정 기억이 5분이라 — 메뉴·옵션 연결을 바꾸면 이 서버는 바로 새로 읽게
   }
   async function syncPosSoldOut(storeId, cfg) {
     if (cfg.soldOutSync === false) {
@@ -415,11 +438,24 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     const link = await pluginStore(auth.merchantId);
     if (!link) return { orders: [], pollMs: PLUGIN_IDLE_MS, idle: true };
     if (link.cfg.via !== 'plugin') return { orders: [], pollMs: PLUGIN_IDLE_MS, idle: true, ...setsFor(link.cfg, body) };
-    const { storeId, cfg } = link;
+    let { storeId, cfg } = link;
     await syncPosSoldOut(storeId, cfg);
+    // 292차: 대기 주문 표시가 없고 마지막 조회가 1분 안이면 Firestore를 안 읽고 '없음'
+    const pollMs = isOpenAt(link.hours, now(), 30) === false ? PLUGIN_CLOSED_MS : PLUGIN_POLL_MS;
+    if (!pluginShouldCheck(storeId)) return { orders: [], pollMs, ...setsFor(cfg, body) };
     const nowMs = now();
     const nowIso = new Date(nowMs).toISOString();
-    const waiting = (await data.listPluginOrders(storeId))
+    const gen = pluginPending.get(storeId);
+    const listed = await data.listPluginOrders(storeId);
+    pluginCheckedAt.set(storeId, nowMs);
+    // queued·claimed가 남아 있으면(가져갔는데 아직 답이 없는 주문 포함) 다음 확인 때도 조회, 없으면 표시 지움
+    //   — 단, 조회하는 사이에 이 서버로 새 주문이 들어와 표시가 다시 켜졌으면(세대가 바뀜) 안 지움
+    if (listed.length) {
+      if (!pluginPending.has(storeId)) pluginMark(storeId);
+    } else if (pluginPending.get(storeId) === gen) {
+      pluginPending.delete(storeId);
+    }
+    const waiting = listed
       .filter((o) => {
         const t = o.tossPos || {};
         return t.state === 'queued' || nowMs - (Number(t.claimedAtMs) || 0) > CLAIM_TIMEOUT_MS;
@@ -428,6 +464,15 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       .slice(0, 5);
     const out = [];
     let catalogById = null;
+    if (waiting.length) {
+      // 292차: 연결 설정은 5분 기억하지만, 주문을 만들 땐 메뉴 연결이 최신이어야 해서 새로 읽음
+      const freshLink = await pluginStore(auth.merchantId, { fresh: true });
+      // 그새 연결이 끊겼거나 다른 매장으로 옮겼거나 플러그인 방식이 아니면 가져가지 않음(다음 확인 때 새 연결로)
+      if (!freshLink || freshLink.storeId !== storeId || freshLink.cfg.via !== 'plugin') {
+        return { orders: [], pollMs, ...setsFor(cfg, body) };
+      }
+      cfg = freshLink.cfg;
+    }
     for (const o of waiting) {
       const order = await data.claimPluginOrder(storeId, o.id, auth.serial, nowMs);
       if (!order) continue;
@@ -458,7 +503,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         }, { countAttempt: true });
       }
     }
-    return { orders: out, pollMs: PLUGIN_POLL_MS, ...setsFor(cfg, body) };
+    return { orders: out, pollMs, ...setsFor(cfg, body) };
   }
 
   async function pluginAck(body, ctx) {
@@ -1085,11 +1130,13 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         ...(sameMerchant && cfg.mode === 'live' && before.via === 'plugin' ? { via: 'plugin' } : {}),
         linkedAt: new Date(now()).toISOString(),
       });
+      linkCache.clear(); // 292차: 포스 플러그인 연결 기억(5분)을 바로 새로 — 다른 매장으로 옮긴 가맹점이 예전 매장 주문을 가져가지 않게
       return { ok: true, store: storeId, ...cfg, menuMapCleared: !sameMerchant && Object.keys(before.menuMap || {}).length > 0 };
     }
     if (path === '/api/ops/toss/unlink' && req.method === 'POST') {
       const storeId = cleanStoreId(body.storeId);
       await data.clearConfig(storeId);
+      linkCache.clear(); // 292차
       return { ok: true };
     }
     if (path === '/api/ops/toss/config' && req.method === 'POST') {

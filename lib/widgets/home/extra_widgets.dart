@@ -1192,7 +1192,7 @@ class _NewGameCard extends StatelessWidget {
 }
 
 // ═══════════════════════════════════════════════════════════
-// 7. 매장 전화번호·영업시간 — 영업시간은 위젯 설정, 전화번호는 매장 설정(settings/storeInfo)
+// 7. 매장 전화번호·영업시간 — 둘 다 매장 설정(settings/storeInfo). 292차 전엔 영업시간이 위젯 설정이었음(아직 안 옮긴 매장은 그 값)
 // ═══════════════════════════════════════════════════════════
 
 class StoreHoursWidget extends StatefulWidget {
@@ -1206,19 +1206,25 @@ class StoreHoursWidget extends StatefulWidget {
 }
 
 class _StoreHoursWidgetState extends State<StoreHoursWidget> {
-  late final Future<String> _phone = StoreInfoService.phoneNumber();
+  // 292차: 영업 시간은 매장 설정(settings/storeInfo.hours — 전화번호와 같은 문서, 10분 기억)이 먼저,
+  //   아직 매장 설정에 안 옮긴 매장은 예전처럼 위젯 설정 값
+  late final Future<Map<String, dynamic>> _info = StoreInfoService.info();
 
   @override
   Widget build(BuildContext context) {
-    final hours = StoreHours.fromOptions(widget.options);
-    return FutureBuilder<String>(
-      future: _phone,
+    return FutureBuilder<Map<String, dynamic>>(
+      future: _info,
       builder: (context, snap) {
-        final phone = (snap.data ?? '').trim();
+        final info = snap.data ?? const <String, dynamic>{};
+        final p = info['phoneNumber'];
+        final phone = (p is String ? p : '').trim();
+        // 매장 설정에 영업 시간 칸이 아예 없을 때만 예전 위젯 값 (지운 매장은 빈 값 {}이라 안 돌아감)
+        final raw = StoreInfoService.hoursOf(info);
+        final hours = raw != null ? StoreHours.fromOptions(raw) : StoreHours.fromOptions(widget.options);
         if (!hours.hasHours && phone.isEmpty) {
           if (!snap.hasData && !widget.preview) return const SizedBox.shrink();
           return widget.preview
-              ? const _PreviewNote(Icons.storefront_outlined, '영업시간을 입력해 주세요\n(전화번호는 매장 설정)')
+              ? const _PreviewNote(Icons.storefront_outlined, '영업시간·전화번호는\n매장 설정에서 입력해 주세요')
               : const SizedBox.shrink();
         }
         return LiveClock(builder: (context, now) => _body(context, hours, phone, hours.isOpenAt(now)));

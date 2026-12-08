@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'admin_store_settings_screen.dart';
 import 'package:image_picker/image_picker.dart';
 
-import 'package:boardpad/models/home_extra.dart' show StoreHours;
 import 'package:boardpad/models/home_layout.dart';
 import 'package:boardpad/services/home_layout_service.dart';
 import 'package:boardpad/services/translate_sync.dart';
@@ -1440,13 +1439,7 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
         final rows = o['rows'] is List ? o['rows'] as List : const [];
         c1.text = rows.whereType<Map>().map((r) => '${r['label'] ?? ''} | ${r['value'] ?? ''}').join('\n');
         break;
-      case 'storeHours':
-        c1.text = (o['open'] ?? '').toString();
-        c2.text = (o['close'] ?? '').toString();
-        c3.text = (o['lastOrder'] ?? '').toString();
-        break;
     }
-    String? hoursError;
 
     return showDialog<Map<String, dynamic>>(
       context: context,
@@ -1641,60 +1634,12 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
               ]);
               break;
             case 'storeHours':
-              // 134차: 영업시간·라스트 오더·휴무일 (전화번호는 매장 설정 '매장 전화번호')
-              final closed = (o['closedDays'] is List)
-                  ? (o['closedDays'] as List).map((e) => e is num ? e.toInt() : int.tryParse('$e') ?? 0).toSet()
-                  : <int>{};
-              body = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  Expanded(
-                    child: TextField(
-                      controller: c1,
-                      decoration: const InputDecoration(labelText: '여는 시각', hintText: '12:00'),
-                    ),
-                  ),
-                  const Padding(padding: EdgeInsets.symmetric(horizontal: 10), child: Text('~')),
-                  Expanded(
-                    child: TextField(
-                      controller: c2,
-                      decoration: const InputDecoration(labelText: '닫는 시각', hintText: '24:00'),
-                    ),
-                  ),
-                ]),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: c3,
-                  decoration: const InputDecoration(labelText: '라스트 오더 (선택)', hintText: '23:00'),
-                ),
-                const SizedBox(height: 16),
-                const Text('휴무일', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 6),
-                Wrap(spacing: 6, runSpacing: 6, children: [
-                  for (var d = 1; d <= 7; d++)
-                    FilterChip(
-                      label: Text(StoreHours.dayShort[d - 1]),
-                      selected: closed.contains(d),
-                      onSelected: (v) => setDlg(() {
-                        if (v) {
-                          closed.add(d);
-                        } else {
-                          closed.remove(d);
-                        }
-                        o['closedDays'] = closed.toList()..sort();
-                      }),
-                    ),
-                ]),
-                const SizedBox(height: 10),
-                Text(
-                  '시각은 24시간제 "HH:MM"으로 적어 주세요. 닫는 시각이 여는 시각보다 이르면 다음 날 새벽까지로 봐요(예: 18:00 ~ 02:00). '
-                  '휴무일을 고르지 않으면 \'연중무휴\'로 보여요.\n전화번호는 매장 설정 > 매장 전화번호에서 바꿔요.',
-                  style: const TextStyle(fontSize: 12, color: Colors.black54, height: 1.4),
-                ),
-                if (hoursError != null) ...[
-                  const SizedBox(height: 8),
-                  Text(hoursError!, style: const TextStyle(fontSize: 12.5, color: Colors.red)),
-                ],
-              ]);
+              // 292차: 영업시간은 매장 설정 '영업 시간'으로 옮김 (서버도 씀 — 인기 순위 예약 작업 등). 위젯은 그 값을 보여 줌
+              body = const Text(
+                '영업시간·라스트 오더·휴무일은 매장 설정 > 영업 시간에서, 전화번호는 매장 설정 > 매장 전화번호에서 정해요. '
+                '이 위젯은 그 값을 보여 줘요.\n(예전에 여기 넣어 둔 영업시간은 매장 설정 영업 시간 카드가 처음에 불러와요 — [저장]을 누르면 옮겨져요.)',
+                style: TextStyle(fontSize: 13, color: Colors.black87, height: 1.5),
+              );
               break;
             case 'fingerTools':
               // 134차: 2×1 크기에서만 '둘 다'가 나란히 — 1×1은 팀 나누기(둘 다일 때)
@@ -1937,22 +1882,7 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
                       o['minutes'] = (int.tryParse(c1.text.trim()) ?? 5).clamp(1, 99);
                       break;
                     case 'storeHours':
-                      final open = c1.text.trim(), close = c2.text.trim(), last = c3.text.trim();
-                      final bad = <String>[
-                        if (open.isNotEmpty && StoreHours.parseTime(open) == null) '여는 시각',
-                        if (close.isNotEmpty && StoreHours.parseTime(close) == null) '닫는 시각',
-                        if (last.isNotEmpty && StoreHours.parseTime(last) == null) '라스트 오더',
-                        if ((open.isEmpty) != (close.isEmpty)) '여는·닫는 시각 둘 다',
-                      ];
-                      if (bad.isNotEmpty) {
-                        setDlg(() => hoursError = '${bad.join(', ')}을(를) 12:00처럼 다시 적어 주세요.');
-                        return;
-                      }
-                      String norm(String s) => s.isEmpty ? '' : StoreHours.timeText(StoreHours.parseTime(s)!);
-                      o['open'] = norm(open);
-                      o['close'] = norm(close);
-                      o['lastOrder'] = norm(last);
-                      break;
+                      break; // 292차: 영업시간은 매장 설정 — 위젯 설정에서 안 바꿈(예전 값은 그대로 둠)
                     case 'fee':
                       o['rows'] = c1.text
                           .split('\n')

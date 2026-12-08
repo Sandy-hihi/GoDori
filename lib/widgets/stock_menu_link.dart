@@ -1,0 +1,611 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
+import 'package:boardpad/services/stock_live_service.dart';
+import 'package:boardpad/services/stock_service.dart';
+import 'package:boardpad/services/store_scope.dart';
+import 'package:boardpad/services/usage_meter.dart';
+import 'package:boardpad/widgets/admin_colors.dart';
+import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/stock_order_undo.dart';
+
+/// 292차: 관리자 웹 '재고관리 > 메뉴 연결' — 패드 주문이 들어오면 연결된 재고를 서버가 자동으로 뺌
+///   메뉴 문서 stockUse = [{ item: 재고 품목 ID, qty: 1, when?: { group, name } }]
+///     없음(필드 없음) = 아직 연결 안 함 · 빈 목록 [] = '재고 안 씀'으로 정함
+///   매장 스위치: settings/stockConfig.orderDeduct (꺼 두면 연결만 해 두고 안 뺌)
+///   서버: functions/src/stock-live.js deductOrder · undo-order
+///   비용: 탭을 열 때 메뉴 한 번 읽기(메뉴 수) + 스위치 문서 리스너 1 + 최근 기록 리스너(30개). 저장은 바꾼 메뉴만
+class StockMenuLinkPanel extends StatefulWidget {
+  final List<StockItem> items;
+  const StockMenuLinkPanel({super.key, required this.items});
+
+  @override
+  State<StockMenuLinkPanel> createState() => _StockMenuLinkPanelState();
+}
+
+class _Menu {
+  final String id;
+  final String name;
+  final String category;
+  final List<({String group, String name})> choices;
+  List<Map<String, dynamic>>? stockUse; // null = 아직, [] = 재고 안 씀
+  _Menu(this.id, this.name, this.category, this.choices, this.stockUse);
+}
+
+class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
+  List<_Menu>? _menus;
+  String? _error;
+  String _filter = 'todo'; // todo 아직 · linked 연결됨 · none 재고 안 씀 · all 전체
+  late final Stream<bool> _deductOn = StoreScope.col('settings').doc('stockConfig').snapshots().map((d) => d.data()?['orderDeduct'] == true); // 문서 하나 — metered 생략
+  late final Stream<List<StockLog>> _logs = StockLiveService.watchLogs(limit: 30);
+  bool _switchBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final snap = await StoreScope.col('menus').get().metered();
+      final list = <_Menu>[];
+      for (final d in snap.docs) {
+        final m = d.data();
+        final choices = <({String group, String name})>[];
+        for (final g in (m['optionGroups'] is List ? m['optionGroups'] as List : const [])) {
+          if (g is! Map) continue;
+          for (final o in (g['options'] is List ? g['options'] as List : const [])) {
+            if (o is Map && '${o['name'] ?? ''}'.trim().isNotEmpty) choices.add((group: '${g['groupName'] ?? ''}', name: '${o['name']}'));
+          }
+        }
+        final raw = m['stockUse'];
+        list.add(_Menu(
+          d.id,
+          '${m['name'] ?? ''}',
+          '${m['category'] ?? ''}',
+          choices,
+          raw is List ? [for (final u in raw) if (u is Map) Map<String, dynamic>.from(u)] : null,
+        ));
+      }
+      list.sort((a, b) {
+        final c = a.category.compareTo(b.category);
+        return c != 0 ? c : a.name.compareTo(b.name);
+      });
+      if (mounted) setState(() => _menus = list);
+    } catch (e) {
+      if (mounted) setState(() => _error = '메뉴를 불러오지 못했어요: $e');
+    }
+  }
+
+  StockItem? _item(String id) {
+    for (final it in widget.items) {
+      if (it.id == id) return it;
+    }
+    return null;
+  }
+
+  // [m]을 주면 옵션 조건이 지금 메뉴 옵션에 있는지도 봄 (옵션 이름을 바꾸면 조건이 안 맞아 안 빠짐)
+  String _useText(Map<String, dynamic> u, [_Menu? m]) {
+    final it = _item('${u['item'] ?? ''}');
+    final q = u['qty'] is num ? u['qty'] as num : 1;
+    final w = u['when'];
+    var cond = '';
+    if (w is Map && '${w['name'] ?? ''}'.isNotEmpty) {
+      cond = ' · ${w['name']}일 때';
+      if (m != null && !m.choices.any((c) => c.name.trim() == '${w['name']}'.trim() && ('${w['group'] ?? ''}'.isEmpty || c.group.trim() == '${w['group']}'.trim()))) {
+        cond += ' (옵션이 없어짐 — 고쳐 주세요)';
+      }
+    }
+    return '${it?.name ?? '(지운 재고)'} ${stockNum(q)}${it?.unit ?? ''}$cond';
+  }
+
+  Future<void> _saveMenu(_Menu m, List<Map<String, dynamic>>? uses) async {
+    await StoreScope.col('menus').doc(m.id).update({'stockUse': uses ?? FieldValue.delete()});
+    if (mounted) setState(() => m.stockUse = uses);
+  }
+
+  Future<void> _setDeduct(bool v) async {
+    setState(() => _switchBusy = true);
+    try {
+      await StoreScope.col('settings').doc('stockConfig').set({'orderDeduct': v, 'updatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('바꾸지 못했어요: $e')));
+    } finally {
+      if (mounted) setState(() => _switchBusy = false);
+    }
+  }
+
+  // ── 이름 비슷함 (0~1): 띄어쓰기·괄호 무시, 한쪽이 다른 쪽을 품으면 0.9, 아니면 두 글자씩 겹친 비율 ──
+  static String _norm(String s) => s.toLowerCase().replaceAll(RegExp(r'\(.*?\)'), '').replaceAll(RegExp(r'[\s\-_·.,]'), '');
+  static double similar(String a, String b) {
+    a = _norm(a);
+    b = _norm(b);
+    if (a.isEmpty || b.isEmpty) return 0;
+    if (a == b) return 1;
+    if (a.contains(b) || b.contains(a)) return 0.9;
+    if (a.length < 2 || b.length < 2) return 0;
+    List<String> pairs(String s) => [for (var i = 0; i + 1 < s.length; i++) s.substring(i, i + 2)];
+    final x = pairs(a), y = pairs(b);
+    var hit = 0;
+    for (final g in x) {
+      final k = y.indexOf(g);
+      if (k >= 0) {
+        hit++;
+        y.removeAt(k);
+      }
+    }
+    return 2 * hit / (x.length + pairs(b).length);
+  }
+
+  StockItem? _guess(_Menu m) {
+    StockItem? best;
+    var score = 0.0;
+    for (final it in widget.items) {
+      if (!it.active) continue;
+      final s = similar(m.name, it.name);
+      if (s > score) {
+        score = s;
+        best = it;
+      }
+    }
+    return score >= 0.6 ? best : null;
+  }
+
+  // ── [추천대로 연결] — 아직 연결 안 한 메뉴 중 이름이 비슷한 재고가 있는 것 ──
+  Future<void> _suggestAll() async {
+    final menus = _menus ?? const <_Menu>[];
+    final pairs = <(_Menu, StockItem)>[
+      for (final m in menus)
+        if (m.stockUse == null)
+          if (_guess(m) case final it?) (m, it),
+    ];
+    if (pairs.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('이름이 비슷한 재고를 찾은 메뉴가 없어요. 메뉴마다 [연결]로 골라 주세요.')));
+      return;
+    }
+    final picked = {for (var i = 0; i < pairs.length; i++) i};
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: Text('추천대로 연결 (${pairs.length}개)'),
+          content: SizedBox(
+            width: 520,
+            height: 420,
+            child: ListView(children: [
+              const Text('메뉴 1개를 팔면 재고 1개를 빼요. 맞는 것만 남기고 [연결]을 누르세요. 개수·옵션 조건은 나중에 메뉴마다 고칠 수 있어요.',
+                  style: TextStyle(color: Colors.black54, height: 1.4)),
+              const SizedBox(height: 8),
+              for (var i = 0; i < pairs.length; i++)
+                CheckboxListTile(
+                  dense: true,
+                  value: picked.contains(i),
+                  onChanged: (v) => setD(() => v == true ? picked.add(i) : picked.remove(i)),
+                  title: Text('${pairs[i].$1.name}  →  ${pairs[i].$2.name}'),
+                  subtitle: Text('${pairs[i].$1.category} · 재고 ${pairs[i].$2.categoryLabel}'),
+                ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
+            FilledButton(onPressed: picked.isEmpty ? null : () => Navigator.pop(ctx, true), child: Text('${picked.length}개 연결')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    var n = 0;
+    try {
+      final batch = FirebaseFirestore.instance.batch();
+      for (final i in picked) {
+        batch.update(StoreScope.col('menus').doc(pairs[i].$1.id), {
+          'stockUse': [
+            {'item': pairs[i].$2.id, 'qty': 1},
+          ],
+        });
+        n++;
+      }
+      await batch.commit();
+      if (!mounted) return;
+      setState(() {
+        for (final i in picked) {
+          pairs[i].$1.stockUse = [
+            {'item': pairs[i].$2.id, 'qty': 1},
+          ];
+        }
+      });
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('메뉴 $n개를 연결했어요.')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('연결하지 못했어요: $e')));
+    }
+  }
+
+  // ── [재고로 연결] — 재고 하나 → 그 재고를 쓰는 메뉴 여러 개 (예: 종이컵 → 음료 전부) ──
+  Future<void> _linkByItem() async {
+    final menus = _menus ?? const <_Menu>[];
+    final active = widget.items.where((e) => e.active).toList();
+    if (active.isEmpty || menus.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(active.isEmpty ? '재고 항목이 없어요. [재고 항목] 탭에서 먼저 만들어 주세요.' : '메뉴가 없어요.')));
+      return;
+    }
+    String itemId = active.first.id;
+    final qty = TextEditingController(text: '1');
+    final picked = <String>{};
+    final cats = <String, List<_Menu>>{};
+    for (final m in menus) {
+      cats.putIfAbsent(m.category.isEmpty ? '기타' : m.category, () => []).add(m);
+    }
+    bool has(_Menu m) => (m.stockUse ?? const []).any((u) => u['item'] == itemId && u['when'] == null);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('재고로 연결'),
+          content: SizedBox(
+            width: 560,
+            height: 480,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: itemId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: '재고', border: OutlineInputBorder(), isDense: true),
+                    items: [for (final it in active) DropdownMenuItem(value: it.id, child: Text('${it.name} (${it.categoryLabel})', overflow: TextOverflow.ellipsis))],
+                    onChanged: (v) => setD(() {
+                      itemId = v ?? itemId;
+                      picked.clear();
+                    }),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 110,
+                  child: TextField(
+                    controller: qty,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: '메뉴 1개당', border: OutlineInputBorder(), isDense: true),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              const Text('이 재고를 쓰는 메뉴를 고르세요. 카테고리 이름을 누르면 그 카테고리 전부. 이미 연결된 메뉴는 빼고 더해요.',
+                  style: TextStyle(color: Colors.black54, fontSize: 12.5)),
+              Expanded(
+                child: ListView(children: [
+                  for (final e in cats.entries) ...[
+                    CheckboxListTile(
+                      dense: true,
+                      value: e.value.where((m) => !has(m)).isNotEmpty && e.value.where((m) => !has(m)).every((m) => picked.contains(m.id)),
+                      onChanged: (v) => setD(() {
+                        for (final m in e.value) {
+                          if (has(m)) continue;
+                          v == true ? picked.add(m.id) : picked.remove(m.id);
+                        }
+                      }),
+                      title: Text(e.key, style: const TextStyle(fontWeight: FontWeight.w800)),
+                    ),
+                    for (final m in e.value)
+                      CheckboxListTile(
+                        dense: true,
+                        contentPadding: const EdgeInsets.only(left: 32, right: 8),
+                        value: has(m) || picked.contains(m.id),
+                        onChanged: has(m) ? null : (v) => setD(() => v == true ? picked.add(m.id) : picked.remove(m.id)),
+                        title: Text(m.name),
+                        subtitle: has(m) ? const Text('이미 연결됨') : null,
+                      ),
+                  ],
+                ]),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('연결')),
+          ],
+        ),
+      ),
+    );
+    final q = num.tryParse(qty.text.trim());
+    qty.dispose();
+    if (ok != true || !mounted || picked.isEmpty) return;
+    if (q == null || q <= 0 || q > 1000) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('개수는 0보다 큰 숫자로 적어 주세요.')));
+      return;
+    }
+    try {
+      final batch = FirebaseFirestore.instance.batch();
+      final next = <String, List<Map<String, dynamic>>>{};
+      for (final m in menus.where((m) => picked.contains(m.id))) {
+        final list = [...(m.stockUse ?? const <Map<String, dynamic>>[]), {'item': itemId, 'qty': q}];
+        next[m.id] = list;
+        batch.update(StoreScope.col('menus').doc(m.id), {'stockUse': list});
+      }
+      await batch.commit();
+      if (!mounted) return;
+      setState(() {
+        for (final m in menus) {
+          if (next.containsKey(m.id)) m.stockUse = next[m.id];
+        }
+      });
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('메뉴 ${next.length}개에 연결했어요.')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('연결하지 못했어요: $e')));
+    }
+  }
+
+  // ── 메뉴 하나 연결 고치기 (재고·개수·옵션 조건, 다른 메뉴 복사, 재고 안 씀) ──
+  Future<void> _edit(_Menu m) async {
+    final active = widget.items.where((e) => e.active || (m.stockUse ?? const []).any((u) => u['item'] == e.id)).toList(); // 숨긴 재고라도 이미 연결된 건 보이게
+    // 화면에 보이는 값 = 저장되는 값: 지운 재고는 빈칸, 지금 메뉴에 없는 옵션 조건은 '항상'으로 바꿔서 시작
+    //   (목록 표시·서버와 같은 기준: 앞뒤 띄어쓰기 무시, 그룹이 비어 있으면 이름만 비교)
+    String whenOf(Map<String, dynamic> u) {
+      final w = u['when'];
+      if (w is! Map) return '';
+      final name = '${w['name'] ?? ''}'.trim();
+      final group = '${w['group'] ?? ''}'.trim();
+      if (name.isEmpty) return '';
+      for (final c in m.choices) {
+        if (c.name.trim() == name && (group.isEmpty || c.group.trim() == group)) return '${c.group}|${c.name}';
+      }
+      return '';
+    }
+    final rows = <({String item, TextEditingController qty, String when})>[
+      for (final u in (m.stockUse ?? const <Map<String, dynamic>>[]))
+        (
+          item: active.any((e) => e.id == '${u['item'] ?? ''}') ? '${u['item'] ?? ''}' : '',
+          qty: TextEditingController(text: stockNum(u['qty'] is num ? u['qty'] as num : 1)),
+          when: whenOf(u),
+        ),
+    ];
+    if (rows.isEmpty) {
+      final g = _guess(m);
+      if (g != null) rows.add((item: g.id, qty: TextEditingController(text: '1'), when: ''));
+    }
+    final others = (_menus ?? const <_Menu>[]).where((o) => o.id != m.id && (o.stockUse ?? const []).isNotEmpty).toList();
+    String? error;
+    var gen = 0; // 줄을 빼거나 복사하면 올림 → 드롭다운을 새로 그림
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
+        return AlertDialog(
+          title: Text('${m.name} — 재고 연결'),
+          content: SizedBox(
+            width: 640,
+            child: SingleChildScrollView(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+                const Text('이 메뉴를 1개 팔 때 뺄 재고예요. 옵션 조건을 고르면 손님이 그 선택지를 골랐을 때만 빼요(예: 샷 추가 → 원두).',
+                    style: TextStyle(color: Colors.black54, height: 1.4)),
+                const SizedBox(height: 12),
+                for (var i = 0; i < rows.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Row(children: [
+                      Expanded(
+                        flex: 5,
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey('item-$i-${rows[i].item}-${rows.length}-$gen'),
+                          initialValue: active.any((e) => e.id == rows[i].item) ? rows[i].item : null,
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: '재고', border: OutlineInputBorder(), isDense: true),
+                          items: [for (final it in active) DropdownMenuItem(value: it.id, child: Text('${it.name} (${it.unit})', overflow: TextOverflow.ellipsis))],
+                          onChanged: (v) => setD(() => rows[i] = (item: v ?? '', qty: rows[i].qty, when: rows[i].when)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        width: 80,
+                        child: TextField(
+                          controller: rows[i].qty,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: const InputDecoration(labelText: '개수', border: OutlineInputBorder(), isDense: true),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 4,
+                        child: DropdownButtonFormField<String>(
+                          key: ValueKey('when-$i-${rows[i].when}-${rows.length}-$gen'),
+                          initialValue: rows[i].when == '' || m.choices.any((c) => '${c.group}|${c.name}' == rows[i].when) ? rows[i].when : '',
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: '조건', border: OutlineInputBorder(), isDense: true),
+                          items: [
+                            const DropdownMenuItem(value: '', child: Text('항상')),
+                            for (final c in m.choices)
+                              DropdownMenuItem(value: '${c.group}|${c.name}', child: Text('${c.name}일 때', overflow: TextOverflow.ellipsis)),
+                          ],
+                          onChanged: (v) => setD(() => rows[i] = (item: rows[i].item, qty: rows[i].qty, when: v ?? '')),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '빼기',
+                        icon: const Icon(Icons.close),
+                        onPressed: () => setD(() {
+                          final gone = rows.removeAt(i);
+                          WidgetsBinding.instance.addPostFrameCallback((_) => gone.qty.dispose());
+                          gen++;
+                        }),
+                      ),
+                    ]),
+                  ),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.add),
+                    label: const Text('재고 더하기'),
+                    onPressed: active.isEmpty ? null : () => setD(() => rows.add((item: active.first.id, qty: TextEditingController(text: '1'), when: ''))),
+                  ),
+                  if (others.isNotEmpty)
+                    PopupMenuButton<_Menu>(
+                      tooltip: '다른 메뉴 연결 복사',
+                      onSelected: (o) => setD(() {
+                        gen++;
+                        final gone = [for (final r in rows) r.qty];
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          for (final c in gone) {
+                            c.dispose();
+                          }
+                        });
+                        rows
+                          ..clear()
+                          ..addAll([
+                            for (final u in o.stockUse!)
+                              (
+                                item: active.any((e) => e.id == '${u['item'] ?? ''}') ? '${u['item'] ?? ''}' : '',
+                                qty: TextEditingController(text: stockNum(u['qty'] is num ? u['qty'] as num : 1)),
+                                when: '',
+                              ),
+                          ]);
+                      }),
+                      itemBuilder: (_) => [for (final o in others) PopupMenuItem(value: o, child: Text('${o.name}  (${o.stockUse!.map(_useText).join(', ')})'))],
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.copy, size: 18), SizedBox(width: 6), Text('다른 메뉴 연결 복사')]),
+                      ),
+                    ),
+                ]),
+                if (error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(error!, style: const TextStyle(color: Colors.red)),
+                ],
+              ]),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, 'none'), child: const Text('재고 안 씀')),
+            if (m.stockUse != null) TextButton(onPressed: () => Navigator.pop(ctx, 'reset'), child: const Text('연결 지우기')),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
+            FilledButton(
+              onPressed: () {
+                for (final r in rows) {
+                  final q = num.tryParse(r.qty.text.trim());
+                  if (r.item.isEmpty || !active.any((e) => e.id == r.item) || q == null || q <= 0 || q > 1000) {
+                    setD(() => error = '재고를 고르고 개수는 0보다 큰 숫자로 적어 주세요.');
+                    return;
+                  }
+                }
+                Navigator.pop(ctx, 'save');
+              },
+              child: const Text('저장'),
+            ),
+          ],
+        );
+      }),
+    );
+    final uses = <Map<String, dynamic>>[
+      for (final r in rows)
+        {
+          'item': r.item,
+          'qty': num.tryParse(r.qty.text.trim()) ?? 1,
+          if (r.when.contains('|') && r.when.split('|').last.isNotEmpty)
+            'when': {'group': r.when.substring(0, r.when.indexOf('|')), 'name': r.when.substring(r.when.indexOf('|') + 1)},
+        },
+    ];
+    for (final r in rows) {
+      r.qty.dispose();
+    }
+    if (result == null || !mounted) return;
+    try {
+      if (result == 'none') {
+        await _saveMenu(m, const []);
+      } else if (result == 'reset') {
+        await _saveMenu(m, null);
+      } else if (result == 'save') {
+        await _saveMenu(m, uses.isEmpty ? null : uses);
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('저장하지 못했어요: $e')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final menus = _menus;
+    if (_error != null) return Center(child: Text(_error!, style: const TextStyle(color: Colors.red)));
+    if (menus == null) return const Center(child: CircularProgressIndicator());
+    final todo = menus.where((m) => m.stockUse == null).length;
+    final linked = menus.where((m) => (m.stockUse ?? const []).isNotEmpty).length;
+    final none = menus.where((m) => m.stockUse != null && m.stockUse!.isEmpty).length;
+    final shown = menus.where((m) => switch (_filter) {
+          'todo' => m.stockUse == null,
+          'linked' => (m.stockUse ?? const []).isNotEmpty,
+          'none' => m.stockUse != null && m.stockUse!.isEmpty,
+          _ => true,
+        });
+    return ListView(children: [
+      AdminPanel(
+        margin: EdgeInsets.zero,
+        child: StreamBuilder<bool>(
+          stream: _deductOn,
+          builder: (context, snap) => SwitchListTile(
+            value: snap.data ?? false,
+            onChanged: (_switchBusy || !snap.hasData) ? null : _setDeduct,
+            title: const Text('패드 주문이 들어오면 연결된 재고를 자동으로 빼기', style: TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: const Text(
+              '손님 패드 주문만 빼요(포스에 직접 넣은 주문은 재고 앱에서 직접 고쳐 주세요). 지금 수량을 모르는 재고는 안 빼요 — 재고 조사를 한 번 해 주세요. '
+              '잘못 들어온 주문은 아래 \'최근 주문 차감\'이나 사장님 재고 앱 입출고 기록에서 되돌려요.',
+              style: TextStyle(height: 1.4),
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        for (final f in [('todo', '아직 연결 안 함 $todo'), ('linked', '연결됨 $linked'), ('none', '재고 안 씀 $none'), ('all', '전체 ${menus.length}')])
+          ChoiceChip(label: Text(f.$2), selected: _filter == f.$1, onSelected: (_) => setState(() => _filter = f.$1)),
+        const SizedBox(width: 8),
+        OutlinedButton.icon(icon: const Icon(Icons.auto_fix_high), label: const Text('추천대로 연결'), onPressed: todo == 0 ? null : _suggestAll),
+        OutlinedButton.icon(icon: const Icon(Icons.link), label: const Text('재고로 연결'), onPressed: _linkByItem),
+      ]),
+      const SizedBox(height: 12),
+      AdminPanel(
+        margin: EdgeInsets.zero,
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (shown.isEmpty)
+            const Padding(padding: EdgeInsets.all(20), child: Text('해당하는 메뉴가 없어요.', style: TextStyle(color: Colors.black54))),
+          for (final m in shown)
+            ListTile(
+              title: Text(m.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                m.stockUse == null
+                    ? '${m.category} · 아직 연결 안 함'
+                    : m.stockUse!.isEmpty
+                        ? '${m.category} · 재고 안 씀'
+                        : '${m.category} · ${m.stockUse!.map((u) => _useText(u, m)).join(', ')}',
+              ),
+              trailing: TextButton.icon(icon: const Icon(Icons.edit_outlined, size: 18), label: Text(m.stockUse == null ? '연결' : '고치기'), onPressed: () => _edit(m)),
+            ),
+        ]),
+      ),
+      const SizedBox(height: 20),
+      const Text('최근 주문 차감', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kAdminAccent)),
+      const SizedBox(height: 8),
+      StreamBuilder<List<StockLog>>(
+        stream: _logs,
+        builder: (context, snap) {
+          final list = (snap.data ?? const <StockLog>[]).where((l) => l.source == 'order').toList();
+          if (list.isEmpty) {
+            return const Text('아직 없어요. (최근 입출고 기록 30개 안에서 보여 줘요)', style: TextStyle(color: Colors.black54));
+          }
+          return AdminPanel(
+            margin: EdgeInsets.zero,
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(children: [
+              for (final l in list)
+                ListTile(
+                  dense: true,
+                  title: Text(l.reason == 'undo' ? l.note : (l.note.isEmpty ? '주문' : l.note)),
+                  subtitle: Text([
+                    if (l.at != null) '${l.at!.month}/${l.at!.day} ${l.at!.hour.toString().padLeft(2, '0')}:${l.at!.minute.toString().padLeft(2, '0')}',
+                    l.changes.map((c) => '${c.name} ${stockNum(c.after - (c.before ?? 0))}').join(', '),
+                  ].join(' · ')),
+                  trailing: l.reason == 'order' ? StockOrderUndoButton(key: ValueKey(l.id), log: l) : const AdminBadge('되돌림', color: Colors.black45),
+                ),
+            ]),
+          );
+        },
+      ),
+      const SizedBox(height: 24),
+    ]);
+  }
+}

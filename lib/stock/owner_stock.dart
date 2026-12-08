@@ -5,6 +5,7 @@ import 'package:boardpad/services/stock_live_service.dart';
 import 'package:boardpad/services/stock_service.dart';
 import 'package:boardpad/services/task_service.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
+import 'package:boardpad/widgets/stock_order_undo.dart';
 import 'package:boardpad/widgets/stock_pad.dart';
 
 /// 259차: 사장님 재고 앱(master로 로그인)에만 보이는 것
@@ -624,6 +625,8 @@ class _OwnerLogsScreenState extends State<OwnerLogsScreen> {
             ),
           if (l.changes.length > 8) Text('외 ${l.changes.length - 8}개', style: const TextStyle(color: Colors.black45)),
           if (l.note.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 4), child: Text(l.note, style: const TextStyle(color: Colors.black54))),
+          // 292차: 패드 주문 자동 차감 → [이 주문 되돌리기]
+          if (l.source == 'order' && l.reason == 'order') Align(alignment: Alignment.centerRight, child: StockOrderUndoButton(key: ValueKey(l.id), log: l)),
         ]),
       ),
     );

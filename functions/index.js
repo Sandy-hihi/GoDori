@@ -9,6 +9,7 @@
 //   ANTHROPIC_API_KEY   : Claude API 키. 비어 있으면 AI 없이 규칙으로만 추천한다.
 const { onRequest } = require('firebase-functions/https');
 const { onSchedule } = require('firebase-functions/scheduler');
+const { onDocumentWritten } = require('firebase-functions/firestore');
 const { defineSecret } = require('firebase-functions/params');
 
 const BGG_APP_TOKEN = defineSecret('BGG_APP_TOKEN');
@@ -117,6 +118,13 @@ function getHandle() {
     httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
   });
   const storesData = createFirestoreStores(db);
+  // 239·292차: 재고 지금 수량·부족 신고 + 패드 주문 자동 차감(주문 라우트도 같이 씀)
+  const stockLiveRoutes = createStockLiveRoutes({
+    data: createFirestoreStockLive(db),
+    notify: (storeId, msg) => ownerPushRoutes.notifyOwner(storeId, msg),
+    features: async (s) => ((await storesData.getAccount(s)) || {}).features || null,
+    httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
+  });
   const url = (BGG_APPS_SCRIPT_URL.value() || '').trim();
   const secret = (BGG_RELAY_SECRET.value() || '').trim();
 
@@ -184,11 +192,7 @@ function getHandle() {
     // 사장님 휴대폰 알림 + 주차 답하기 (233차): 매장용 패드 답 → 사장님으로 로그인한 폰 앱에만 FCM 알림
     ownerPush: ownerPushRoutes,
     // 재고 지금 수량·부족 신고 (239차): 적정 재고 아래로 떨어지면·직접 신고하면 사장님 폰 알림(ownerPushRoutes.notifyOwner)
-    stockLive: createStockLiveRoutes({
-      data: createFirestoreStockLive(db),
-      notify: (storeId, msg) => ownerPushRoutes.notifyOwner(storeId, msg),
-      httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
-    }),
+    stockLive: stockLiveRoutes,
     // 인기 보드게임 순위 (197차): 관리자 웹 [지금 다시 계산] — 평소엔 아래 popularRanks가 매시간
     popular: createPopularRoutes({
       data: createFirestorePopular(db),
@@ -199,6 +203,8 @@ function getHandle() {
       data: createFirestoreOrders(db),
       // 204차: 주문을 만든 바로 뒤 서버가 포스로 보냄(토스 연동 매장만 — 아니면 TOSS_OFF로 조용히 넘어감)
       afterCreate: (user, orderId) => tossRoutes.sendOrder(user, orderId),
+      // 292차: 주문을 만든 뒤 연결된 재고 자동 차감(매장이 켠 경우만 — src/stock-live.js)
+      onCreated: (storeId, orderId, doc, menus) => stockLiveRoutes.deductOrder(storeId, orderId, doc, menus),
       httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
     }),
     // 월 정액권 앱 게임 맞추기 (149차): 관리자 웹 버튼 /api/p6/sync + 정액권 앱 신호 /api/p6/hook
@@ -561,6 +567,37 @@ const dailyPicksFunction = AI_ENABLED && onSchedule(
   }
 );
 
+// 292차: 게임 문서가 바뀌면 syncAt(서버 시각)을 찍고, 지우면 settings/gameDeletes에 적음 → 패드가 바뀐 게임만 받음 (src/game-sync.js)
+//   관리자 웹·정액권 동기화·BGG·룰 영상 등 게임을 고치는 곳이 어디든 빠짐없이. 게임 1개 바뀔 때 = 함수 2번(찍기 + 찍은 것 무시) + 쓰기 1번,
+//   지울 땐 함수 1번 + 읽기 1(매장 문서) + 쓰기 1. (관리자 '게임 관리' 화면이 열려 있으면 그 리스너도 찍을 때마다 +1 읽기)
+//   ★Firestore 트리거는 데이터베이스와 같은 지역이어야 함(데이터베이스가 서울 asia-northeast3라고 봄 — 배포 때 지역 오류가 나면 확인)
+exports.gameSyncStamp = onDocumentWritten(
+  { region: REGION, document: 'stores/{storeId}/games/{gameId}', memory: '256MiB', maxInstances: 3, retry: false },
+  async (event) => {
+    const { syncAction } = require('./src/game-sync');
+    const { FieldValue, Timestamp } = require('firebase-admin/firestore');
+    const before = event.data && event.data.before && event.data.before.exists ? event.data.before.data() : null;
+    const after = event.data && event.data.after && event.data.after.exists ? event.data.after.data() : null;
+    const action = syncAction(before, after);
+    if (!action) return;
+    const db = getDb();
+    const { storeId, gameId } = event.params;
+    if (action === 'stamp') {
+      await db.collection('stores').doc(storeId).collection('games').doc(gameId)
+        .update({ syncAt: FieldValue.serverTimestamp() })
+        .catch((e) => { if (!(e && e.code === 5)) throw e; }); // 그새 지워짐(NOT_FOUND)이면 그만
+      return;
+    }
+    // 지운 게임: 실제로 지운 시각(event.time)으로 적음 — 트리거는 순서가 보장 안 돼서, 다시 만든 게임의 syncAt보다 늦게 적히지 않게.
+    //   트랜잭션 없이 한 칸만 합침(매장 통째로 지울 때 수백 개가 몰려도 안 부딪힘). 매장 문서가 없으면(통째로 지우는 중) 안 씀
+    const storeRef = db.collection('stores').doc(storeId);
+    if (!(await storeRef.get()).exists) return;
+    const at = Timestamp.fromDate(new Date(event.time || Date.now()));
+    await storeRef.collection('settings').doc('gameDeletes')
+      .set({ ids: { [gameId]: at }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  }
+);
+
 // 197차: 인기 보드게임 순위 — 매시간 운영 중인 매장마다 최근 30일 상세 열람·검색·룰 영상 재생으로 계산
 //   → stores/{매장}/settings/popularGames (src/popular.js). 매장 하나에 읽기 약 100번 × 하루 24번
 exports.popularRanks = onSchedule(
@@ -576,7 +613,7 @@ exports.popularRanks = onSchedule(
     const { createFirestoreStores } = require('./src/stores');
     const db = getDb();
     const r = await refreshAllStores({ data: createFirestorePopular(db), stores: createFirestoreStores(db), nowMs: Date.now() });
-    console.log(`[인기 순위] 매장 ${r.ok}/${r.stores}`);
+    console.log(`[인기 순위] 매장 ${r.ok}/${r.stores} (영업 시간 밖 쉼 ${r.skipped})`);
   }
 );
 

@@ -395,6 +395,27 @@ service cloud.firestore {
                      && request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasOnly(['phoneNumber', 'updatedAt'])
                      && request.resource.data.phoneNumber is string
                      && request.resource.data.phoneNumber.matches('^[0-9+() -]{0,20}$');
+        // 292차 영업 시간 (관리자 웹 '매장 설정 > 영업 시간'): hours·updatedAt만 바꿈. 지우기 = 빈 값 {}
+        //   hours = { open:'HH:MM', close:'HH:MM', lastOrder:'HH:MM'|'', closedDays:[1~7] } — 서버(인기 순위·포스 플러그인)도 읽음
+        allow write: if isAdmin()
+                     && docId == 'storeInfo'
+                     && request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasOnly(['hours', 'updatedAt'])
+                     && (!('hours' in request.resource.data) || (
+                          request.resource.data.hours is map
+                          && request.resource.data.hours.keys().hasOnly(['open', 'close', 'lastOrder', 'closedDays'])
+                          && (request.resource.data.hours.size() == 0 || (
+                          request.resource.data.hours.open is string && request.resource.data.hours.open.matches('^[0-9]{2}:[0-9]{2}$')
+                          && request.resource.data.hours.close is string && request.resource.data.hours.close.matches('^[0-9]{2}:[0-9]{2}$')
+                          && (!('lastOrder' in request.resource.data.hours) || (request.resource.data.hours.lastOrder is string && request.resource.data.hours.lastOrder.matches('^([0-9]{2}:[0-9]{2})?$')))
+                          && (!('closedDays' in request.resource.data.hours) || (request.resource.data.hours.closedDays is list && request.resource.data.hours.closedDays.size() <= 7))
+                          ))
+                        ));
+        // 292차 패드 주문 → 재고 자동 차감 스위치 (관리자 웹 '재고관리 > 메뉴 연결'): 재고관리를 쓰는 매장만
+        allow write: if isAdmin()
+                     && docId == 'stockConfig'
+                     && stockOn()
+                     && request.resource.data.keys().hasOnly(['orderDeduct', 'updatedAt'])
+                     && request.resource.data.orderDeduct is bool;
         // 270차 주차 칸 수 (관리자 웹 '매장 설정' — 주차 관리를 허용받은 매장만 카드가 보임): 0(안 정함) ~ 50
         allow write: if isAdmin()
                      && docId == 'parking'

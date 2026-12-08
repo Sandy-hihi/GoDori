@@ -83,11 +83,12 @@ class _AdminSuggestionScreenState extends State<AdminSuggestionScreen> {
       onTap: _sending ? null : () => setState(() => _category = key),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        height: 66, // 293차: 세 칸 높이를 똑같이
+        padding: const EdgeInsets.symmetric(horizontal: 14),
         decoration: BoxDecoration(
           color: on ? color.withValues(alpha: 0.08) : Colors.white,
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: on ? color : kAdminBorder, width: on ? 2 : 1),
+          border: Border.all(color: on ? color : kAdminBorder, width: 1.5), // 293차: 고른 칸만 커 보이지 않게 두께 같게
         ),
         child: Row(children: [
           Container(
@@ -99,7 +100,10 @@ class _AdminSuggestionScreenState extends State<AdminSuggestionScreen> {
           const SizedBox(width: 10),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(name, style: TextStyle(fontWeight: FontWeight.w800, color: on ? color : kAdminAccent)),
+              Text(name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontWeight: FontWeight.w800, color: on ? color : kAdminAccent)),
               Text(desc, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: kAdminMuted)),
             ]),
           ),
@@ -109,17 +113,17 @@ class _AdminSuggestionScreenState extends State<AdminSuggestionScreen> {
     );
   }
 
-  Widget _composeCard() {
+  /// [kindsInRow] 종류 세 칸을 한 줄로 (293차: LayoutBuilder 대신 화면 폭으로 정함 — 넓은 화면은 IntrinsicHeight로 두 카드 높이를 맞춰서)
+  Widget _composeCard({required bool kindsInRow}) {
     final kinds = Suggestion.categoryNames.entries.toList();
     return AdminPanel(
       icon: Icons.edit_note_rounded,
       title: '건의 보내기',
       subtitle: '고도리 운영자에게 바로 가요. 답장은 오른쪽(좁은 화면은 아래) \'보낸 건의\'에 보여요.',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        LayoutBuilder(builder: (context, c) {
-          final row = c.maxWidth >= 560;
+        Builder(builder: (context) {
           final cards = [for (final e in kinds) _kindCard(e.key, e.value)];
-          if (!row) {
+          if (!kindsInRow) {
             return Column(children: [
               for (final w in cards) Padding(padding: const EdgeInsets.only(bottom: 8), child: w),
             ]);
@@ -174,15 +178,17 @@ class _AdminSuggestionScreenState extends State<AdminSuggestionScreen> {
 
   // ───────────── 보낸 건의 ─────────────
 
-  Widget _stats(List<Suggestion> items) {
+  /// 293차: 읽는 중에도 자리를 잡아 둠(나중에 나타나며 화면이 밀리지 않게) — [loading]이면 '…'
+  Widget _stats(List<Suggestion> items, {bool loading = false}) {
     final reply = items.where((s) => s.reply.isNotEmpty).length;
     final done = items.where((s) => s.status == 'done').length;
     final open = items.where((s) => s.status != 'done').length;
+    String n(int v) => loading ? '…' : '$v건';
     return AdminStatRow(stats: [
-      AdminStat(icon: Icons.outbox_rounded, label: '보낸 건의', value: '${items.length}건'),
-      AdminStat(icon: Icons.mark_chat_read_outlined, label: '답장 옴', value: '$reply건', color: kAdminInfo),
-      AdminStat(icon: Icons.hourglass_top_rounded, label: '처리 중', value: '$open건', color: kAdminWarn),
-      AdminStat(icon: Icons.check_circle_rounded, label: '반영·완료', value: '$done건', color: kAdminOk),
+      AdminStat(icon: Icons.outbox_rounded, label: '보낸 건의', value: n(items.length)),
+      AdminStat(icon: Icons.mark_chat_read_outlined, label: '답장 옴', value: n(reply), color: kAdminInfo),
+      AdminStat(icon: Icons.hourglass_top_rounded, label: '처리 중', value: n(open), color: kAdminWarn),
+      AdminStat(icon: Icons.check_circle_rounded, label: '반영·완료', value: n(done), color: kAdminOk),
     ]);
   }
 
@@ -341,15 +347,21 @@ class _AdminSuggestionScreenState extends State<AdminSuggestionScreen> {
                         subtitle: '고도리에 바라는 기능이나 불편한 점을 운영자에게 보내 주세요. 답장은 이 화면에 보여요.',
                       ),
                       const SizedBox(height: 22),
-                      if (!loading && !snap.hasError) _stats(items),
+                      if (!snap.hasError) _stats(items, loading: loading),
+                      // 293차: 넓은 화면은 두 카드 높이를 같게(IntrinsicHeight + stretch — 안에 LayoutBuilder 없음)
                       if (wide)
-                        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Expanded(flex: 5, child: _composeCard()),
-                          const SizedBox(width: 16),
-                          Expanded(flex: 6, child: list),
-                        ])
+                        IntrinsicHeight(
+                          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                            Expanded(
+                              flex: 5,
+                              child: _composeCard(kindsInRow: (box.maxWidth - 16) * 5 / 11 - 46 >= 560),
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(flex: 6, child: list),
+                          ]),
+                        )
                       else ...[
-                        _composeCard(),
+                        _composeCard(kindsInRow: box.maxWidth - 46 >= 560),
                         list,
                       ],
                     ]);

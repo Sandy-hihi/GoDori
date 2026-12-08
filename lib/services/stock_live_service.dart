@@ -24,7 +24,10 @@ class StockLiveException implements Exception {
 
 /// 239차: 조정 사유 (토스 재고관리 '조정 사유'처럼) — 서버 functions/src/stock-live.js REASONS와 같게
 class StockReason {
-  static const names = {'in': '입고', 'use': '사용', 'waste': '폐기', 'count': '재고 조사', 'fix': '수량 수정', 'task': '업무', 'etc': '기타'};
+  static const names = {
+    'in': '입고', 'use': '사용', 'waste': '폐기', 'count': '재고 조사', 'fix': '수량 수정', 'task': '업무', 'etc': '기타',
+    'order': '주문', 'undo': '주문 되돌림', // 292차: 패드 주문 자동 차감 (서버만 씀)
+  };
 
   /// [수량 조정] 창에서 고르는 것 (재고 조사·업무는 저절로)
   static const manual = ['in', 'use', 'waste', 'fix', 'etc'];
@@ -86,10 +89,17 @@ class StockLog {
   final String note;
   final DateTime? at;
   final List<StockLogChange> changes;
-  const StockLog(this.id, this.source, this.by, this.note, this.at, this.changes, {this.reason = ''});
+  final String orderId; // 292차: 패드 주문 자동 차감이면 그 주문
+  final DateTime? undoneAt; // 292차: 되돌린 때
+  final String undoOf; // 292차: 되돌림 기록이면 원래 기록 ID
+  const StockLog(this.id, this.source, this.by, this.note, this.at, this.changes,
+      {this.reason = '', this.orderId = '', this.undoneAt, this.undoOf = ''});
 
-  static const sourceNames = {'pad': '매장 패드', 'phone': '휴대폰', 'web': '관리자 웹', 'task': '업무', 'count': '재고 조사'};
+  static const sourceNames = {'pad': '매장 패드', 'phone': '휴대폰', 'web': '관리자 웹', 'task': '업무', 'count': '재고 조사', 'order': '패드 주문'};
   String get sourceName => sourceNames[source] ?? source;
+
+  /// 292차: [이 주문 되돌리기]를 보여 줄 기록 (주문 차감이고 아직 안 되돌림)
+  bool get canUndoOrder => source == 'order' && reason == 'order' && undoneAt == null;
 
   factory StockLog.fromMap(String id, Map<String, dynamic> d) => StockLog(
         id,
@@ -111,6 +121,9 @@ class StockLog {
               ),
         ],
         reason: '${d['reason'] ?? ''}',
+        orderId: '${d['orderId'] ?? ''}',
+        undoneAt: d['undoneAt'] is Timestamp ? (d['undoneAt'] as Timestamp).toDate() : null,
+        undoOf: '${d['undoOf'] ?? ''}',
       );
 }
 
@@ -243,6 +256,11 @@ class StockLiveService {
       if (countId != null) 'countId': countId,
     });
     return (j['alerted'] as num?)?.toInt() ?? 0;
+  }
+
+  /// 292차: 패드 주문 자동 차감 되돌리기 (관리자 웹·매장 패드·사장님) — 뺀 만큼 다시 더함, 한 번만
+  static Future<void> undoOrder(String logId) async {
+    await _post('/api/stock/undo-order', {'logId': logId});
   }
 
   /// 재고 부족 신고 (사장님 폰 알림) → 알림 보낸 기기 수
