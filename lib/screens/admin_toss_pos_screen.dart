@@ -75,7 +75,10 @@ typedef _Suggestion = ({String value, TossCatalogItem item, String? note});
 ///   ④ 세트 구성품(103차): 포스 세트 상품 → 구성품. 포스 플러그인이 세트가 든 포스 주문에 구성품을 0원 줄로 덧붙여
 ///      토스가 구성품 재고를 줄이게 함(토스는 세트 상품 재고만 줄이고, 토스 API로는 재고를 직접 못 바꿈)
 class AdminTossPosScreen extends StatefulWidget {
-  const AdminTossPosScreen({super.key});
+  /// 317차: 매장 설정의 점검 카드에서 문제를 눌러 들어오면 그 메뉴(또는 세트 칸)로 바로 이동
+  final String? jumpKind; // 'menu' · 'opt' · 'set'
+  final String? jumpMenuId;
+  const AdminTossPosScreen({super.key, this.jumpKind, this.jumpMenuId});
 
   @override
   State<AdminTossPosScreen> createState() => _AdminTossPosScreenState();
@@ -116,6 +119,11 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
   final _queryCtrl = TextEditingController();
   final Set<String> _collapsed = {};
   final Set<String> _touched = {}; // 이번에 바꾼 메뉴는 칩과 상관없이 계속 보여 줌(골랐다고 바로 사라지지 않게)
+  // 317차: 점검 카드에서 문제를 누르면 그 메뉴 줄·세트 칸으로 스크롤 (+ 잠깐 주황 표시)
+  final Map<String, GlobalKey> _rowKeys = {};
+  final GlobalKey _setCardKey = GlobalKey();
+  String? _flashId;
+  int _healthTick = 0; // 317차: 저장·맞추기 뒤 점검 카드 다시 점검
 
   @override
   void dispose() {
@@ -126,7 +134,36 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
   @override
   void initState() {
     super.initState();
-    _load();
+    _load().then((_) {
+      if (mounted && widget.jumpKind != null) _jumpTo(widget.jumpKind!, widget.jumpMenuId ?? '');
+    });
+  }
+
+  /// 점검 카드의 문제 → 고칠 곳으로 이동. 메뉴 문제는 필터·검색·접힘 때문에 줄이 안 보일 수 있어 먼저 풀어 줌
+  void _jumpTo(String kind, String menuId) {
+    if (_loading) return;
+    GlobalKey? target;
+    if (kind == 'set') {
+      target = _setCardKey;
+    } else {
+      final m = _menus.where((x) => x.id == menuId).firstOrNull;
+      if (m == null) return;
+      setState(() {
+        _filter = 'all';
+        _query = '';
+        _queryCtrl.clear();
+        _collapsed.remove(m.category);
+        _flashId = menuId;
+      });
+      target = _rowKeys.putIfAbsent(menuId, () => GlobalKey());
+      Future.delayed(const Duration(milliseconds: 2800), () {
+        if (mounted && _flashId == menuId) setState(() => _flashId = null);
+      });
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = target?.currentContext;
+      if (ctx != null) Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 450), curve: Curves.easeInOut, alignment: 0.15);
+    });
   }
 
   Future<void> _load() async {
@@ -321,6 +358,7 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
       setState(() {
         if (opts != null) _optSaved = {for (final l in opts) l.key: l};
         _optEdit = {};
+        _healthTick++;
       });
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('메뉴 연결을 저장했어요. 다음 주문부터 반영돼요.')));
     } on TossPosException catch (e) {
@@ -437,51 +475,80 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
           onSelected: _savingSets ? null : (_) => tap(),
         );
 
+    // 317차: 조건을 눈에 띄는 상자로 — "손님이 이 세트에서 ○○을 고르면 → 위 구성품이 빠져요" 문장으로 보여 줌
+    final picked = <String>[
+      for (final o in groups)
+        if (known[o.id]!.contains(cur[o.id])) "${o.title} '${o.choices.firstWhere((c) => c.id == cur[o.id]).title}'",
+    ];
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Padding(
-        padding: const EdgeInsets.only(top: 4, bottom: 2),
-        child: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          const Text('조건', style: TextStyle(fontSize: 13, color: Colors.black54)),
-          mode('항상', !only, () {
-            setState(() => _whenOpen.remove(key));
-            if (cur.isNotEmpty) _putPart(setId, i, part.copyWith(when: ''));
-          }),
-          mode('옵션을 골랐을 때만', only, () => setState(() => _whenOpen.add(key))),
+      Container(
+        margin: const EdgeInsets.only(top: 6, bottom: 2),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF7F7F7),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFFE4E4E4)),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            const Text('언제 빠져요?', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            const SizedBox(width: 4),
+            mode('항상', !only, () {
+              setState(() => _whenOpen.remove(key));
+              if (cur.isNotEmpty) _putPart(setId, i, part.copyWith(when: ''));
+            }),
+            mode('옵션을 골랐을 때만', only, () => setState(() => _whenOpen.add(key))),
+          ]),
+          const SizedBox(height: 6),
+          if (!only)
+            const Text('이 세트를 팔면 언제나 위 구성품이 빠져요', style: TextStyle(fontSize: 13, height: 1.4))
+          else if (cur.isEmpty || picked.isEmpty)
+            Text('아래에서 옵션을 하나 이상 고르세요. 안 고르면 \'항상\'으로 저장돼요', style: TextStyle(fontSize: 13, height: 1.4, color: Colors.orange.shade800))
+          else
+            Text.rich(
+              TextSpan(style: const TextStyle(fontSize: 13, height: 1.4), children: [
+                const TextSpan(text: '손님이 '),
+                for (var n = 0; n < picked.length; n++) ...[
+                  if (n > 0) const TextSpan(text: ', '),
+                  TextSpan(text: picked[n], style: const TextStyle(fontWeight: FontWeight.w600)),
+                ],
+                TextSpan(text: cur.length > 1 ? '을(를) 모두 고르면 위 구성품이 빠져요' : '을(를) 고르면 위 구성품이 빠져요'),
+              ]),
+            ),
+          if (only && cur.length > 1)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text('※ 조건 2개 이상은 포스 플러그인 0.4.12를 올린 뒤부터 모두 만족해야 빠져요 (그 전에는 첫 조건만 봐요).', style: TextStyle(fontSize: 12, color: Colors.orange)),
+            ),
+          if (stale)
+            Row(children: [
+              const Expanded(child: Text('고른 옵션이 포스에 없어요 — 다시 골라 주세요', style: TextStyle(fontSize: 13, color: _red))),
+              TextButton(onPressed: _savingSets ? null : () => _putPart(setId, i, part.copyWith(when: '')), child: const Text('조건 지우기')),
+            ]),
+          if (only && groups.isEmpty && !stale)
+            const Text('이 세트 상품에는 포스 옵션이 없어서 조건을 걸 수 없어요 — \'항상\'만 돼요', style: TextStyle(fontSize: 13, color: Colors.black45)),
+          if (only && groups.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            const Text('손님이 세트에서 고르는 옵션', style: TextStyle(fontSize: 12, color: Colors.black54)),
+            for (final o in groups)
+              Row(children: [
+                SizedBox(width: 90, child: Text('${o.title}:', style: const TextStyle(fontSize: 13, color: Colors.black54), overflow: TextOverflow.ellipsis)),
+                Expanded(
+                  child: DropdownButton<String>(
+                    isExpanded: true,
+                    isDense: true,
+                    value: known[o.id]!.contains(cur[o.id]) ? cur[o.id] : '',
+                    items: [
+                      const DropdownMenuItem<String>(value: '', child: Text('상관없음', style: TextStyle(fontSize: 13, color: Colors.black45))),
+                      for (final c in o.choices.where((c) => c.id.isNotEmpty)) DropdownMenuItem<String>(value: c.id, child: Text(c.title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700))),
+                    ],
+                    onChanged: _savingSets ? null : (v) => set(o.id, v),
+                  ),
+                ),
+              ]),
+          ],
         ]),
       ),
-      Text(
-          !only
-              ? '세트를 팔면 언제나 빠져요 — 맛에 따라 빼려면 \'옵션을 골랐을 때만\'을 눌러 주세요'
-              : cur.isEmpty
-                  ? '아래에서 옵션을 하나 이상 골라 주세요 — 하나도 안 고르면 \'항상\'으로 저장돼요'
-                  : '아래를 ${cur.length > 1 ? '모두 ' : ''}골랐을 때만 빠져요',
-          style: TextStyle(fontSize: 13, color: only && cur.isEmpty ? Colors.orange : Colors.black54)),
-      if (only && cur.length > 1)
-        const Text('※ 조건 2개 이상은 포스 플러그인 0.4.12를 올린 뒤부터 모두 만족해야 빠져요 (그 전에는 첫 조건만 봐요).', style: TextStyle(fontSize: 12, color: Colors.orange)),
-      if (stale)
-        Row(children: [
-          const Expanded(child: Text('고른 옵션이 포스에 없어요 — 다시 골라 주세요', style: TextStyle(fontSize: 13, color: _red))),
-          TextButton(onPressed: _savingSets ? null : () => _putPart(setId, i, part.copyWith(when: '')), child: const Text('조건 지우기')),
-        ]),
-      if (only && groups.isEmpty && !stale)
-        const Text('이 세트 상품에는 포스 옵션이 없어서 조건을 걸 수 없어요 — \'항상\'만 돼요', style: TextStyle(fontSize: 13, color: Colors.black45)),
-      if (only)
-        for (final o in groups)
-        Row(children: [
-          SizedBox(width: 90, child: Text('${o.title}:', style: const TextStyle(fontSize: 13, color: Colors.black54), overflow: TextOverflow.ellipsis)),
-          Expanded(
-            child: DropdownButton<String>(
-              isExpanded: true,
-              isDense: true,
-              value: known[o.id]!.contains(cur[o.id]) ? cur[o.id] : '',
-              items: [
-                const DropdownMenuItem<String>(value: '', child: Text('상관없음', style: TextStyle(fontSize: 13, color: Colors.black45))),
-                for (final c in o.choices.where((c) => c.id.isNotEmpty)) DropdownMenuItem<String>(value: c.id, child: Text(c.title, style: const TextStyle(fontSize: 13))),
-              ],
-              onChanged: _savingSets ? null : (v) => set(o.id, v),
-            ),
-          ),
-        ]),
     ]);
   }
 
@@ -634,6 +701,10 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
 
   Widget _setCard() {
     final candidates = [for (final i in _catalog) if (!_sets.containsKey(i.id)) i];
+    return KeyedSubtree(key: _setCardKey, child: _setCardBody(candidates));
+  }
+
+  Widget _setCardBody(List<TossCatalogItem> candidates) {
     return _card(
       title: '세트 구성품 (재고 차감)  (${_sets.length})',
       subtitle: '토스 포스는 세트를 팔면 세트 상품 재고만 줄이고 구성품 재고는 그대로예요. '
@@ -1039,7 +1110,22 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
     });
   }
 
-  Widget _menuRow(_Menu m) {
+  Widget _menuRow(_Menu m) => KeyedSubtree(
+        key: _rowKeys.putIfAbsent(m.id, () => GlobalKey()),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 300),
+          color: _flashId == m.id ? const Color(0xFFFFE8CC) : Colors.transparent,
+          child: _menuRowBody(m),
+        ),
+      );
+
+  /// 317차: 연결 값의 기본값(옵션ID=선택ID) 중 포스 상품에 없는 옵션·선택의 옵션 ID들
+  Set<String> _staleFixed(TossCatalogItem item, TossMenuLink link) => {
+        for (final e in link.fixed.entries)
+          if (!item.options.any((o) => o.id == e.key && o.choices.any((c) => c.id == e.value))) e.key,
+      };
+
+  Widget _menuRowBody(_Menu m) {
     final cur = _current(m.id);
     final item = _item(cur);
     final link = TossMenuLink.parse(cur);
@@ -1087,6 +1173,22 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
               if (item != null && link != null)
                 for (final o in m.options) // 284차: 이름이 같아 자동으로 맞춰지는 옵션도 직접 바꿀 수 있게 전부 보여 줌
                   _optPicker(m, item, o),
+              // 317차: 포스에서 사라진 옵션·선택이 '골라 둔 기본값'에 남아 있으면 화면엔 안 보이지만 점검 경고가 계속 남음 → 여기서 정리
+              if (item != null && link != null && _staleFixed(item, link).isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    const Text('포스에서 사라진 옵션 기본값이 남아 있어요 (정리 후 저장)', style: TextStyle(color: _red, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                    OutlinedButton(
+                      onPressed: () => setState(() {
+                        final keep = {...link.fixed}..removeWhere((k, _) => _staleFixed(item, link).contains(k));
+                        _edit[m.id] = TossMenuLink(item.id, keep).encode();
+                        _touched.add(m.id);
+                      }),
+                      child: const Text('정리하기'),
+                    ),
+                  ]),
+                ),
               if (warn != null) Text(warn, style: const TextStyle(color: Colors.orange, fontSize: 12)),
             ]),
           ),
@@ -1534,7 +1636,7 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _statusCard(),
-                      if (ready) const TossHealthCard(), // 287차
+                      if (ready) TossHealthCard(onJump: _jumpTo, refresh: _healthTick), // 287차 · 317차 문제를 누르면 고칠 곳으로 이동
                       if (ready) _menuCard(),
                       if (ready) _etcCard(), // 113차
                       if (ready) _setCard(),
@@ -1550,16 +1652,22 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
 ///   문제가 없으면 아무것도 안 보임. 매장 설정(onOpen 있음)과 토스 POS 연동 화면(onOpen 없음) 위쪽에서 같이 씀
 class TossHealthCard extends StatefulWidget {
   final VoidCallback? onOpen;
-  const TossHealthCard({super.key, this.onOpen});
+  /// 317차: 문제 한 줄을 누르면 (종류 'menu'·'opt'·'set', 메뉴 ID) — 토스 POS 연동 화면이면 그 줄로 이동, 매장 설정이면 그 화면을 열면서 이동
+  final void Function(String kind, String menuId)? onJump;
+  /// 317차: 값이 바뀌면 다시 점검 (연결을 저장·맞춘 뒤 — 예전엔 화면을 열 때 한 번만 점검해서 고쳐도 경고가 안 사라졌음)
+  final int refresh;
+  const TossHealthCard({super.key, this.onOpen, this.onJump, this.refresh = 0});
 
   @override
   State<TossHealthCard> createState() => _TossHealthCardState();
 }
 
 class _TossHealthCardState extends State<TossHealthCard> {
-  List<String> _problems = const [];
+  List<({String text, String kind, String menuId})> _problems = const [];
   int _pruned = 0;
   bool _catalogOk = true;
+
+  bool _checking = false;
 
   @override
   void initState() {
@@ -1567,19 +1675,29 @@ class _TossHealthCardState extends State<TossHealthCard> {
     _load();
   }
 
+  @override
+  void didUpdateWidget(covariant TossHealthCard old) {
+    super.didUpdateWidget(old);
+    if (old.refresh != widget.refresh) _load();
+  }
+
   Future<void> _load() async {
+    if (mounted) setState(() => _checking = true);
     try {
       final r = await TossPosService.health();
       if (!mounted) return;
       final p = (r['pruned'] as Map?) ?? const {};
       setState(() {
-        _problems = [for (final x in (r['problems'] as List? ?? const [])) if (x is Map) '${x['text'] ?? ''}'];
+        _problems = [for (final x in (r['problems'] as List? ?? const [])) if (x is Map) (text: '${x['text'] ?? ''}', kind: '${x['kind'] ?? ''}', menuId: '${x['menuId'] ?? ''}')];
         _pruned = (int.tryParse('${p['menus'] ?? 0}') ?? 0) + (int.tryParse('${p['optLinks'] ?? 0}') ?? 0);
         _catalogOk = r['catalogOk'] != false;
       });
     } on TossPosException {
       // 토스 연동을 안 쓰거나 아직 연결 전 — 조용히 숨김
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
   }
 
   @override
@@ -1590,9 +1708,9 @@ class _TossHealthCardState extends State<TossHealthCard> {
       margin: const EdgeInsets.only(bottom: 24),
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: _problems.isEmpty ? const Color(0xFFF4F6F8) : const Color(0xFFFFF4E5),
+        color: _problems.isEmpty ? const Color(0xFFF4F6F8) : const Color(0xFFFFF8EE),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _problems.isEmpty ? const Color(0xFFE6E8EB) : Colors.orange.shade300),
+        border: Border.all(color: _problems.isEmpty ? const Color(0xFFE6E8EB) : Colors.orange.shade200),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
@@ -1602,6 +1720,7 @@ class _TossHealthCardState extends State<TossHealthCard> {
             child: Text(_problems.isEmpty ? '토스 연동 정리' : '토스 연동 점검 필요 (${_problems.length})',
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           ),
+          TextButton(onPressed: _checking ? null : _load, child: Text(_checking ? '점검 중…' : '다시 점검')),
           if (widget.onOpen != null && _problems.isNotEmpty) TextButton(onPressed: widget.onOpen, child: const Text('토스 POS 연동 열기')),
         ]),
         if (_pruned > 0) ...[
@@ -1613,7 +1732,22 @@ class _TossHealthCardState extends State<TossHealthCard> {
           const Text('포스에서 상품이나 옵션이 바뀌거나 지워져서, 아래 연결은 이 상태로는 주문이 포스에 안 들어가거나 구성품이 안 붙어요.',
               style: TextStyle(fontSize: 13, color: Colors.black54, height: 1.4)),
           const SizedBox(height: 6),
-          for (final t in _problems.take(12)) Padding(padding: const EdgeInsets.only(top: 3), child: Text('• $t', style: const TextStyle(fontSize: 13, height: 1.4))),
+          for (final t in _problems.take(12))
+            InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: widget.onJump == null ? null : () => widget.onJump!(t.kind, t.menuId),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(child: Text('• ${t.text}', style: const TextStyle(fontSize: 13, height: 1.4))),
+                  if (widget.onJump != null)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8, top: 1),
+                      child: const Text('고치러 가기 ›', style: TextStyle(fontSize: 12, color: Colors.black54)),
+                    ),
+                ]),
+              ),
+            ),
           if (_problems.length > 12) Text('… 외 ${_problems.length - 12}개', style: const TextStyle(fontSize: 13, color: Colors.black45)),
         ],
         if (!_catalogOk) const Padding(padding: EdgeInsets.only(top: 6), child: Text('포스 상품 목록을 읽지 못해 포스 쪽 점검은 건너뛰었어요.', style: TextStyle(fontSize: 12, color: Colors.orange))),

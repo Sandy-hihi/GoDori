@@ -110,7 +110,7 @@ class _KindManagerState extends State<_KindManager> {
       padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: kAdminBorder)),
       child: Row(children: [
-        Icon(kTaskKindBuiltinIcons[k], size: 20, color: on ? kAdminAccent : kAdminMuted),
+        Icon(kTaskKindBuiltinIcons[k], size: 20, color: kAdminMuted),
         const SizedBox(width: 10),
         Expanded(
           child: TextField(
@@ -141,13 +141,13 @@ class _KindManagerState extends State<_KindManager> {
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-      decoration: BoxDecoration(color: kAdminAccentSoft, borderRadius: BorderRadius.circular(12), border: Border.all(color: kAdminBorder)),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: kAdminBorder)),
       child: Row(children: [
-        Icon(taskTypeIcon(t.icon), size: 20, color: kAdminAccent),
+        Icon(taskTypeIcon(t.icon), size: 20, color: kAdminMuted),
         const SizedBox(width: 10),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(t.label, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+            Text(t.label, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
             Text(
               [
                 if (t.fields.isNotEmpty) '입력 ${t.fields.length}칸',
@@ -185,7 +185,7 @@ class _KindManagerState extends State<_KindManager> {
         if (_custom.isEmpty)
           const Padding(
             padding: EdgeInsets.only(bottom: 8),
-            child: Text('예: 냉장고 온도 기록, 마감 점검표, 현금 시재 확인 — 입력 칸과 완료 뒤 동작을 직접 정해요.', style: TextStyle(fontSize: 12.5, color: kAdminMuted, height: 1.4)),
+            child: Text('예: 냉장고 온도 기록, 마감 점검표, 현금 시재 확인 — 입력 칸과 완료 뒤 동작을 직접 정해요.', style: TextStyle(fontSize: 13, color: kAdminMuted, height: 1.4)),
           ),
         for (var i = 0; i < _custom.length; i++) _customRow(i),
         Align(
@@ -307,14 +307,14 @@ class _TypeEditorState extends State<_TypeEditor> {
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: kAdminBorder)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          Text('입력 칸 ${i + 1}', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800, color: kAdminMuted)),
+          Text('입력 칸 ${i + 1}', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: kAdminMuted)),
           const Spacer(),
           IconButton(
             tooltip: '이 칸 빼기',
             iconSize: 18,
             visualDensity: VisualDensity.compact,
             onPressed: () => setState(() => _fields.removeAt(i).dispose()),
-            icon: const Icon(Icons.close, color: Colors.black38),
+            icon: const Icon(Icons.close, color: kAdminMuted),
           ),
         ]),
         TextField(controller: d.label, maxLength: 40, decoration: deco('질문 (예: 냉장고 온도는?)')),
@@ -428,14 +428,12 @@ class _TypeEditorState extends State<_TypeEditor> {
           padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
           decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12), border: Border.all(color: kAdminBorder)),
           child: Row(children: [
-            const Icon(Icons.notifications_active_outlined, size: 20, color: kAdminMuted),
-            const SizedBox(width: 10),
             const Expanded(child: Text('사장님 폰에 알림 보내기\n업무 이름과 입력한 내용이 가요 (시간당 60번까지)', style: TextStyle(fontSize: 13, height: 1.4))),
             Switch(value: _notify, onChanged: (v) => setState(() => _notify = v)),
           ]),
         ),
         const SizedBox(height: 6),
-        const Text('재고 반영은 숫자 칸에 재고 품목을 이으면 완료할 때 같이 돼요.', style: TextStyle(fontSize: 12.5, color: kAdminMuted)),
+        const Text('재고 반영은 숫자 칸에 재고 품목을 이으면 완료할 때 같이 돼요.', style: TextStyle(fontSize: 13, color: kAdminMuted)),
         if (_error != null) ...[const SizedBox(height: 10), ToolNotice(text: _error!, kind: ToolNoticeKind.danger)],
       ],
       actions: [

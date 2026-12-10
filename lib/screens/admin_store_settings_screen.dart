@@ -289,7 +289,10 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 287차: 토스 연동 점검 — 문제가 있을 때만 보임
-          TossHealthCard(onOpen: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminTossPosScreen()))),
+          TossHealthCard(
+            onOpen: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminTossPosScreen())),
+            onJump: (kind, menuId) => Navigator.push(context, MaterialPageRoute(builder: (_) => AdminTossPosScreen(jumpKind: kind, jumpMenuId: menuId))),
+          ),
           _roomCard(),
           const SizedBox(height: 24),
           RoomNamesCard(key: _roomNamesKey), // 224차: 방 이름 (10번 룸/방/번, 방마다 자유 이름)

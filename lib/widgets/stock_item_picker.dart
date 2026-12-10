@@ -102,11 +102,11 @@ class _StockPickDialogState extends State<_StockPickDialog> {
   Widget _catChip(String label, int count, bool on, VoidCallback onTap) => Padding(
         padding: const EdgeInsets.only(right: 6),
         child: ChoiceChip(
-          label: Text('$label $count', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: on ? kAdminAccent : const Color(0xFF374151))),
+          label: Text('$label $count', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: on ? kAdminAccent : const Color(0xFF374151))),
           selected: on,
           selectedColor: kAdminAccentSoft,
           backgroundColor: const Color(0xFFF3F4F6),
-          side: BorderSide(color: on ? kAdminAccent : kAdminBorder),
+          side: const BorderSide(color: kAdminBorder),
           showCheckmark: false,
           onSelected: (_) => onTap(),
         ),
@@ -124,8 +124,8 @@ class _StockPickDialogState extends State<_StockPickDialog> {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Row(children: [
                 if (icon != null) ...[Icon(icon, size: 18, color: kAdminMuted), const SizedBox(width: 10)],
-                Expanded(child: Text(title, style: TextStyle(fontWeight: selected ? FontWeight.w800 : FontWeight.w600, fontSize: 14.5))),
-                if (sub.isNotEmpty) Text(sub, style: const TextStyle(fontSize: 12.5, color: kAdminMuted)),
+                Expanded(child: Text(title, style: TextStyle(fontWeight: selected ? FontWeight.w600 : FontWeight.w600, fontSize: 14.5))),
+                if (sub.isNotEmpty) Text(sub, style: const TextStyle(fontSize: 13, color: kAdminMuted)),
                 if (selected) ...[const SizedBox(width: 8), const Icon(Icons.check_circle, size: 18, color: kAdminAccent)],
               ]),
             ),
@@ -182,7 +182,7 @@ class _StockPickDialogState extends State<_StockPickDialog> {
             for (final g in groups) ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 10, 4, 4),
-                child: Text('${g.name} · ${g.items.length}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: kAdminMuted)),
+                child: Text('${g.name} · ${g.items.length}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: kAdminMuted)),
               ),
               for (final e in g.items)
                 _row(
@@ -231,12 +231,12 @@ class StockPickField extends StatelessWidget {
             const SizedBox(width: 10),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-                if (!dense) Text(label, style: const TextStyle(fontSize: 11.5, color: kAdminMuted, fontWeight: FontWeight.w700)),
+                if (!dense) Text(label, style: const TextStyle(fontSize: 12, color: kAdminMuted, fontWeight: FontWeight.w600)),
                 Text(
                   picked ? name : placeholder,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 14, fontWeight: picked ? FontWeight.w800 : FontWeight.w500, color: picked ? const Color(0xFF1F2937) : kAdminMuted),
+                  style: TextStyle(fontSize: 14, fontWeight: picked ? FontWeight.w600 : FontWeight.w500, color: picked ? const Color(0xFF1F2937) : kAdminMuted),
                 ),
               ]),
             ),

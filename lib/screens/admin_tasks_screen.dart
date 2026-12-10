@@ -1091,7 +1091,7 @@ class _TaskDialogState extends State<_TaskDialog> {
         color: on ? kAdminAccentSoft : Colors.white,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: on ? kAdminAccent : kAdminBorder, width: on ? 1.6 : 1),
+          side: BorderSide(color: on ? kAdminAccent : kAdminBorder, width: on ? 1.5 : 1),
         ),
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
@@ -1102,20 +1102,11 @@ class _TaskDialogState extends State<_TaskDialog> {
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(color: on ? kAdminAccent : const Color(0xFFF1F3F6), borderRadius: BorderRadius.circular(9)),
-                  child: Icon(e.icon, size: 18, color: on ? Colors.white : kAdminMuted),
-                ),
-                const Spacer(),
-                if (on) const Icon(Icons.check_circle, size: 18, color: kAdminAccent),
-              ]),
+              Icon(e.icon, size: 20, color: on ? kAdminAccent : kAdminMuted),
               const SizedBox(height: 8),
-              Text(e.label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+              Text(e.label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
               const SizedBox(height: 3),
-              Text(e.help, style: const TextStyle(fontSize: 12, color: kAdminMuted, height: 1.35)),
+              Text(e.help, style: const TextStyle(fontSize: 12, color: kAdminMuted, height: 1.4)),
             ]),
           ),
         ),
