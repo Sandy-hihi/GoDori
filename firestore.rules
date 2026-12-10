@@ -404,6 +404,7 @@ service cloud.firestore {
                      && (!('format' in request.resource.data) || request.resource.data.format in ['room', 'bang', 'num'])
                      && (!('names' in request.resource.data) || (request.resource.data.names is map && request.resource.data.names.size() <= 30))
                      && (!('namesEn' in request.resource.data) || (request.resource.data.namesEn is map && request.resource.data.namesEn.size() <= 30));
+        // 329차: 손님 폰(QR) settings/guestWeb — 켜기·끄기는 운영자 페이지(서버)가 씀. 관리자 웹은 읽기만 (아래 member 읽기 규칙)
         // 음식 수령 방식 (관리자 웹 '매장 설정', 58차): 세 가지 중 하나
         allow write: if isAdmin()
                      && docId == 'orderFlow'

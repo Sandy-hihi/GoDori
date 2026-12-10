@@ -161,6 +161,7 @@ function createHandler({
   suggestions = null, // 221차: 건의함
   ownerPush = null, // 233차: 사장님 휴대폰 알림 + 주차 답하기
   stockLive = null, // 239차: 재고 지금 수량·부족 신고
+  guest = null, // 327차: 손님 폰 게임 목록(src/guest-catalog.js) — 없으면 /api/guest/* 는 503
 }) {
   const limit = createLimiter(now);
 
@@ -616,7 +617,12 @@ function createHandler({
     if (path === '/api/ops/store-features' && req.method === 'POST') {
       const storeId = cleanStoreId(body.storeId);
       const fields = cleanFeatures(body);
-      return { ok: true, store: storeId, features: await stores.setFeatures(storeId, fields) };
+      const features = await stores.setFeatures(storeId, fields);
+      // 329차: 손님 폰(QR) 목록 스위치는 운영자만 — 설정 문서(listEnabled)에도 같이 적어 meta·catalog가 읽게 함
+      if (Object.prototype.hasOwnProperty.call(fields, 'guestWeb') && guest && guest.setListEnabled) {
+        await guest.setListEnabled(storeId, fields.guestWeb);
+      }
+      return { ok: true, store: storeId, features };
     }
     if (path === '/api/ops/store-delete' && req.method === 'POST') {
       const storeId = cleanStoreId(body.storeId);
@@ -894,6 +900,12 @@ function createHandler({
       if (path.startsWith('/api/popular/')) {
         if (!popular) throw httpError(503, 'NO_POPULAR', '인기 순위 계산이 서버에 연결되지 않았어요.');
         return reply(200, await popular.route(req, path, { requireAdmin, rate }));
+      }
+      // 327차: 손님 폰 게임 목록 — 로그인 없이 읽는 주소(meta·catalog)는 CDN이 캐시할 수 있게 Cache-Control을 route가 정함
+      if (path.startsWith('/api/guest/')) {
+        if (!guest) throw httpError(503, 'NO_GUEST', '손님 폰 기능이 서버에 연결되지 않았어요.');
+        const out = await guest.route(req, path, { requireAdmin, rate, ip: clientIp(req.headers), storeStatus });
+        return { status: out.status || 200, headers: { ...cors, 'Cache-Control': out.cache || 'no-store' }, body: out.body };
       }
       // 83차: 자동 번역 — 관리자 웹이 메뉴·공지·이벤트를 저장한 뒤 부름
       if (path.startsWith('/api/order/')) {

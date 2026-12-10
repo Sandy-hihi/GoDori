@@ -1,0 +1,20 @@
+{
+  "name": "godori-guest-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "고도리 손님 폰 페이지 — 게임 목록(1단계)·주문(2단계~). 설계서: 메뉴얼 모음/손님 폰 QR 주문 설계서.md",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "preact": "^10.26.0"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.0",
+    "jsdom": "^31.1.0",
+    "vite": "^7.0.0"
+  }
+}

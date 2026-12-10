@@ -16,6 +16,9 @@
         ],
         "legacy": [
           "platform6-boardpad"
+        ],
+        "guest": [
+          "godori-qrorder"
         ]
       }
     }

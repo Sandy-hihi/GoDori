@@ -106,6 +106,7 @@ function getHandle() {
   const { createP6SyncRoutes, createFirestoreP6Data, p6Fetcher } = require('./src/p6-sync');
   const { createGameInfoRoutes, createFirestoreGameInfoData } = require('./src/game-info');
   const { createPopularRoutes, createFirestorePopular } = require('./src/popular');
+  const { createGuestRoutes, createFirestoreGuest } = require('./src/guest-catalog');
   const { createSuggestionRoutes, createFirestoreSuggestions } = require('./src/suggestions'); // 221차: 건의함
   const { createOwnerPushRoutes, createFirestoreOwnerPush, createFcmPush } = require('./src/owner-push'); // 233차: 사장님 폰 알림·주차 답
   const { createStockLiveRoutes, createFirestoreStockLive } = require('./src/stock-live'); // 239차: 재고 지금 수량·부족 신고
@@ -195,6 +196,15 @@ function getHandle() {
     ownerPush: ownerPushRoutes,
     // 재고 지금 수량·부족 신고 (239차): 적정 재고 아래로 떨어지면·직접 신고하면 사장님 폰 알림(ownerPushRoutes.notifyOwner)
     stockLive: stockLiveRoutes,
+    // 손님 폰 게임 목록 (327차): 스냅샷 JSON을 Storage에 만들고 meta·catalog로 내보냄 (src/guest-catalog.js)
+    guest: createGuestRoutes({
+      data: createFirestoreGuest(db, () => {
+        const { getStorage } = require('firebase-admin/storage');
+        return getStorage().bucket();
+      }),
+      getAccount: (storeId) => storesData.getAccount(storeId),
+      httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
+    }),
     // 인기 보드게임 순위 (197차): 관리자 웹 [지금 다시 계산] — 평소엔 아래 popularRanks가 매시간
     popular: createPopularRoutes({
       data: createFirestorePopular(db),

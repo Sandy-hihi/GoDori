@@ -544,7 +544,7 @@ class _StoresTabState extends State<_StoresTab> {
     try {
       final f = await OpsService.setFeatures(id, {key: on});
       s['features'] = f;
-      const labels = {'tossPos': '토스 POS 연동', 'adminDashboard': '패드 관리자 대시보드', 'stock': '재고관리', 'p6Sync': '월 정액권 앱 게임 연동', 'tasks': '업무 분배', 'parking': '주차 관리'}; // 148차 재고관리 · 149차 정액권 연동 · 232차 업무·주차
+      const labels = {'tossPos': '토스 POS 연동', 'adminDashboard': '패드 관리자 대시보드', 'stock': '재고관리', 'p6Sync': '월 정액권 앱 게임 연동', 'tasks': '업무 분배', 'parking': '주차 관리', 'guestWeb': '손님 폰(QR) 게임 목록'}; // 148차 재고관리 · 149차 정액권 연동 · 232차 업무·주차
       if (mounted) _toast(context, '$id: ${labels[key] ?? key} ${on ? '켬' : '끔'}');
     } on OpsException catch (e) {
       if (mounted) _toast(context, e.message);
@@ -561,6 +561,7 @@ class _StoresTabState extends State<_StoresTab> {
     ('p6Sync', '월 정액권 앱 게임 연동(플랫폼6)', '보드게임 관리 [정액권 앱과 맞추기]와 정액권 앱 신호를 켜요. 플랫폼6 전용이에요.', false), // 149차
     ('tasks', '업무 분배 허용', '매장용 패드 업무 탭을 허용해요. 켜면 사장님 매장 설정에 \'사용\' 스위치가 보여요(실제로 쓰려면 사장님이 켬).', false), // 232차
     ('parking', '주차 관리 허용', '매장용 패드 주차 탭을 허용해요. 켜면 사장님 매장 설정에 \'사용\' 스위치가 보여요.', false),
+    ('guestWeb', '손님 폰(QR) 게임 목록', '손님이 테이블 QR로 자기 폰에서 게임 목록을 봐요(주소 godori-qrorder.web.app/s/매장아이디). 켜면 사장님 매장 설정에 QR·주소가 보여요. 끈 뒤 폰에는 최대 10분 더 보일 수 있어요. 서버 읽기가 늘어요(하루 약 100~200).', false), // 329차
   ];
 
   bool _featureOn(Map<String, dynamic> s, String key, bool fallback) {

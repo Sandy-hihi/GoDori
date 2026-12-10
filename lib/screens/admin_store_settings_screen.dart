@@ -23,6 +23,7 @@ import 'package:boardpad/widgets/admin_sidebar.dart';
 import 'package:boardpad/widgets/store_features_card.dart';
 import 'package:boardpad/widgets/companion/companion_tools_card.dart';
 import 'package:boardpad/widgets/alert_sounds_card.dart'; // 312차
+import 'package:boardpad/widgets/guest_web_card.dart'; // 327차: 손님 폰(QR) 게임 목록
 import 'admin_event_manage_screen.dart';
 import 'admin_game_manage_screen.dart';
 import 'admin_home_layout_screen.dart';
@@ -58,6 +59,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
   final _deviceKey = GlobalKey(); // 142차
   final _companionKey = GlobalKey(); // 189차: 게임 진행 도구
   final _soundsKey = GlobalKey(); // 312차: 알림음
+  final _guestWebKey = GlobalKey(); // 327차: 손님 폰(QR)
   final _loginKey = GlobalKey();
   final _viewportKey = GlobalKey();
   final _scroll = ScrollController();
@@ -78,6 +80,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
     _Section('device', _deviceKey, Icons.tablet_mac_outlined, '태블릿 자동 실행'),
     _Section('companion', _companionKey, Icons.theater_comedy_outlined, '게임 진행 도구'),
     _Section('sounds', _soundsKey, Icons.notifications_active_outlined, '알림음'), // 312차
+    _Section('guestWeb', _guestWebKey, Icons.qr_code_2_rounded, '손님 폰(QR)'), // 327차
     _Section('login', _loginKey, Icons.lock_outline, '로그인'),
   ];
   String _active = 'room';
@@ -318,6 +321,8 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
           const SizedBox(height: 24),
           AlertSoundsCard(key: _soundsKey), // 312차: 관리자 패드 알림음 3종 파일·크기
           const SizedBox(height: 24),
+          GuestWebCard(key: _guestWebKey), // 327차: 손님 폰(QR)으로 게임 목록 보기
+          const SizedBox(height: 24),
           _LoginCard(key: _loginKey),
         ],
       ),
@@ -537,6 +542,16 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
               _sec('sounds'),
               '알림음',
               Text(v ?? '…', style: v == null || v == '모두 기본음' ? const TextStyle(color: Colors.black45) : _valueStyle),
+            ),
+          ),
+          // 327차: 손님 폰(QR) — 카드가 읽은 값(따로 안 읽음)
+          ValueListenableBuilder<String?>(
+            valueListenable: GuestWebCard.summary,
+            builder: (context, v, _) => _summaryRow(
+              _sec('guestWeb'),
+              '손님 폰(QR)',
+              Text(v ?? '…', style: v == null || v == '꺼짐' ? const TextStyle(color: Colors.black45) : _valueStyle),
+              icon: Icons.qr_code_2_rounded,
             ),
           ),
           _summaryRow(_sec('login'), '매장 아이디', Text(StoreScope.isSet ? StoreScope.id : '-', style: _valueStyle)),

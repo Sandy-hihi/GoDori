@@ -77,6 +77,7 @@ const FEATURE_DEFAULTS = {
   adminDashboard: true, tossPos: false, stock: false, p6Sync: false, // p6Sync = 월 정액권 앱 게임 연동(149차, 운영자만)
   tasks: false, parking: false, useTasks: false, useStock: true, useParking: false, // 232차
   autoUpdate: false, // 240차: 태블릿 앱 새 버전을 빈 시간에 설치 창으로 (사장님이 켬, 기본 꺼짐)
+  guestWeb: false, // 329차: 손님 폰(QR) 게임 목록 — 운영자 페이지에서만 켬(settings/guestWeb.listEnabled도 같이 씀)
 };
 const OWNER_FEATURES = ['adminDashboard', 'useTasks', 'useStock', 'useParking', 'autoUpdate']; // 사장님(관리자)이 직접 바꿀 수 있는 것
 const OPS_ONLY_MESSAGES = {
@@ -85,6 +86,7 @@ const OPS_ONLY_MESSAGES = {
   p6Sync: '월 정액권 앱 연동은 운영자에게 요청해 주세요.',
   tasks: '업무 분배는 운영자에게 신청해 주세요.',
   parking: '주차 관리는 운영자에게 신청해 주세요.',
+  guestWeb: '손님 폰(QR)은 운영자에게 신청해 주세요.',
 };
 // 232차: 허용 && 사용 (재고 앱 로그인 등 서버 검사용)
 function featureOn(features, key) {
