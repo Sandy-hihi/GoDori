@@ -141,11 +141,11 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
     }
     b.writeln();
     b.writeln('인기 게임');
-    b.writeln('순위,게임,상세 조회,룰 영상 재생,합계${all ? ',매장 수' : ''}');
+    b.writeln('순위,게임,상세 조회,검색으로 열기,룰 영상 재생,합계${all ? ',매장 수' : ''}');
     final games = _rows(d['games']);
     for (var i = 0; i < games.length; i++) {
       final g = games[i];
-      b.writeln([i + 1, esc(g['title']), _num(g['views']), _num(g['plays']), _num(g['total']), if (all) _num(g['stores'])].join(','));
+      b.writeln([i + 1, esc(g['title']), _num(g['views']), _num(g['searches']), _num(g['plays']), _num(g['total']), if (all) _num(g['stores'])].join(','));
     }
     b.writeln();
     b.writeln('시간대(시),주문 건수');
@@ -415,6 +415,7 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
           const DataColumn(label: Text('순위')),
           const DataColumn(label: Text('게임')),
           const DataColumn(label: Text('상세 조회'), numeric: true),
+          const DataColumn(label: Tooltip(message: '상세 조회 중 검색창에 검색어를 넣어 찾아 연 횟수', child: Text('검색으로 열기')), numeric: true),
           const DataColumn(label: Text('룰 영상'), numeric: true),
           const DataColumn(label: Text('합계'), numeric: true),
           if (all) const DataColumn(label: Text('매장 수'), numeric: true),
@@ -426,6 +427,7 @@ class _OpsInsightsTabState extends State<OpsInsightsTab> {
               DataCell(_rank(_num(games[i]['_rk']).toInt())),
               DataCell(Text('${games[i]['title']}', style: const TextStyle(fontWeight: FontWeight.w600))),
               DataCell(Text(_n(_num(games[i]['views'])))),
+              DataCell(Text(_n(_num(games[i]['searches'])))),
               DataCell(Text(_n(_num(games[i]['plays'])))),
               DataCell(Text(_n(_num(games[i]['total'])), style: const TextStyle(fontWeight: FontWeight.bold))),
               if (all) DataCell(Text(_n(_num(games[i]['stores'])))),

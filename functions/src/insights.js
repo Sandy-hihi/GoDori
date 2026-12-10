@@ -98,7 +98,7 @@ function aggregate(rows, videoRows = []) {
     return daily.get(date);
   };
   const game = (id) => {
-    if (!games.has(id)) games.set(id, { id, views: 0, plays: 0 });
+    if (!games.has(id)) games.set(id, { id, views: 0, plays: 0, searches: 0 });
     return games.get(id);
   };
   const sorted = [...rows].sort((a, b) => String(a.date).localeCompare(String(b.date)));
@@ -127,6 +127,7 @@ function aggregate(rows, videoRows = []) {
       menus.set(k, cur);
     }
     for (const [id, n] of Object.entries(r.gameViews || {})) game(id).views += num(n);
+    for (const [id, n] of Object.entries(r.searchViews || {})) game(id).searches += num(n); // 310차: 검색해서 연 횟수(197차부터 쌓임)
   }
   for (const v of videoRows) {
     const d = day(String(v.date || ''));
@@ -172,6 +173,7 @@ function applyAdjustments(a, adj) {
     g.adjViews = vw;
     g.adjPlays = pw;
     g.views -= vn;
+    g.searches = Math.min(g.searches || 0, g.views); // 검색으로 연 횟수는 상세 조회보다 클 수 없음
     g.plays -= pn;
     a.summary.gameViews = Math.max(0, a.summary.gameViews - vn);
     a.summary.videoPlays = Math.max(0, a.summary.videoPlays - pn);
@@ -214,7 +216,7 @@ function menuRows(menus, top = TOP) {
 function gameRows(games, top = TOP) {
   return [...games.values()]
     .map((g) => ({
-      id: g.id, views: g.views, plays: g.plays, total: g.views + g.plays,
+      id: g.id, views: g.views, plays: g.plays, total: g.views + g.plays, searches: Math.min(g.searches || 0, g.views),
       rawViews: g.rawViews == null ? g.views : g.rawViews, rawPlays: g.rawPlays == null ? g.plays : g.rawPlays,
       adjViews: g.adjViews || 0, adjPlays: g.adjPlays || 0,
     }))
@@ -559,9 +561,10 @@ function createInsightRoutes({ data, stores, now = () => Date.now(), httpError }
       for (const g of r.games) {
         if (!g.title || g.title === '(이름 없음)') continue;
         const k = norm(g.title.replace(/ \(지운 게임\)$/, ''));
-        const cur = games.get(k) || { id: k, title: g.title.replace(/ \(지운 게임\)$/, ''), views: 0, plays: 0, total: 0, stores: 0 };
+        const cur = games.get(k) || { id: k, title: g.title.replace(/ \(지운 게임\)$/, ''), views: 0, plays: 0, searches: 0, total: 0, stores: 0 };
         cur.views += g.views;
         cur.plays += g.plays;
+        cur.searches += g.searches || 0;
         cur.total += g.total;
         cur.stores++;
         games.set(k, cur);

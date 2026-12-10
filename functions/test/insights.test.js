@@ -113,8 +113,8 @@ test('운영자: 매장별·전체 매장 통계', async () => {
   const { call } = make();
   await call('POST', '/api/stats/order', { token: 'pad3', body: { orderId: 'o1' } });
   await call('POST', '/api/stats/order', { token: 'cafe2', body: { orderId: 'c1' } });
-  await call('POST', '/api/stats/report', { token: 'pad3', body: { gameViews: { g1: 2 } } });
-  await call('POST', '/api/stats/report', { token: 'cafe2', body: { gameViews: { k9: 4 } } });
+  await call('POST', '/api/stats/report', { token: 'pad3', body: { gameViews: { g1: 2 }, searchViews: { g1: 1 } } });
+  await call('POST', '/api/stats/report', { token: 'cafe2', body: { gameViews: { k9: 4 }, searchViews: { k9: 3 } } });
 
   assert.equal((await call('GET', '/api/ops/insights', { token: 'admin', query: { storeId: 'platform6' } })).status, 403);
   assert.equal((await call('GET', '/api/ops/insights', { token: 'ops', query: { storeId: 'nope' } })).status, 404);
@@ -128,6 +128,7 @@ test('운영자: 매장별·전체 매장 통계', async () => {
   assert.deepEqual(b.menus.map((m) => [m.name, m.qty]), [['아메리카노', 2], ['감자튀김', 1], ['쿠키', 1]]);
   assert.deepEqual(b.menus[0].options, [{ name: '온도: ICE', qty: 2 }]);
   assert.deepEqual(b.games.map((g) => [g.title, g.views, g.plays]), [['루미큐브', 0, 3], ['스플렌더', 2, 0]]);
+  assert.deepEqual(b.games.map((g) => g.searches), [0, 1]); // 310차: 검색해서 연 횟수
   assert.equal(b.hours[14], 1);
 
   const all = await call('GET', '/api/ops/insights', { token: 'ops', query: { storeId: 'all' } });
@@ -140,6 +141,7 @@ test('운영자: 매장별·전체 매장 통계', async () => {
   const splendor = all.body.games.find((g) => g.title === '스플렌더');
   assert.equal(splendor.views, 6);
   assert.equal(splendor.stores, 2);
+  assert.equal(splendor.searches, 4); // 1 + 3
 });
 
 // 112차: 룰 영상 재생 통계 — 운영자만, 매장 하나·전체 매장
