@@ -11,6 +11,7 @@
 //        알림: 사장님이 '부족 알림'을 켠 품목(alertOn)이 적정 재고(minQty)보다 적어지면 — 같은 품목은 하루에 한 번(lowAlertDay)
 //   POST /api/stock/report  { itemId?, text?, by? } → { ok, id, pushed }  직원이 직접 누른 [재고 부족] — ★품목과 상관없이 항상 알림
 //        stockReports { itemId?, name, text, by, from, at, status: 'open'|'done' }
+//   POST /api/stock/task-notify { title, text?, by? } → { ok, pushed }  317차: 업무 완료 뒤 사장님 폰 알림만 (시간당 60번까지, 기록 없음)
 //
 // 비용: 수량 바꾸기 1번 = 읽기(매장 계정 1 + 바뀐 품목 수) + 쓰기(품목 수 + 기록 1). 알림은 FCM(무료)
 //
@@ -371,6 +372,22 @@ function createStockLiveRoutes({ data, notify = async () => 0, httpError, now = 
         data: { kind: 'stockReport', id },
       });
       return { ok: true, id, pushed };
+    }
+    // 317차: 업무 완료 뒤 '사장님 알림' — 완료 유형에 알림을 켜 둔 업무가 완료되면 패드가 부름 (기록은 안 남기고 푸시만)
+    if (path === '/api/stock/task-notify' && req.method === 'POST') {
+      const user = await guard(req, ctx);
+      ctx.rate(`task-notify:${user.store}`, 60, 60 * 60 * 1000, '업무 완료 알림');
+      const body = req.body || {};
+      const title = str(body.title, 60);
+      const text = str(body.text, 160);
+      if (!title) throw httpError(400, 'EMPTY', '어느 업무인지 알 수 없어요.');
+      const by = whoOf(user, body.by, user.staffName);
+      const pushed = await notify(user.store, {
+        title: `업무 완료: ${title}`,
+        body: [text, by ? `(${by})` : ''].filter(Boolean).join(' ') || '완료했어요.',
+        data: { kind: 'taskDone' },
+      });
+      return { ok: true, pushed };
     }
     throw httpError(404, 'NOT_FOUND', '없는 주소예요.');
   }

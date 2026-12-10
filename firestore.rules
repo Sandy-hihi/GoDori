@@ -292,14 +292,17 @@ service cloud.firestore {
       }
       function taskLogOk() {
         let d = request.resource.data;
-        return d.keys().hasOnly(['date', 'shiftId', 'shiftName', 'taskId', 'title', 'kind', 'value', 'unit', 'note', 'items', 'doneBy', 'doneAt', 'status'])
+        return d.keys().hasOnly(['date', 'shiftId', 'shiftName', 'taskId', 'title', 'kind', 'value', 'unit', 'note', 'items', 'doneBy', 'doneAt', 'status', 'typeId', 'typeLabel', 'answers'])
             && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
             && d.shiftId is string && d.taskId is string
             && d.title is string && d.title.size() <= 80
-            && d.kind in ['plain', 'confirm', 'number', 'expiry']
+            && d.kind in ['plain', 'confirm', 'number', 'expiry', 'custom']
             && d.doneBy is string && d.doneBy.size() >= 1 && d.doneBy.size() <= 20
             && (!('note' in d) || (d.note is string && d.note.size() <= 200))
             && (!('items' in d) || (d.items is list && d.items.size() <= 20))
+            && (!('answers' in d) || (d.answers is list && d.answers.size() <= 8 && d.kind == 'custom'))
+            && (!('typeId' in d) || (d.typeId is string && d.typeId.size() <= 40))
+            && (!('typeLabel' in d) || (d.typeLabel is string && d.typeLabel.size() <= 40))
             && d.status == 'done'
             && d.doneAt == request.time;
       }
@@ -312,7 +315,8 @@ service cloud.firestore {
       match /expiries/{expId} {
         allow read: if (isAdmin() || isStock()) && expiryOn();
         allow create: if (isAdmin() || isStock()) && expiryOn()
-                      && request.resource.data.keys().hasOnly(['name', 'qty', 'expires', 'itemId', 'source', 'taskLogId', 'by', 'createdAt', 'status'])
+                      && request.resource.data.keys().hasOnly(['name', 'qty', 'expires', 'itemId', 'itemName', 'source', 'taskLogId', 'by', 'createdAt', 'status'])
+                      && (!('itemName' in request.resource.data) || (request.resource.data.itemName is string && request.resource.data.itemName.size() <= 40))
                       && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 40
                       && request.resource.data.qty is string && request.resource.data.qty.size() <= 20
                       && request.resource.data.expires is string && request.resource.data.expires.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -326,6 +330,13 @@ service cloud.firestore {
                       && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'doneAt', 'doneBy'])
                       && request.resource.data.doneAt == request.time
                       && request.resource.data.doneBy is string && request.resource.data.doneBy.size() <= 20;
+        // 320차: 보관 중인 유통기한에 재고 품목 연결·바꾸기·풀기 — itemId·itemName만 바뀔 때
+        allow update: if (isAdmin() || isStock()) && expiryOn()
+                      && resource.data.status == 'active'
+                      && request.resource.data.status == 'active'
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['itemId', 'itemName'])
+                      && (!('itemId' in request.resource.data) || (request.resource.data.itemId is string && request.resource.data.itemId.size() <= 60))
+                      && (!('itemName' in request.resource.data) || (request.resource.data.itemName is string && request.resource.data.itemName.size() <= 40));
         allow delete: if false;
       }
       match /taskLogs/{logId} {
@@ -355,7 +366,9 @@ service cloud.firestore {
         // 229차: 관리자 패드(주문용 패드 — 방 0, 토큰 admin·uid admin-pad.<매장>)도 '0' 문서에 버전을 알림
         allow create, update: if ((isPad() && room == string(padRoom()))
                                   || (isAdmin() && room == '0' && request.auth.uid.matches('^admin-pad[.].*')))
-                              && request.resource.data.keys().hasOnly(['versionCode', 'versionName', 'updatedAt'])
+                              && request.resource.data.keys().hasOnly(['versionCode', 'versionName', 'updatedAt', 'battery', 'charging'])
+                              && (!('battery' in request.resource.data) || (request.resource.data.battery is int && request.resource.data.battery >= 0 && request.resource.data.battery <= 100))
+                              && (!('charging' in request.resource.data) || request.resource.data.charging is bool)
                               && request.resource.data.versionCode is int
                               && request.resource.data.versionCode > 0
                               && request.resource.data.versionName is string
@@ -372,7 +385,7 @@ service cloud.firestore {
         allow read: if member();
         // 관리자 페이지가 수정하는 문서만, 그 매장 관리자만 쓰기 허용.
         allow write: if isAdmin()
-                     && docId in ['genres', 'categories', 'events', 'notices', 'appRefresh', 'homeLayout', 'optionLibrary', 'soldOutSchedule', 'translationOverrides', 'padDevice', 'padNotice', 'padNoticePresets', 'alertSounds']; // alertSounds = 관리자 패드 알림음 3종 파일·크기(312차) // staff(직원 명단)는 247차부터 서버만 씀(/api/staff/save — 비밀번호와 같이) // padNotice = 패드 팝업 공지(206차), padNoticePresets = 공지 문구 목록(214차), optionLibrary = 옵션 목록(106차), soldOutSchedule = 자동 품절 시간(112차), translationOverrides = 번역 고침표(120차), padDevice = 태블릿 자동 실행(142차)
+                     && docId in ['genres', 'categories', 'events', 'notices', 'appRefresh', 'homeLayout', 'optionLibrary', 'soldOutSchedule', 'translationOverrides', 'padDevice', 'padNotice', 'padNoticePresets', 'alertSounds', 'taskKinds']; // taskKinds = 업무 완료 유형 설정(317차) // alertSounds = 관리자 패드 알림음 3종 파일·크기(312차) // staff(직원 명단)는 247차부터 서버만 씀(/api/staff/save — 비밀번호와 같이) // padNotice = 패드 팝업 공지(206차), padNoticePresets = 공지 문구 목록(214차), optionLibrary = 옵션 목록(106차), soldOutSchedule = 자동 품절 시간(112차), translationOverrides = 번역 고침표(120차), padDevice = 태블릿 자동 실행(142차)
         // 방 개수 (관리자 웹 '매장 설정'): 1 ~ 30 사이 숫자만
         // 224차: 방 이름 — format(기본 표시 세 가지), names·namesEn(방 번호 → 이름, 30개까지. 글자 수는 앱이 10·20자로 자름).
         //   이름은 화면 표시만 — 방 번호 검사(roomOk)·서버는 지금처럼 count만 읽음

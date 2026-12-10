@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:http/http.dart' as http;
@@ -17,7 +18,9 @@ import 'package:boardpad/services/store_scope.dart';
 enum AlertSoundKind {
   order('order', '새 주문', '손님이 주문을 넣었을 때', 'sounds/ddingdong.mp3'),
   call('call', '직원 호출', '손님이 직원을 불렀을 때', 'sounds/ddingdong.mp3'),
-  posFail('posFail', '포스 전송 실패', '포스로 주문이 안 넘어갔을 때', 'sounds/ddingdong.mp3');
+  posFail('posFail', '포스 전송 실패', '포스로 주문이 안 넘어갔을 때', 'sounds/ddingdong.mp3'),
+  stale('stale', '지연 주문', '\'완료\'로 안 바꾼 주문이 오래 남아 있을 때', 'sounds/ddingdong.mp3'),
+  battery('battery', '배터리 부족', '패드 배터리가 기준 % 아래로 내려갔을 때', 'sounds/ddingdong.mp3'); // 320차
 
   const AlertSoundKind(this.key, this.label, this.occasion, this.defaultAsset);
   final String key;
@@ -64,6 +67,74 @@ class AlertSoundConfig {
   }
 }
 
+/// 320차: 지연 주문 알림 설정 — 같은 문서(alertSounds)의 staleOrder = { enabled, minutes, repeatMinutes }
+///   '완료'로 안 바꾼 주문(접수·준비중·준비 완료)이 minutes분 넘게 있으면 지연 주문 알림음을 한 번 내고,
+///   그 뒤로도 남아 있으면 repeatMinutes분마다 다시 냄. 기본은 꺼짐
+class StaleOrderConfig {
+  final bool enabled;
+  final int minutes;
+  final int repeatMinutes;
+
+  const StaleOrderConfig({this.enabled = false, this.minutes = 10, this.repeatMinutes = 10});
+
+  static const minMinutes = 1;
+  static const maxMinutes = 180;
+
+  StaleOrderConfig copyWith({bool? enabled, int? minutes, int? repeatMinutes}) => StaleOrderConfig(
+        enabled: enabled ?? this.enabled,
+        minutes: minutes ?? this.minutes,
+        repeatMinutes: repeatMinutes ?? this.repeatMinutes,
+      );
+
+  Map<String, dynamic> toMap() => {'enabled': enabled, 'minutes': minutes, 'repeatMinutes': repeatMinutes};
+
+  static int _mins(Object? v, int fallback) =>
+      v is num ? v.round().clamp(minMinutes, maxMinutes).toInt() : fallback;
+
+  static StaleOrderConfig fromMap(Object? raw) {
+    if (raw is! Map) return const StaleOrderConfig();
+    return StaleOrderConfig(
+      enabled: raw['enabled'] == true,
+      minutes: _mins(raw['minutes'], 10),
+      repeatMinutes: _mins(raw['repeatMinutes'], 10),
+    );
+  }
+}
+
+/// 320차: 패드 배터리 부족 알림 설정 — 같은 문서의 lowBattery = { enabled, percent }
+///   패드(방 패드·관리자 패드)가 padTablets에 올린 배터리가 percent% 이하이고 충전 중이 아니면
+///   켜져 있는 관리자 패드가 '배터리 부족' 알림음 + 안내를 한 번 냄. 기본은 꺼짐
+class LowBatteryConfig {
+  final bool enabled;
+  final int percent;
+  const LowBatteryConfig({this.enabled = false, this.percent = 20});
+
+  static const minPercent = 5;
+  static const maxPercent = 50;
+
+  LowBatteryConfig copyWith({bool? enabled, int? percent}) =>
+      LowBatteryConfig(enabled: enabled ?? this.enabled, percent: percent ?? this.percent);
+
+  Map<String, dynamic> toMap() => {'enabled': enabled, 'percent': percent};
+
+  static LowBatteryConfig fromMap(Object? raw) {
+    if (raw is! Map) return const LowBatteryConfig();
+    final p = raw['percent'];
+    return LowBatteryConfig(
+      enabled: raw['enabled'] == true,
+      percent: p is num ? p.round().clamp(minPercent, maxPercent).toInt() : 20,
+    );
+  }
+}
+
+/// 알림음 문서 전체 (소리 5종 + 지연 주문 설정 + 배터리 부족 설정)
+class AlertSettings {
+  final Map<AlertSoundKind, AlertSoundConfig> sounds;
+  final StaleOrderConfig stale;
+  final LowBatteryConfig lowBattery;
+  const AlertSettings(this.sounds, this.stale, [this.lowBattery = const LowBatteryConfig()]);
+}
+
 class AlertSoundService {
   static DocumentReference<Map<String, dynamic>> get _doc => StoreScope.col('settings').doc('alertSounds');
 
@@ -99,6 +170,26 @@ class AlertSoundService {
   /// 문서 하나 구독 (바뀔 때만 읽힘). 읽기 실패는 기본음으로 두기 위해 무시
   static Stream<Map<AlertSoundKind, AlertSoundConfig>> watch() =>
       _doc.snapshots().map((s) => parse(s.data())).handleError((_) {});
+
+  /// 320차: 소리 + 지연 주문 설정을 한 번에 (같은 문서라 읽기는 watch()와 같음)
+  static Stream<AlertSettings> watchAll() => _doc
+      .snapshots()
+      .map((s) => AlertSettings(
+            parse(s.data()),
+            StaleOrderConfig.fromMap(s.data()?['staleOrder']),
+            LowBatteryConfig.fromMap(s.data()?['lowBattery']),
+          ))
+      .handleError((_) {});
+
+  static Future<void> saveLowBattery(LowBatteryConfig c) => _doc.set({
+        'lowBattery': c.toMap(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+  static Future<void> saveStale(StaleOrderConfig c) => _doc.set({
+        'staleOrder': c.toMap(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
 
   static Future<void> save(AlertSoundKind kind, AlertSoundConfig c) => _doc.set({
         'sounds': {kind.key: c.toMap()},
@@ -137,6 +228,12 @@ class AlertSounds {
   static final AlertSounds instance = AlertSounds._();
 
   Map<AlertSoundKind, AlertSoundConfig> _cfg = const {};
+  StaleOrderConfig _stale = const StaleOrderConfig(); // 320차
+  StaleOrderConfig get stale => _stale;
+  LowBatteryConfig _low = const LowBatteryConfig();
+  LowBatteryConfig get lowBattery => _low;
+  /// 설정이 바뀔 때마다 올라감 — 화면이 듣고 있다가(예: 배터리 구독 켜고 끄기) 다시 맞춤
+  final ValueNotifier<int> revision = ValueNotifier(0);
   final Map<String, Uint8List> _bytes = {};
   StreamSubscription? _sub;
   int _refs = 0;
@@ -144,7 +241,7 @@ class AlertSounds {
   /// 화면이 켜질 때 부름 (꼭 detach와 짝)
   void attach() {
     if (_refs++ > 0) return;
-    _sub = AlertSoundService.watch().listen(_onConfig, onError: (_) {});
+    _sub = AlertSoundService.watchAll().listen(_onSettings, onError: (_) {});
   }
 
   void detach() {
@@ -153,7 +250,16 @@ class AlertSounds {
     _sub?.cancel();
     _sub = null;
     _cfg = const {};
+    _stale = const StaleOrderConfig();
+    _low = const LowBatteryConfig();
     _bytes.clear();
+  }
+
+  void _onSettings(AlertSettings s) {
+    _stale = s.stale;
+    _low = s.lowBattery;
+    _onConfig(s.sounds);
+    revision.value++;
   }
 
   void _onConfig(Map<AlertSoundKind, AlertSoundConfig> cfg) {

@@ -99,6 +99,14 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
   final _audioPlayer = AudioPlayer();
   StreamSubscription? _callSubscription;
   StreamSubscription? _orderSubscription;
+  // 320차: 지연 주문 알림 — 진행 중 주문(접수·준비중·준비 완료)의 주문 시각을 들고 있다가 30초마다 검사
+  StreamSubscription? _staleSubscription;
+  Timer? _staleTimer;
+  List<DateTime> _activeTimes = const [];
+  DateTime? _lastStaleAlert;
+  // 320차: 패드 배터리 부족 알림 — 매장 설정에서 켠 매장만 padTablets를 구독(꺼져 있으면 읽기 0)
+  StreamSubscription? _batterySubscription;
+  final Set<int> _lowAlerted = {};
   // 97차: 이미 본 직원 호출·주문 번호. 서버에서 처음 받은 목록(캐시 말고)으로 채운 뒤,
   // 그 뒤에 '처음 보는' 번호가 생길 때만 소리를 냄. 예전엔 첫 결과 하나만 건너뛰어서,
   // 첫 결과가 기기 캐시에서 오면 이어서 온 서버 결과의 예전 주문·호출로 띵동이 울렸음
@@ -117,6 +125,9 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
     AlertSounds.instance.attach(); // 312차: 알림음 설정 구독·파일 미리 받기
     _listenForStaffCalls();
     _listenForOrders();
+    _listenForStaleOrders(); // 320차
+    AlertSounds.instance.revision.addListener(_syncBatteryWatch); // 320차
+    _syncBatteryWatch();
     // 275차: 1분마다 '하루'가 바뀌었는지(아침 6시 지남) 보고 바뀌었으면 구독을 새로 (패드가 잠들었다 깨도 맞게)
     _dayTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       final since = padOrderDayStart(DateTime.now());
@@ -185,6 +196,96 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
     });
   }
 
+  /// 320차: 지연 주문 알림음 — 매장 설정 '알림음 > 지연 주문'(AlertSounds.instance.stale)을 켠 매장만.
+  ///   '완료'로 안 바꾼 주문이 N분 넘게 있으면 한 번 울리고, 계속 남아 있으면 M분마다 다시 울림. 다 처리하면 멈춤(다음에 또 쌓이면 N분부터 다시).
+  ///   구독은 _activeView와 같은 쿼리(진행 중 주문) — 같은 구독을 SDK가 나눠 쓰므로 읽기 비용은 그대로(metered 중복 집계를 피하려고 metered는 안 붙임).
+  ///   검사는 30초마다 기기 안에서만 함(읽기·쓰기 0). 12시간 넘게 남은 예전 주문은 잊힌 것으로 보고 무시(밤새 울리지 않게)
+  void _listenForStaleOrders() {
+    _staleSubscription = StoreScope.col('orders')
+        .where('status', whereIn: const ['pending', 'preparing', 'ready'])
+        .snapshots()
+        .listen((snapshot) {
+      final times = <DateTime>[];
+      for (final d in snapshot.docs) {
+        final ts = d.data()['timestamp'];
+        if (ts is Timestamp) times.add(ts.toDate());
+      }
+      _activeTimes = times;
+      _checkStale();
+    }, onError: (_) {});
+    _staleTimer = Timer.periodic(const Duration(seconds: 30), (_) => _checkStale());
+  }
+
+  /// 320차: 배터리 부족 알림 — 설정을 켰을 때만 padTablets(방마다 문서 1개, 패드가 바뀔 때만 올림)를 구독.
+  ///   충전 중이 아니고 기준 % 이하인 패드가 새로 생기면 한 번 알림. 기준보다 5% 넘게 오르거나 충전하면 다시 알림 대상.
+  ///   3시간 넘게 신호가 없는 패드(꺼 둔 것)는 무시. 캐시 결과는 건너뜀(예전 값으로 울리지 않게)
+  void _syncBatteryWatch() {
+    final on = AlertSounds.instance.lowBattery.enabled;
+    if (on && _batterySubscription == null) {
+      _batterySubscription = StoreScope.col('padTablets').snapshots().listen(_onTablets, onError: (_) {});
+    } else if (!on && _batterySubscription != null) {
+      _batterySubscription?.cancel();
+      _batterySubscription = null;
+      _lowAlerted.clear();
+    }
+  }
+
+  void _onTablets(QuerySnapshot snapshot) {
+    if (!mounted || snapshot.metadata.isFromCache) return;
+    final limit = AlertSounds.instance.lowBattery.percent;
+    final now = DateTime.now();
+    final fresh = <String>[];
+    for (final d in snapshot.docs) {
+      final room = int.tryParse(d.id);
+      final m = d.data() as Map<String, dynamic>;
+      final level = m['battery'];
+      if (room == null || level is! int) continue;
+      final at = m['updatedAt'];
+      final recent = at is Timestamp && now.difference(at.toDate()) < const Duration(hours: 3);
+      final charging = m['charging'] == true;
+      final low = recent && !charging && level <= limit;
+      if (low) {
+        if (_lowAlerted.add(room)) fresh.add('${room == 0 ? '주문용 패드' : '$room번 방 패드'} $level%');
+      } else if (charging || level > limit + 5 || !recent) {
+        _lowAlerted.remove(room);
+      }
+    }
+    if (fresh.isEmpty) return;
+    AlertSounds.instance.play(AlertSoundKind.battery, _audioPlayer);
+    PadIdleHome.bump();
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        duration: const Duration(seconds: 12),
+        backgroundColor: const Color(0xFFB45309),
+        content: Text('🔋 배터리가 부족해요: ${fresh.join(' · ')} — 충전해 주세요'),
+      ));
+  }
+
+  void _checkStale() {
+    final cfg = AlertSounds.instance.stale;
+    if (!mounted || !cfg.enabled) {
+      _lastStaleAlert = null;
+      return;
+    }
+    final now = DateTime.now();
+    final limit = Duration(minutes: cfg.minutes);
+    final forgotten = const Duration(hours: 12);
+    final hasStale = _activeTimes.any((t) {
+      final age = now.difference(t);
+      return age >= limit && age < forgotten;
+    });
+    if (!hasStale) {
+      _lastStaleAlert = null;
+      return;
+    }
+    final last = _lastStaleAlert;
+    if (last != null && now.difference(last) < Duration(minutes: cfg.repeatMinutes)) return;
+    _lastStaleAlert = now;
+    AlertSounds.instance.play(AlertSoundKind.stale, _audioPlayer);
+    PadIdleHome.bump();
+  }
+
   // 223차: 패드 공지 탭에 있을 때 온 새 주문·호출 → [주문 목록] 탭에 표시
   void _markAway() {
     if (mounted && _tabKey != 'orders' && !_newWhileAway) setState(() => _newWhileAway = true);
@@ -217,6 +318,10 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
     _featureSubscription?.cancel();
     _callSubscription?.cancel();
     _orderSubscription?.cancel();
+    _staleSubscription?.cancel(); // 320차
+    AlertSounds.instance.revision.removeListener(_syncBatteryWatch);
+    _batterySubscription?.cancel();
+    _staleTimer?.cancel();
     _categorySubscription?.cancel();
     AlertSounds.instance.detach(); // 312차
     _audioPlayer.dispose();

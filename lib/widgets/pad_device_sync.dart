@@ -29,6 +29,13 @@ class _PadDeviceSyncState extends State<PadDeviceSync> {
   bool? _applied;
   int _gen = 0;
   String? _reported; // 158차: 마지막으로 알린 매장:방:버전
+  // 320차: 배터리 — 3분마다 기기 안에서만 읽고, 바뀐 만큼만(PadDeviceService.shouldReportBattery) 서버에 올림
+  Timer? _batteryTimer;
+  String? _bStore;
+  int? _bRoom;
+  int? _bLevel;
+  bool? _bCharging;
+  DateTime? _bAt;
 
   @override
   void initState() {
@@ -41,6 +48,10 @@ class _PadDeviceSyncState extends State<PadDeviceSync> {
 
   Future<void> _onUser(User? user) async {
     final gen = ++_gen;
+    _bStore = null; // 320차: 로그아웃·계정 바뀜 — 배터리는 다시 로그인한 매장·방으로만 올림
+    _bRoom = null;
+    _bLevel = null;
+    _bAt = null;
     String? store;
     int? room;
     if (user != null) {
@@ -55,14 +66,24 @@ class _PadDeviceSyncState extends State<PadDeviceSync> {
         return;
       }
     }
-    if (gen == _gen && store != null && room != null) unawaited(_reportVersion(store, room));
+    if (gen == _gen && store != null && room != null) {
+      _bStore = store;
+      _bRoom = room;
+      unawaited(_reportVersion(store, room));
+      _startBatteryTimer();
+    }
     // 229차: 관리자 패드(주문용 패드 — 방 0, 토큰 admin)도 버전을 알림 → 매장 설정 '태블릿 앱 버전'에 '관리자 패드'로 보임
     //   (관리자 웹은 브라우저라 AppUpdateService.supported가 false — 안 씀. 자동 실행 설정 구독은 예전처럼 손님 방 패드만)
     if (gen == _gen && user != null && user.uid.startsWith('admin-pad.')) {
       try {
         final claims = await tokenClaimsOf(user);
         final s = claims?['store'];
-        if (gen == _gen && claims?['admin'] == true && s is String) unawaited(_reportVersion(s, 0));
+        if (gen == _gen && claims?['admin'] == true && s is String) {
+          _bStore = s;
+          _bRoom = 0;
+          unawaited(_reportVersion(s, 0));
+          _startBatteryTimer();
+        }
       } catch (_) {}
     }
     if (gen != _gen || store == _store) return;
@@ -93,21 +114,58 @@ class _PadDeviceSyncState extends State<PadDeviceSync> {
     if (v == null) return;
     final key = '$store:$room:${v.code}';
     if (_reported == key) return;
-    try {
-      await FirebaseFirestore.instance
-          .collection('stores')
-          .doc(store)
-          .collection('padTablets')
-          .doc('$room')
-          .set({'versionCode': v.code, 'versionName': v.name, 'updatedAt': FieldValue.serverTimestamp()});
-      _reported = key;
-    } catch (e) {
-      debugPrint('PadDeviceSync: 버전 알림 $e'); // 규칙 배포 전이면 막힘 — 다음에 다시
+    if (await _write(store, room, v.code, v.name, force: true)) _reported = key;
+  }
+
+  /// 320차: 버전·배터리를 한 문서(padTablets/{방})에 같이 씀 — 한 번 쓸 때마다 둘 다 담아서 서로 지우지 않게(set).
+  /// updatedAt은 '마지막으로 신호 온 시각'(배터리 알림이 올 때마다 갱신)
+  Future<bool> _write(String store, int room, int code, String name, {bool force = false}) async {
+    final b = await PadDeviceService.readBattery();
+    final now = DateTime.now();
+    if (!force &&
+        b != null &&
+        !PadDeviceService.shouldReportBattery(
+            level: b.level, charging: b.charging, lastLevel: _bLevel, lastCharging: _bCharging, lastAt: _bAt, now: now)) {
+      return true; // 올릴 필요 없음
     }
+    try {
+      await FirebaseFirestore.instance.collection('stores').doc(store).collection('padTablets').doc('$room').set({
+        'versionCode': code,
+        'versionName': name,
+        if (b != null) 'battery': b.level,
+        if (b != null) 'charging': b.charging,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      if (b != null) {
+        _bLevel = b.level;
+        _bCharging = b.charging;
+        _bAt = now;
+      }
+      return true;
+    } catch (e) {
+      debugPrint('PadDeviceSync: 버전·배터리 알림 $e'); // 규칙 배포 전이면 막힘 — 다음에 다시
+      return false;
+    }
+  }
+
+  void _startBatteryTimer() {
+    _batteryTimer ??= Timer.periodic(const Duration(minutes: 3), (_) => _tickBattery());
+  }
+
+  Future<void> _tickBattery() async {
+    final store = _bStore;
+    final room = _bRoom;
+    if (store == null || room == null || !AppUpdateService.supported) return;
+    try {
+      final v = await AppUpdateService.instance.loadInstalled();
+      if (v == null) return;
+      await _write(store, room, v.code, v.name);
+    } catch (_) {} // 인터넷이 끊겼으면 다음 주기에
   }
 
   @override
   void dispose() {
+    _batteryTimer?.cancel(); // 320차
     _authSub?.cancel();
     _sub?.cancel();
     super.dispose();

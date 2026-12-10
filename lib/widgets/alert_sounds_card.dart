@@ -9,7 +9,7 @@ import 'package:boardpad/services/audio_file_picker.dart';
 const _navy = Color(0xFF1E2B3C);
 
 /// 312차: 관리자 웹 '매장 설정' → 알림음 카드
-/// 관리자 패드 알림음 3가지(새 주문·직원 호출·포스 전송 실패)마다 소리 파일을 올리고 크기를 따로 정함.
+/// 관리자 패드 알림음 5가지(새 주문·직원 호출·포스 전송 실패·지연 주문·배터리 부족)마다 소리 파일을 올리고 크기를 따로 정함.
 /// 파일을 안 올리면 기본음(띵동, 플랫폼6 새 주문은 기차 소리). 바꾸면 바로 저장돼 켜져 있는 관리자 패드에 바로 반영
 class AlertSoundsCard extends StatefulWidget {
   const AlertSoundsCard({super.key});
@@ -25,6 +25,10 @@ class _AlertSoundsCardState extends State<AlertSoundsCard> {
   final _player = AudioPlayer();
   StreamSubscription? _sub;
   Map<AlertSoundKind, AlertSoundConfig> _cfg = {for (final k in AlertSoundKind.values) k: const AlertSoundConfig()};
+  StaleOrderConfig _stale = const StaleOrderConfig(); // 320차: 지연 주문 알림 설정
+  bool _staleBusy = false;
+  LowBatteryConfig _low = const LowBatteryConfig(); // 320차: 배터리 부족 알림 설정
+  bool _lowBusy = false;
   final Map<AlertSoundKind, int> _drag = {}; // 슬라이더를 끄는 동안의 dB (놓으면 저장)
   final Set<AlertSoundKind> _busy = {};
   bool _loaded = false;
@@ -32,10 +36,12 @@ class _AlertSoundsCardState extends State<AlertSoundsCard> {
   @override
   void initState() {
     super.initState();
-    _sub = AlertSoundService.watch().listen((c) {
+    _sub = AlertSoundService.watchAll().listen((a) {
       if (!mounted) return;
       setState(() {
-        _cfg = c;
+        _cfg = a.sounds;
+        _stale = a.stale;
+        _low = a.lowBattery;
         _loaded = true;
       });
       _publish();
@@ -52,9 +58,127 @@ class _AlertSoundsCardState extends State<AlertSoundsCard> {
   void _publish() {
     final files = _cfg.values.where((c) => c.hasFile).length;
     final vols = _cfg.values.where((c) => c.db != 0).length;
-    AlertSoundsCard.summary.value =
-        (files == 0 && vols == 0) ? '모두 기본음' : '소리 파일 $files개 · 크기 조절 $vols개';
+    final base = (files == 0 && vols == 0) ? '모두 기본음' : '소리 파일 $files개 · 크기 조절 $vols개';
+    final stale = _stale.enabled ? ' · 지연 주문 ${_stale.minutes}분 넘으면 ${_stale.repeatMinutes}분마다' : '';
+    final low = _low.enabled ? ' · 배터리 ${_low.percent}% 이하 알림' : '';
+    AlertSoundsCard.summary.value = '$base$stale$low';
   }
+
+  // 320차: 배터리 부족 알림 — 켜기·기준 %
+  static const _percentChoices = [10, 15, 20, 25, 30, 40, 50];
+
+  Future<void> _saveLow(LowBatteryConfig next) async {
+    if (_lowBusy) return;
+    setState(() => _lowBusy = true);
+    try {
+      await AlertSoundService.saveLowBattery(next);
+    } catch (e) {
+      if (mounted) _snack('저장하지 못했어요. ($e)');
+    } finally {
+      if (mounted) setState(() => _lowBusy = false);
+    }
+  }
+
+  Widget _batterySettings() {
+    final items = {..._percentChoices, _low.percent}.toList()..sort();
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFD9DEE6))),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            value: _low.enabled,
+            activeThumbColor: _navy,
+            onChanged: _lowBusy ? null : (v) => _saveLow(_low.copyWith(enabled: v)),
+            title: const Text('배터리 부족 알림 켜기', style: TextStyle(fontWeight: FontWeight.bold)),
+            subtitle: const Text('손님 패드·주문용 패드의 배터리가 기준 % 이하로 내려가면(충전 중이 아닐 때) 관리자 패드가 소리로 알려요. 값은 몇 분마다·변할 때만 올라와서 실시간은 아니에요.'),
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Text('기준'),
+              DropdownButton<int>(
+                value: _low.percent,
+                underline: const SizedBox.shrink(),
+                style: const TextStyle(fontWeight: FontWeight.bold, color: _navy, fontSize: 15),
+                items: [for (final p in items) DropdownMenuItem(value: p, child: Text('$p%'))],
+                onChanged: (_lowBusy || !_low.enabled) ? null : (v) => v == null ? null : _saveLow(_low.copyWith(percent: v)),
+              ),
+              const Text('이하'),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 320차: 지연 주문 알림 — 켜기·기준 분·반복 분 (바꾸면 바로 저장, 켜져 있는 관리자 패드에 바로 반영)
+  static const _minuteChoices = [3, 5, 10, 15, 20, 30, 45, 60, 90, 120];
+
+  Future<void> _saveStale(StaleOrderConfig next) async {
+    if (_staleBusy) return;
+    setState(() => _staleBusy = true);
+    try {
+      await AlertSoundService.saveStale(next);
+    } catch (e) {
+      if (mounted) _snack('저장하지 못했어요. ($e)');
+    } finally {
+      if (mounted) setState(() => _staleBusy = false);
+    }
+  }
+
+  Widget _minutePicker(int value, ValueChanged<int> onChanged) {
+    final items = {..._minuteChoices, value}.toList()..sort();
+    return DropdownButton<int>(
+      value: value,
+      underline: const SizedBox.shrink(),
+      style: const TextStyle(fontWeight: FontWeight.bold, color: _navy, fontSize: 15),
+      items: [for (final m in items) DropdownMenuItem(value: m, child: Text('$m분'))],
+      onChanged: (_staleBusy || !_stale.enabled)
+          ? null
+          : (v) {
+              if (v != null) onChanged(v);
+            },
+    );
+  }
+
+  Widget _staleSettings() => Container(
+        margin: const EdgeInsets.only(top: 12),
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFD9DEE6))),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              value: _stale.enabled,
+              activeThumbColor: _navy,
+              onChanged: _staleBusy ? null : (v) => _saveStale(_stale.copyWith(enabled: v)),
+              title: const Text('지연 주문 알림 켜기', style: TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: const Text('관리자 패드에서 \'완료\'로 안 바꾼 주문(접수·준비중·준비 완료)이 오래 남아 있으면 소리로 알려요.'),
+            ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text('주문 후'),
+                _minutePicker(_stale.minutes, (v) => _saveStale(_stale.copyWith(minutes: v))),
+                const Text('넘게 남아 있으면 한 번 울리고, 그 뒤로도 남아 있으면'),
+                _minutePicker(_stale.repeatMinutes, (v) => _saveStale(_stale.copyWith(repeatMinutes: v))),
+                const Text('마다 다시 울려요.'),
+              ],
+            ),
+          ],
+        ),
+      );
 
   void _snack(String m) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
 
@@ -187,6 +311,8 @@ class _AlertSoundsCardState extends State<AlertSoundsCard> {
               ),
             ],
           ),
+          if (k == AlertSoundKind.stale) _staleSettings(), // 320차
+          if (k == AlertSoundKind.battery) _batterySettings(), // 320차
         ],
       ),
     );

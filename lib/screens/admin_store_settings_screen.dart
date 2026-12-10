@@ -8,6 +8,7 @@ import 'package:boardpad/models/home_extra.dart' show StoreHours;
 import 'package:boardpad/models/order_flow.dart';
 import 'package:boardpad/services/home_layout_service.dart';
 import 'package:boardpad/services/admin_session.dart';
+import 'package:boardpad/services/alert_sound_service.dart' show AlertSoundService, LowBatteryConfig;
 import 'package:boardpad/services/app_update_service.dart' show outdatedRooms;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:boardpad/services/order_flow_service.dart';
@@ -501,18 +502,19 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
                 _summaryRow(_sec('device'), '태블릿 자동 실행', _onOff(snap.data, '켜짐', '꺼짐')),
           ),
           // 218차: 태블릿 앱 버전 · 게임 진행 도구 (카드가 읽은 값 — 요약 칸이 따로 읽지 않음)
-          ValueListenableBuilder<({int total, int old})?>(
+          ValueListenableBuilder<({int total, int old, int low})?>(
             valueListenable: _tabletSummary,
             builder: (context, v, _) => _summaryRow(
               _sec('device'),
-              '태블릿 앱 버전',
+              '태블릿 앱 버전·배터리',
               v == null
                   ? const Text('…', style: TextStyle(color: Colors.black45))
                   : v.total == 0
                       ? const Text('알려 온 태블릿 없음', style: TextStyle(color: Colors.black45))
-                      : v.old == 0
+                      : (v.old == 0 && v.low == 0)
                           ? Text('${v.total}대 모두 최신', style: _valueStyle)
-                          : Text('${v.old}대 예전 버전',
+                          : Text(
+                              [if (v.old > 0) '${v.old}대 예전 버전', if (v.low > 0) '${v.low}대 배터리 부족'].join(' · '),
                               style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red.shade700)),
               icon: Icons.system_update_outlined,
             ),
@@ -939,60 +941,86 @@ class _PadTabletVersions extends StatefulWidget {
 }
 
 /// 218차: '지금 설정' 요약용 태블릿 버전 (전체·예전 버전 수) — _PadTabletVersions가 읽은 값을 같이 씀
-final ValueNotifier<({int total, int old})?> _tabletSummary = ValueNotifier(null);
+final ValueNotifier<({int total, int old, int low})?> _tabletSummary = ValueNotifier(null);
 
 class _PadTabletVersionsState extends State<_PadTabletVersions> {
-  // 화면을 열 때 한 번만 읽음 (방 11개 = 읽기 11회). [새로 보기]로 다시
-  late Future<QuerySnapshot<Map<String, dynamic>>> _future = _load();
+  // 320차: 배터리를 패드가 올려 주므로 한 번 읽고 끝내지 않고 구독함 — 패드가 바뀔 때만 문서 1개씩 읽힘
+  //   (방 11개 처음 11회 + 배터리·버전이 바뀔 때마다 1회, 이 화면을 열어 둔 동안만)
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _stream = StoreScope.col('padTablets').snapshots();
+  LowBatteryConfig _low = const LowBatteryConfig(); // 배터리 빨간 표시 기준(알림 설정의 %, 같은 문서라 읽기 추가 없음)
+  StreamSubscription? _lowSub;
 
-  Future<QuerySnapshot<Map<String, dynamic>>> _load() => StoreScope.col('padTablets').get();
+  @override
+  void initState() {
+    super.initState();
+    _lowSub = AlertSoundService.watchAll().listen((a) {
+      if (mounted) setState(() => _low = a.lowBattery);
+    }, onError: (_) {});
+  }
+
+  @override
+  void dispose() {
+    _lowSub?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      future: _future,
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _stream,
       builder: (context, snap) {
-        final rows = <({int room, int code, String name, DateTime? at})>[];
+        final rows = <({int room, int code, String name, DateTime? at, int? battery, bool charging})>[];
         for (final d in snap.data?.docs ?? const <QueryDocumentSnapshot<Map<String, dynamic>>>[]) {
           final room = int.tryParse(d.id);
           final code = d.data()['versionCode'];
           if (room == null || code is! int) continue;
           final at = d.data()['updatedAt'];
+          final b = d.data()['battery'];
           rows.add((
             room: room,
             code: code,
             name: (d.data()['versionName'] as String?) ?? '',
             at: at is Timestamp ? at.toDate() : null,
+            battery: b is int ? b : null,
+            charging: d.data()['charging'] == true,
           ));
         }
         rows.sort((a, b) => a.room.compareTo(b.room));
         final old = outdatedRooms({for (final r in rows) r.room: r.code}).toSet();
-        if (snap.connectionState == ConnectionState.done && !snap.hasError) {
-          final s = (total: rows.length, old: old.length);
+        // 배터리 부족: 충전 중이 아니고 기준 % 이하, 3시간 안에 신호가 온 패드 (알림 설정을 안 켰어도 기본 20%로 빨갛게)
+        final limit = _low.percent;
+        final now = DateTime.now();
+        bool isLow(({int room, int code, String name, DateTime? at, int? battery, bool charging}) r) =>
+            r.battery != null &&
+            !r.charging &&
+            r.battery! <= limit &&
+            r.at != null &&
+            now.difference(r.at!) < const Duration(hours: 3);
+        final lowRooms = {for (final r in rows) if (isLow(r)) r.room};
+        if (snap.hasData && !snap.hasError) {
+          final s = (total: rows.length, old: old.length, low: lowRooms.length);
           if (_tabletSummary.value != s) {
             WidgetsBinding.instance.addPostFrameCallback((_) => _tabletSummary.value = s); // 그리는 중에 바꾸지 않게
           }
         }
-        String when(DateTime? t) => t == null ? '' : ' · ${t.month}/${t.day} ${t.hour}:${t.minute.toString().padLeft(2, '0')}에 켜짐';
+        String when(DateTime? t) {
+          if (t == null) return '';
+          final m = now.difference(t).inMinutes;
+          final ago = m < 1 ? '방금' : m < 60 ? '$m분 전' : m < 24 * 60 ? '${m ~/ 60}시간 전' : '${t.month}/${t.day}';
+          return ' · $ago 신호';
+        }
+        String bat(({int room, int code, String name, DateTime? at, int? battery, bool charging}) r) =>
+            r.battery == null ? '' : '  🔋${r.battery}%${r.charging ? ' ⚡충전 중' : ''}';
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                const Text('태블릿 앱 버전', style: TextStyle(fontWeight: FontWeight.w600)),
-                const SizedBox(width: 8),
-                TextButton(
-                  onPressed: () => setState(() => _future = _load()),
-                  child: const Text('새로 보기'),
-                ),
-              ],
-            ),
+            const Text('태블릿 앱 버전 · 배터리', style: TextStyle(fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
-            if (snap.connectionState != ConnectionState.done)
-              const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-            else if (snap.hasError)
+            if (snap.hasError)
               Text('읽지 못했어요. Firestore 규칙(배포.bat 5번)을 확인해 주세요.',
                   style: TextStyle(color: Colors.red.shade700))
+            else if (!snap.hasData)
+              const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
             else if (rows.isEmpty)
               const Text('아직 알려 온 태블릿이 없어요. 고도리 앱(APK)으로 로그인한 태블릿이 여기에 나와요.',
                   style: TextStyle(color: Colors.black54))
@@ -1005,14 +1033,14 @@ class _PadTabletVersionsState extends State<_PadTabletVersions> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                       decoration: BoxDecoration(
-                        color: old.contains(r.room) ? const Color(0xFFFDECEC) : const Color(0xFFF5F6F8),
+                        color: (old.contains(r.room) || lowRooms.contains(r.room)) ? const Color(0xFFFDECEC) : const Color(0xFFF5F6F8),
                         borderRadius: BorderRadius.circular(10),
                       ),
                       child: Text(
-                        '${r.room == 0 ? '주문용 패드' : '${r.room}번 방'}  ${r.name}+${r.code}${when(r.at)}',
+                        '${r.room == 0 ? '주문용 패드' : '${r.room}번 방'}  ${r.name}+${r.code}${bat(r)}${when(r.at)}',
                         style: TextStyle(
-                          color: old.contains(r.room) ? Colors.red.shade800 : Colors.black87,
-                          fontWeight: old.contains(r.room) ? FontWeight.w600 : FontWeight.normal,
+                          color: (old.contains(r.room) || lowRooms.contains(r.room)) ? Colors.red.shade800 : Colors.black87,
+                          fontWeight: (old.contains(r.room) || lowRooms.contains(r.room)) ? FontWeight.w600 : FontWeight.normal,
                         ),
                       ),
                     ),
@@ -1020,9 +1048,13 @@ class _PadTabletVersionsState extends State<_PadTabletVersions> {
               ),
               const SizedBox(height: 8),
               Text(
-                old.isEmpty
-                    ? '모든 태블릿이 같은 버전이에요.'
-                    : '빨간 방은 예전 버전이에요. 그 태블릿에서 로고를 빠르게 10번 누르고 PIN을 넣은 뒤 [새 버전 설치]를 눌러 주세요.',
+                [
+                  old.isEmpty
+                      ? '모든 태블릿이 같은 버전이에요.'
+                      : '빨간 방은 예전 버전이에요. 그 태블릿에서 로고를 빠르게 10번 누르고 PIN을 넣은 뒤 [새 버전 설치]를 눌러 주세요.',
+                  if (lowRooms.isNotEmpty) '배터리가 $limit% 이하인 패드가 있어요(충전 중 아님). 충전해 주세요.',
+                  '배터리는 몇 분마다·바뀔 때만 올라오는 값이라 실시간보다 몇 분 늦을 수 있어요. 배터리가 안 보이면 그 태블릿이 새 앱 버전이 아닌 거예요.',
+                ].join('\n'),
                 style: const TextStyle(color: Colors.black54, height: 1.45),
               ),
             ],

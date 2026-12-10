@@ -10,6 +10,8 @@ import 'package:boardpad/services/task_service.dart';
 import 'package:boardpad/utils/csv_export.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/stock_item_picker.dart';
+import 'package:boardpad/widgets/task_kind_manager.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
@@ -34,6 +36,7 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
   bool? _on;
   List<TaskShift>? _shifts;
   bool _started = false;
+  TaskKindConfig _kinds = TaskKindConfig.empty; // 317차: 매장 완료 유형 설정 (화면 열 때 한 번 읽음)
 
   // 현황 날짜 (한국 날짜 0시를 UTC로 — DateTime.utc(y, m, d))
   late DateTime _day = _todayKst();
@@ -71,6 +74,9 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
   void _start() {
     if (_started) return;
     _started = true;
+    TaskService.loadKinds().then((k) {
+      if (mounted) setState(() => _kinds = k);
+    }).catchError((_) {});
     _subs.add(TaskService.watchShifts().listen((v) {
       if (mounted) setState(() => _shifts = v);
     }, onError: (e) => _toast('타임을 읽지 못했어요. 보안 규칙(배포 5번)을 확인해 주세요. ($e)')));
@@ -589,9 +595,13 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                     Text(s.tasks[j].title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                    AdminBadge(TaskKind.names[s.tasks[j].kind] ?? '', color: _kindColor(s.tasks[j].kind)),
+                    AdminBadge(s.tasks[j].isCustom ? s.tasks[j].kindLabel : _kinds.labelOf(s.tasks[j].kind), color: _kindColor(s.tasks[j].kind)),
+                    if (s.tasks[j].isCustom && s.tasks[j].notify) const AdminBadge('사장님 알림', color: kAdminWarn, icon: Icons.notifications_active_outlined),
                     if (s.tasks[j].linksStock)
                       AdminBadge('재고 ${s.tasks[j].stockName} ${s.tasks[j].stockMode == 'set' ? '수량으로' : '빼기'}',
+                          color: kAdminOk, icon: Icons.inventory_2_outlined),
+                    if (s.tasks[j].kind == TaskKind.expiry && s.tasks[j].portions.isNotEmpty)
+                      AdminBadge('재고 ${s.tasks[j].portions.length}곳 ${s.tasks[j].stockMode == 'add' ? '더하기' : '수량으로'}',
                           color: kAdminOk, icon: Icons.inventory_2_outlined),
                   ]),
                   if (_taskDetail(s.tasks[j]).isNotEmpty)
@@ -645,6 +655,7 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
         TaskKind.confirm => kAdminInfo,
         TaskKind.number => const Color(0xFF7B4FC9),
         TaskKind.expiry => kAdminWarn,
+        TaskKind.custom => kAdminAccent,
         _ => kAdminMuted,
       };
 
@@ -653,6 +664,7 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
         if (t.kind == TaskKind.confirm) '"${t.confirmShown}"',
         if (t.kind == TaskKind.number) '"${t.questionShown}"${t.unit.isEmpty ? '' : ' (${t.unit})'}',
         if (t.kind == TaskKind.expiry && t.products.isNotEmpty) t.products.join(', '),
+        if (t.isCustom && t.fields.isNotEmpty) t.fields.map((f) => f.label).join(' · '),
         if (t.memo.isNotEmpty) t.memo,
       ].join(' · ');
 
@@ -717,6 +729,11 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
       context: context,
       builder: (_) => _TaskDialog(
         task: index == null ? TaskItem(id: TaskService.newId(), title: '') : s.tasks[index],
+        config: _kinds,
+        onConfig: (c) async {
+          await TaskService.saveKinds(c);
+          if (mounted) setState(() => _kinds = c);
+        },
       ),
     );
     if (t == null) return;
@@ -987,13 +1004,33 @@ class _ShiftDialogState extends State<_ShiftDialog> {
   }
 }
 
+/// 317차: 할 일 추가 창의 유형 카드 한 장
+class _KindEntry {
+  final String kind; // plain·confirm·number·expiry·custom
+  final String typeId; // custom일 때만
+  final String label;
+  final String help;
+  final IconData icon;
+  const _KindEntry(this.kind, this.typeId, this.label, this.help, this.icon);
+}
+
 /// 할 일 만들기·고치기
 class _TaskDialog extends StatefulWidget {
-  const _TaskDialog({required this.task});
+  const _TaskDialog({required this.task, required this.config, required this.onConfig});
   final TaskItem task;
+  final TaskKindConfig config;
+  final Future<void> Function(TaskKindConfig) onConfig; // 완료 유형 관리에서 저장
 
   @override
   State<_TaskDialog> createState() => _TaskDialogState();
+}
+
+/// 314차: 소분 품목 한 줄(이름 + 이은 재고 품목)
+class _PortionDraft {
+  _PortionDraft({String name = '', this.stockId = '', this.stockName = ''}) : name = TextEditingController(text: name);
+  final TextEditingController name;
+  String stockId;
+  String stockName;
 }
 
 class _TaskDialogState extends State<_TaskDialog> {
@@ -1002,132 +1039,380 @@ class _TaskDialogState extends State<_TaskDialog> {
   late final _confirm = TextEditingController(text: widget.task.confirmText);
   late final _question = TextEditingController(text: widget.task.question);
   late final _unit = TextEditingController(text: widget.task.unit);
-  late final _products = TextEditingController(text: widget.task.products.join(', '));
   late String _kind = widget.task.kind;
+  late String _typeId = widget.task.typeId; // 317차: kind == custom 일 때 고른 직접 만든 유형
+  late TaskKindConfig _config = widget.config;
   String? _error;
   // 239차: 숫자 입력 → 재고 품목 잇기 (재고관리를 쓰는 매장만 — 못 읽으면 칸을 숨김)
   late String _stockId = widget.task.stockItemId;
   late String _stockName = widget.task.stockName;
-  late String _stockMode = widget.task.stockMode;
+  late String _stockMode = widget.task.stockMode == 'set' ? 'set' : 'use';
+  // 314차: 소분 품목마다 재고 품목 잇기 + 재고 반영 방식(더하기 / 지금 수량으로)
+  late final List<_PortionDraft> _portions = [
+    for (final p in widget.task.products)
+      _PortionDraft(name: p, stockId: widget.task.portionFor(p)?.stockItemId ?? '', stockName: widget.task.portionFor(p)?.stockName ?? ''),
+  ];
+  late String _portionMode = widget.task.kind == TaskKind.expiry && widget.task.stockMode == 'add' ? 'add' : 'set';
   late final Future<List<StockItem>> _stockItems = StockService.loadItems(activeOnly: true);
 
+  @override
+  void dispose() {
+    for (final c in [_title, _memo, _confirm, _question, _unit]) {
+      c.dispose();
+    }
+    for (final d in _portions) {
+      d.name.dispose();
+    }
+    super.dispose();
+  }
+
+  /// 317차: 카드로 보일 유형 — 켜 둔 기본 유형 + 직접 만든 유형 (이미 고른 숨긴 유형·지운 유형도 고치는 동안은 보임)
+  List<_KindEntry> _entries() {
+    final out = <_KindEntry>[];
+    for (final k in TaskKind.all) {
+      if (_config.hidden.contains(k) && !(_kind == k)) continue;
+      out.add(_KindEntry(k, '', _config.labelOf(k), TaskKind.help[k]!, kTaskKindBuiltinIcons[k]!));
+    }
+    for (final c in _config.custom) {
+      out.add(_KindEntry(TaskKind.custom, c.id, c.label, c.help.isNotEmpty ? c.help : '입력 ${c.fields.length}칸${c.notify ? ' · 사장님 알림' : ''}', taskTypeIcon(c.icon)));
+    }
+    if (_kind == TaskKind.custom && !_config.custom.any((c) => c.id == _typeId)) {
+      final t = widget.task;
+      out.add(_KindEntry(TaskKind.custom, _typeId, t.kindLabel, '지워진 유형 — 이 할 일에 저장된 내용 그대로', taskTypeIcon(t.typeIcon)));
+    }
+    return out;
+  }
+
+  /// 완료 유형 카드 하나 — 고르면 남색 테두리 + 체크
+  Widget _kindCard(_KindEntry e) {
+    final on = _kind == e.kind && _typeId == e.typeId;
+    return Expanded(
+      child: Material(
+        color: on ? kAdminAccentSoft : Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: on ? kAdminAccent : kAdminBorder, width: on ? 1.6 : 1),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () => setState(() {
+            _kind = e.kind;
+            _typeId = e.typeId;
+          }),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(color: on ? kAdminAccent : const Color(0xFFF1F3F6), borderRadius: BorderRadius.circular(9)),
+                  child: Icon(e.icon, size: 18, color: on ? Colors.white : kAdminMuted),
+                ),
+                const Spacer(),
+                if (on) const Icon(Icons.check_circle, size: 18, color: kAdminAccent),
+              ]),
+              const SizedBox(height: 8),
+              Text(e.label, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 3),
+              Text(e.help, style: const TextStyle(fontSize: 12, color: kAdminMuted, height: 1.35)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 2칸씩 줄을 지어 카드를 보임 (최대 8개 = 4줄)
+  Widget _kindCards() {
+    final list = _entries();
+    return Column(children: [
+      for (var i = 0; i < list.length; i += 2)
+        Padding(
+          padding: EdgeInsets.only(bottom: i + 2 < list.length ? 10 : 0),
+          child: IntrinsicHeight(
+            child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              _kindCard(list[i]),
+              const SizedBox(width: 10),
+              if (i + 1 < list.length) _kindCard(list[i + 1]) else const Expanded(child: SizedBox()),
+            ]),
+          ),
+        ),
+      Align(
+        alignment: Alignment.centerRight,
+        child: TextButton.icon(
+          onPressed: _manageKinds,
+          icon: const Icon(Icons.dashboard_customize_outlined, size: 18),
+          label: Text('완료 유형 관리 (${_config.visibleCount}/${TaskKindConfig.maxVisible})'),
+        ),
+      ),
+    ]);
+  }
+
+  Future<void> _manageKinds() async {
+    final c = await showTaskKindManager(context, _config);
+    if (c == null || !mounted) return;
+    try {
+      await widget.onConfig(c);
+    } catch (e) {
+      if (mounted) setState(() => _error = '유형 설정을 저장하지 못했어요: $e');
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _config = c;
+      _error = null;
+      // 고르고 있던 유형이 지워졌거나 숨겨졌으면 그대로 두고(저장된 내용으로 고칠 수 있게) 카드 목록만 바뀜
+    });
+  }
+
+  /// 직접 만든 유형을 고른 때의 안내 상자
+  Widget _customPanel() {
+    final t = _config.typeById(_typeId);
+    final fields = t?.fields ?? widget.task.fields;
+    final notify = t?.notify ?? widget.task.notify;
+    return _panel('${t?.label ?? widget.task.kindLabel} 설정', [
+      if (fields.isEmpty) const Text('입력 칸 없이 [완료]만 누르면 돼요.', style: TextStyle(fontSize: 13, color: kAdminMuted)),
+      for (final f in fields)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Row(children: [
+            const Icon(Icons.subdirectory_arrow_right_rounded, size: 16, color: kAdminMuted),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '${f.label} — ${TaskField.typeNames[f.type]}${f.unit.isEmpty ? '' : ' (${f.unit})'}${f.stockItemId.isNotEmpty ? ' · 재고 ${f.stockName}' : ''}',
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
+          ]),
+        ),
+      if (notify)
+        const Padding(
+          padding: EdgeInsets.only(top: 4),
+          child: Text('완료하면 사장님 폰에 알림이 가요.', style: TextStyle(fontSize: 13, color: kAdminWarn, fontWeight: FontWeight.w700)),
+        ),
+      const SizedBox(height: 6),
+      const Text('입력 칸·알림은 [완료 유형 관리]에서 고쳐요. 고친 뒤에는 이 할 일을 다시 저장해야 반영돼요.', style: TextStyle(fontSize: 12, color: kAdminMuted, height: 1.4)),
+    ]);
+  }
+
+  /// 고른 유형의 자세한 설정 칸 묶음
+  Widget _panel(String title, List<Widget> children) => Container(
+        margin: const EdgeInsets.only(top: 14),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: kAdminBorder)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: kAdminMuted)),
+          const SizedBox(height: 12),
+          ...children,
+        ]),
+      );
+
+  Future<void> _pickNumberStock(List<StockItem> items) async {
+    final r = await pickStockItem(context, items, selectedId: _stockId, allowNone: true, title: '이을 재고 품목');
+    if (r == null || !mounted) return;
+    setState(() {
+      _stockId = r.item?.id ?? '';
+      _stockName = r.item?.name ?? '';
+      final unit = r.item?.unit;
+      if (unit != null && unit.isNotEmpty && _unit.text.trim().isEmpty) _unit.text = unit;
+    });
+  }
+
+  Future<void> _pickPortionStock(_PortionDraft d, List<StockItem> items) async {
+    final r = await pickStockItem(context, items, selectedId: d.stockId, allowNone: true, title: '이 소분 품목의 재고');
+    if (r == null || !mounted) return;
+    setState(() {
+      d.stockId = r.item?.id ?? '';
+      d.stockName = r.item?.name ?? '';
+      if (d.name.text.trim().isEmpty && r.item != null) d.name.text = r.item!.name;
+    });
+  }
+
+  // 239차 + 314차: 숫자 입력 → 재고 품목 잇기 (검색해서 고름)
   Widget _stockLink() => FutureBuilder<List<StockItem>>(
         future: _stockItems,
         builder: (context, snap) {
           if (snap.hasError) {
-            return const Padding(
-              padding: EdgeInsets.only(bottom: 8),
-              child: Text('재고관리를 켜면 이 숫자로 재고를 바로 바꿀 수 있어요.', style: TextStyle(fontSize: 12, color: Colors.black45)),
-            );
+            return const Text('재고관리를 켜면 이 숫자로 재고를 바로 바꿀 수 있어요.', style: TextStyle(fontSize: 12, color: Colors.black45));
           }
           if (!snap.hasData) return const SizedBox(height: 4);
           final items = snap.data!;
-          final known = items.any((e) => e.id == _stockId);
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            DropdownButtonFormField<String>(
-              initialValue: known ? _stockId : '',
-              isExpanded: true,
-              decoration: toolInput(label: '재고 품목 잇기 (선택)'),
-              items: [
-                const DropdownMenuItem(value: '', child: Text('잇지 않음 — 기록만')),
-                for (final e in items) DropdownMenuItem(value: e.id, child: Text('${e.name} (${e.categoryLabel})')),
-              ],
-              onChanged: (v) => setState(() {
-                _stockId = v ?? '';
-                _stockName = items.where((e) => e.id == _stockId).firstOrNull?.name ?? '';
-                final unit = items.where((e) => e.id == _stockId).firstOrNull?.unit;
-                if (unit != null && _unit.text.trim().isEmpty) _unit.text = unit;
+            const ToolFieldLabel('재고 품목 잇기 (선택)'),
+            StockPickField(
+              label: '재고 품목',
+              name: _stockName,
+              placeholder: '잇지 않음 — 기록만 (눌러서 찾기)',
+              onTap: () => _pickNumberStock(items),
+              onClear: () => setState(() {
+                _stockId = '';
+                _stockName = '';
               }),
             ),
-            if (_stockId.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: ToolSegment<String>(
-                  value: _stockMode,
-                  onChanged: (v) => setState(() => _stockMode = v),
-                  options: const [('use', '쓴 만큼 재고에서 빼기', null), ('set', '그 숫자를 지금 수량으로', null)],
-                ),
+            if (_stockId.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              ToolSegment<String>(
+                value: _stockMode,
+                onChanged: (v) => setState(() => _stockMode = v),
+                options: const [('use', '쓴 만큼 재고에서 빼기', null), ('set', '그 숫자를 지금 수량으로', null)],
               ),
-            const SizedBox(height: 8),
+            ],
           ]);
         },
       );
 
+  // 314차: 소분 품목 목록 — 품목마다 재고 품목을 이을 수 있음
+  Widget _portionEditor() => FutureBuilder<List<StockItem>>(
+        future: _stockItems,
+        builder: (context, snap) {
+          final items = snap.data; // null = 아직 읽는 중이거나 재고관리를 안 씀
+          final linked = _portions.any((d) => d.stockId.isNotEmpty);
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const ToolFieldLabel('소분 품목 (선택)'),
+            if (_portions.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: Text('적어 두면 패드에서 목록에서 고르기만 하면 돼요. 안 적으면 패드에서 직접 써요.', style: TextStyle(fontSize: 12.5, color: kAdminMuted)),
+              ),
+            for (final d in _portions)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(children: [
+                  Expanded(
+                    flex: 5,
+                    child: TextField(controller: d.name, maxLength: 30, decoration: toolInput(hint: '품목 이름 (예: 바닐라 시럽)').copyWith(counterText: '')),
+                  ),
+                  if (items != null) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      flex: 5,
+                      child: StockPickField(
+                        label: '',
+                        dense: true,
+                        name: d.stockName,
+                        placeholder: '재고 잇기 (선택)',
+                        onTap: () => _pickPortionStock(d, items),
+                        onClear: () => setState(() {
+                          d.stockId = '';
+                          d.stockName = '';
+                        }),
+                      ),
+                    ),
+                  ],
+                  IconButton(
+                    tooltip: '이 품목 빼기',
+                    onPressed: () => setState(() => _portions.remove(d)),
+                    icon: const Icon(Icons.close, size: 18, color: Colors.black38),
+                  ),
+                ]),
+              ),
+            if (_portions.length < 20)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => setState(() => _portions.add(_PortionDraft())),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('품목 추가'),
+                ),
+              ),
+            if (snap.hasError)
+              const Padding(
+                padding: EdgeInsets.only(top: 4),
+                child: Text('재고관리를 켜면 소분한 수를 재고에도 바로 넣을 수 있어요.', style: TextStyle(fontSize: 12, color: Colors.black45)),
+              ),
+            if (linked) ...[
+              const SizedBox(height: 8),
+              const ToolFieldLabel('재고 수는 이렇게 넣어요'),
+              ToolSegment<String>(
+                value: _portionMode,
+                onChanged: (v) => setState(() => _portionMode = v),
+                options: const [('set', '입력한 수를 지금 재고로', null), ('add', '소분한 수만큼 재고에 더하기', null)],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _portionMode == 'add'
+                    ? '패드에서 소분을 완료할 때 만든 개수를 적으면 그만큼 재고가 늘어요. 유통기한도 같이 저장돼요.'
+                    : '패드에서 소분을 완료할 때 지금 남은 재고 수를 적으면 재고가 그 수로 바뀌어요. 유통기한도 같이 저장돼요.',
+                style: const TextStyle(fontSize: 12.5, color: kAdminMuted, height: 1.4),
+              ),
+            ],
+          ]);
+        },
+      );
+
+  void _save() {
+    final title = _title.text.trim();
+    final type = _kind == TaskKind.custom ? _config.typeById(_typeId) : null;
+    if (title.isEmpty) return setState(() => _error = '할 일을 써 주세요.');
+    final drafts = [for (final d in _portions) if (d.name.text.trim().isNotEmpty) d];
+    final names = drafts.map((d) => d.name.text.trim()).toList();
+    if (_kind == TaskKind.expiry && names.toSet().length != names.length) return setState(() => _error = '같은 소분 품목 이름이 두 번 있어요.');
+    Navigator.pop(
+      context,
+      widget.task.copyWith(
+        title: title,
+        memo: _memo.text.trim(),
+        kind: _kind,
+        typeId: _kind == TaskKind.custom ? _typeId : '',
+        typeLabel: type?.label ?? (_kind == TaskKind.custom ? widget.task.typeLabel : ''),
+        typeIcon: type?.icon ?? widget.task.typeIcon,
+        fields: _kind == TaskKind.custom ? (type?.fields ?? widget.task.fields) : const [],
+        notify: _kind == TaskKind.custom ? (type?.notify ?? widget.task.notify) : false,
+        confirmText: _confirm.text.trim(),
+        question: _question.text.trim(),
+        unit: _unit.text.trim(),
+        products: names.take(20).toList(),
+        stockItemId: _kind == TaskKind.number ? _stockId : '',
+        stockName: _kind == TaskKind.number ? _stockName : '',
+        stockMode: _kind == TaskKind.expiry ? _portionMode : _stockMode,
+        portions: _kind == TaskKind.expiry
+            ? [for (final d in drafts.take(20)) if (d.stockId.isNotEmpty) PortionLink(d.name.text.trim(), d.stockId, d.stockName)]
+            : const [],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    InputDecoration deco(String label, [String? hint]) =>
-        toolInput(label: label, hint: hint).copyWith(counterText: '');
+    InputDecoration deco(String hint) => toolInput(hint: hint).copyWith(counterText: '');
     return ToolDialogShell(
       icon: Icons.checklist_rounded,
       title: widget.task.title.isEmpty ? '할 일 추가' : '할 일 수정',
       subtitle: '타임마다 매장 패드 [업무] 탭에 나와요.',
-      width: 540,
+      width: 580,
       children: [
-            const ToolFieldLabel('할 일'),
-            TextField(controller: _title, maxLength: 60, decoration: deco('', '예: 시럽 소분하기')),
+        const ToolFieldLabel('할 일'),
+        TextField(controller: _title, maxLength: 60, decoration: deco('예: 시럽 소분하기')),
+        const SizedBox(height: 14),
+        const ToolFieldLabel('설명 (선택)'),
+        TextField(controller: _memo, maxLength: 100, decoration: deco('예: 냉장고 2번 칸, 소분 통에 날짜 스티커')),
+        const SizedBox(height: 18),
+        const ToolFieldLabel('[완료]를 누르면'),
+        _kindCards(),
+        if (_kind == TaskKind.confirm)
+          _panel('확인 문구 설정', [
+            const ToolFieldLabel('확인 문구'),
+            TextField(controller: _confirm, maxLength: 60, decoration: deco('예: 토스 포스에도 재고를 적었나요?')),
+          ]),
+        if (_kind == TaskKind.number)
+          _panel('숫자 입력 설정', [
+            const ToolFieldLabel('질문'),
+            TextField(controller: _question, maxLength: 60, decoration: deco('예: 슬리브 몇 개 갈았나요?')),
             const SizedBox(height: 12),
-            TextField(controller: _memo, maxLength: 100, decoration: deco('설명 (선택)', '예: 냉장고 2번 칸, 소분 통에 날짜 스티커')),
-            const SizedBox(height: 4),
-            const ToolFieldLabel('[완료]를 누르면'),
-            const SizedBox(height: 4),
-            RadioGroup<String>(
-              groupValue: _kind,
-              onChanged: (v) => setState(() => _kind = v ?? TaskKind.plain),
-              child: Column(children: [
-                for (final k in TaskKind.all)
-                  RadioListTile<String>(
-                    value: k,
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    activeColor: kAdminAccent,
-                    title: Text(TaskKind.names[k]!),
-                    subtitle: Text(TaskKind.help[k]!, style: const TextStyle(fontSize: 12)),
-                  ),
-              ]),
-            ),
-            if (_kind == TaskKind.confirm)
-              TextField(controller: _confirm, maxLength: 60, decoration: deco('확인 문구', '예: 토스 포스에도 재고를 적었나요?')),
-            if (_kind == TaskKind.number) ...[
-              TextField(controller: _question, maxLength: 60, decoration: deco('질문', '예: 슬리브 몇 개 갈았나요?')),
-              TextField(controller: _unit, maxLength: 10, decoration: deco('단위 (선택)', '예: 개')),
-              _stockLink(), // 239차
-            ],
-            if (_kind == TaskKind.expiry)
-              TextField(
-                controller: _products,
-                maxLength: 300,
-                decoration: deco('소분 품목 (선택 — 쉼표로)', '예: 바닐라 시럽, 우유, 휘핑크림'),
-              ),
-            if (_error != null) ToolNotice(text: _error!, kind: ToolNoticeKind.danger),
+            const ToolFieldLabel('단위 (선택)'),
+            TextField(controller: _unit, maxLength: 10, decoration: deco('예: 개')),
+            const SizedBox(height: 12),
+            _stockLink(),
+          ]),
+        if (_kind == TaskKind.expiry) _panel('소분 설정', [_portionEditor()]),
+        if (_kind == TaskKind.custom) _customPanel(),
+        if (_error != null) ...[const SizedBox(height: 12), ToolNotice(text: _error!, kind: ToolNoticeKind.danger)],
       ],
       actions: [
         ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context)),
-        ToolDialogButton(
-          label: '저장',
-          primary: true,
-          onPressed: () {
-            final title = _title.text.trim();
-            if (title.isEmpty) return setState(() => _error = '할 일을 써 주세요.');
-            Navigator.pop(
-              context,
-              widget.task.copyWith(
-                title: title,
-                memo: _memo.text.trim(),
-                kind: _kind,
-                confirmText: _confirm.text.trim(),
-                question: _question.text.trim(),
-                unit: _unit.text.trim(),
-                products: [
-                  for (final p in _products.text.split(RegExp(r'[,，\n]')))
-                    if (p.trim().isNotEmpty) p.trim(),
-                ].take(20).toList(),
-                stockItemId: _kind == TaskKind.number ? _stockId : '',
-                stockName: _kind == TaskKind.number ? _stockName : '',
-                stockMode: _stockMode,
-              ),
-            );
-          },
-        ),
+        ToolDialogButton(label: '저장', primary: true, onPressed: _save),
       ],
     );
   }

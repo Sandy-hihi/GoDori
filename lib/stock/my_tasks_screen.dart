@@ -223,7 +223,7 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
   }
 
   Widget _taskRow(int n, TaskItem t) {
-    final kind = _kindLabel[t.kind];
+    final kind = t.isCustom ? t.kindLabel : _kindLabel[t.kind];
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [

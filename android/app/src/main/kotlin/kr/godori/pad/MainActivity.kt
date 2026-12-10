@@ -43,6 +43,20 @@ class MainActivity : FlutterActivity() {
                 "canInstall" -> result.success(AppUpdater.canInstall(this))
                 // 160차: 태블릿이 켜진 뒤 지난 시간(밀리초) — 아침에 켜질 때만 새 버전 설치 화면을 저절로 띄우려고
                 "uptimeMs" -> result.success(android.os.SystemClock.elapsedRealtime())
+                // 320차: 배터리 — 잔량(0~100)과 충전 중 여부. 관리자 웹 '태블릿 배터리'·부족 알림용 (권한 필요 없음)
+                "battery" -> {
+                    val i = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                    val level = i?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                    val scale = i?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1) ?: -1
+                    val status = i?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) ?: -1
+                    if (level < 0 || scale <= 0) {
+                        result.success(null)
+                    } else {
+                        val charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
+                            status == android.os.BatteryManager.BATTERY_STATUS_FULL
+                        result.success(mapOf("level" to (level * 100 / scale), "charging" to charging))
+                    }
+                }
                 // 172차: 유튜브 앱에서 바로 검색 — 검색 주소(youtube.com/results?search_query=…)로 열면
                 //   유튜브 앱이 검색어를 버리고 첫 화면만 켜서, 유튜브 앱의 검색(ACTION_SEARCH + query)으로 엶.
                 //   유튜브 앱이 없으면 false → 패드가 검색 주소를 브라우저로 엶

@@ -40,6 +40,17 @@
 //     상품 ID·수량·고른 선택지 ID/이름뿐 — 가격·손님·테이블 정보는 안 보냄). 서버가 메뉴 연결을 거꾸로 찾아 재고를 빼고,
 //     포스에서 주문을 취소하면(또는 결제 없이 비우면) 되돌림. 주문을 읽기만 함(바꾸지 않음) · 타이머로 훑지 않음 —
 //     포스 이벤트(order add·update·complete)가 올 때만, 같은 내용이면 안 보내고, 한 번에 하나씩 차례로(서버 한도 보호)
+//   319차 0.5.0(같은 버전, 검수 전): 자리 이동도 토스가 '원래 주문 취소 + 새 주문(새 줄 ID)'으로 처리해 고도리에 '포스에서 취소'로 뜨던 것 —
+//     줄 ID로 못 찾으면 내용으로 한 번 더 찾음(다른 테이블만, 후보가 딱 하나일 때만, 아니면 예전처럼 취소):
+//       ① 빈 테이블로 자리 이동 = 취소 전후 20초 안에 새로 생긴 주문(openedAt·createdAt)의 상품·옵션·수량이 취소된 주문과 똑같음
+//       ② 다른 고도리 주문 테이블로 합석 = 20초 안에 바뀐 주문(updatedAt)이고, 지금 내용 = 그 주문을 전에 본 내용 + 취소된 내용
+//          (전에 본 내용이 없는 주문 — 직원이 포스에서만 받은 테이블 — 이면 짐작하지 않고 취소로)
+//       고도리가 방금(30초 안) 패드 주문을 넣은 포스 주문은 후보에서 뺌 — 다른 방이 같은 상품을 주문한 것과 헷갈리지 않게
+//     (116차 '줄 개수만 보고 짐작'은 진짜 취소를 잘못 봐서 뺐음 — 이번엔 시각 + 내용이 정확히 맞아야 함) 서버 기록엔 '(추정)'. 주문은 읽기만
+//   314차 0.5.0(같은 버전, 검수 전): 토스 검수 권고(0.4.12 조건부 승인) — 구성품 줄을 덧붙인 뒤 주문을 다시 읽어(getOrder)
+//     그 주문의 구성품 줄이 0원(chargePrice 0)인지 확인. 아니면(구성표의 옵션이 포스에서 사라졌거나 값이 바뀌어 할인이 모자람)
+//     운영자 알림(poll notes → 운영자 페이지 '포스 플러그인' 창) + 서버 기록·Sentry + 포스 화면 안내(결제 전에 직원이 고치게).
+//     주문은 바꾸지 않음(읽기만) — SDK에 줄 지우기·고치기가 없어서 사람이 포스에서 고침
 //   284차 0.4.12: 구성품 조건 여러 개(whenChoices — 모두 골랐을 때만, 예: 로제 + 치즈 추가)
 //   251차 0.4.11: 0.4.10의 '포스 설정 → 외부서비스 설정에 연결 코드'는 웹 워커 플러그인엔 그 화면이 없어서 못 씀 →
 //     운영자가 운영자 페이지에서 이 포스의 시리얼을 미리 등록 → 30분 안에 이 포스가 보낸 신호에 한 번만 열쇠(서버).
@@ -436,6 +447,8 @@ async function place(o: Obj) {
     return;
   }
   await remember(orderId, info);
+  placedAt.set(String(info.posOrderId), Date.now()); // 319차: 고도리가 방금 넣은 주문은 '자리 이동·합석' 후보에서 뺌
+  if (placedAt.size > 200) placedAt.delete(placedAt.keys().next().value as string);
   kickSetParts(info.posOrderId);
   const amount = posOrder && posOrder.chargePrice ? posOrder.chargePrice.chargePriceValue : null;
   sLog("info", `패드 주문을 포스에 넣음 — ${info.tableTitle}${info.appended ? " (덧붙임)" : ""}`, { room, posOrderId: info.posOrderId, lines: info.lineIds.length, amount });
@@ -631,7 +644,7 @@ async function addSetParts(posOrderId: string) {
     added[itemId] = got + missing;
   }
   if (!lineItems.length) return;
-  await posPluginSdk.order.addMenu(posOrderId, { discounts: [], lineItems } as any);
+  const placed = (await posPluginSdk.order.addMenu(posOrderId, { discounts: [], lineItems } as any)) as Obj;
   all[posOrderId] = added;
   const keys = Object.keys(all);
   for (const k of keys.slice(0, Math.max(0, keys.length - 200))) delete all[k];
@@ -639,6 +652,37 @@ async function addSetParts(posOrderId: string) {
   const done = lineItems.map((l) => `${l.item.title}(-${l.discounts ? l.discounts[0].amountMoney.value : 0})`).join(", ");
   console.log(`[고도리] 세트 구성품 덧붙임 ${posOrderId}:`, done);
   setLog("info", `덧붙임 ${posOrderId}: ${done}`);
+  await checkZeroParts(posOrderId, placed);
+}
+
+// 314차(토스 검수 권고): 구성품 줄을 덧붙인 뒤 그 주문의 구성품 줄(memo SET_MEMO)이 손님 계산서에 0원인지 확인 → 아니면 알림만(주문은 안 바꿈)
+//   addMenu가 돌려준 주문을 먼저 쓰고(줄이 없으면 getOrder로 다시 읽음), 새 줄만이 아니라 그 주문의 구성품 줄 전체를 봄
+//   (포스가 같은 줄에 합쳐도 놓치지 않게). 같은 줄은 한 번만 알림(zeroWarned). 음수(할인이 더 큼)는 손님 손해가 아니라 안 잡음
+const zeroWarned = new Set<string>();
+async function checkZeroParts(posOrderId: string, placed: Obj | null) {
+  let order = placed && Array.isArray(placed.lineItems) && placed.lineItems.length ? placed : null;
+  if (!order) {
+    try {
+      order = (await posPluginSdk.order.getOrder(posOrderId)) as Obj;
+    } catch (e) {
+      sLog("warn", `구성품 0원 확인용 주문 읽기 실패 ${posOrderId}: ${errText(e)}`);
+      return;
+    }
+  }
+  const bad = ((order.lineItems as Obj[]) || []).filter((li) =>
+    String(li.memo || "") === SET_MEMO && num(li.chargePrice && li.chargePrice.value) > 0 && !zeroWarned.has(`${posOrderId}:${String(li.id)}`));
+  if (!bad.length) return;
+  for (const li of bad) zeroWarned.add(`${posOrderId}:${String(li.id)}`);
+  if (zeroWarned.size > 500) zeroWarned.clear();
+  const total = bad.reduce((s, li) => s + num(li.chargePrice && li.chargePrice.value), 0);
+  const what = bad.slice(0, 2).map((li) => `${String((li.item && li.item.title) || "").slice(0, 20)} ${num(li.chargePrice && li.chargePrice.value)}원`).join(", ")
+    + (bad.length > 2 ? ` 외 ${bad.length - 2}줄` : "");
+  pushNote(`nonzero:${posOrderId}:${bad.map((li) => String(li.id)).join(",")}`,
+    `세트 구성품 줄이 0원이 아니에요(+${total}원) — 결제 전에 포스에서 그 줄을 지우거나 할인, 관리자 웹 '세트 구성품'의 옵션 확인. 포스 주문 ${posOrderId}: ${what}`);
+  setLog("error", `0원 아님 ${posOrderId}: ${what}`);
+  try {
+    posPluginSdk.toast.warn({ message: `세트 구성품 줄에 ${total}원이 남았어요 — 결제 전에 포스에서 '${SET_MEMO}' 줄을 확인해 주세요` });
+  } catch (e) { /* 화면 안내 실패는 무시(알림은 보냄) */ }
 }
 
 // ── 포스 주문 상태 알림 ──
@@ -680,6 +724,14 @@ async function reportOnce(posOrderId: string, why: string) {
     const unpaid = num(pp.paymentUnpaidValue);
     const lineIds = lineIdsOf(order).slice(0, 100);
     if (!terminal && lineIds.length) knownLines.set(id, lineIds); // 122차: 합석 찾기용
+    if (!terminal && lineIds.length) { // 319차: 내용으로 찾기용 (최근 300개) — 바로 전 내용도(합석 신호보다 이 갱신이 먼저 올 수 있음)
+      const cur = contentOf(order);
+      const old = knownContent.get(id);
+      if (old && old.size && !sameContent(old, cur)) knownPrev.set(id, old);
+      knownContent.delete(id);
+      knownContent.set(id, cur);
+      if (knownContent.size > 300) { const k = knownContent.keys().next().value as string; knownContent.delete(k); knownPrev.delete(k); }
+    }
     const sig = terminal ? st : `${st}:${paid}:${unpaid}:${lineIds.join(",")}`;
     if (lastSig.get(id) === sig) return;
     const { code } = await post("event", {
@@ -768,6 +820,35 @@ async function reportLinesOnce(id: string, why: string) {
 
 // 122차: 합석 찾기 — 취소된 고도리 포스 주문의 줄 ID가 그대로 든 다른 열린 주문(테이블 화면)이 딱 하나면 그 주문으로 합침
 const knownLines = new Map<string, string[]>(); // 포스 주문 ID → 열려 있을 때 본 줄 ID
+// 319차: 내용(상품 ID + 고른 선택지 → 수량 합) — 자리 이동·합석 때 새 주문의 줄 ID가 바뀌어도 찾게
+const knownContent = new Map<string, Map<string, number>>();
+const knownPrev = new Map<string, Map<string, number>>(); // 바로 전에 본 내용
+const MOVE_WINDOW_MS = 20 * 1000; // 토스 자리 이동은 취소와 새 주문이 거의 같은 순간
+const placedAt = new Map<string, number>(); // 고도리가 패드 주문을 넣은(add·addMenu) 포스 주문 → 시각
+function contentOf(order: Obj | null | undefined): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const li of ((order && order.lineItems) as Obj[]) || []) {
+    const itemId = li && li.item && li.item.id != null ? String(li.item.id) : "";
+    if (!itemId) continue;
+    const q = li.quantity;
+    const n = q && typeof q === "object" ? num((q as Obj).value) : num(q);
+    if (n <= 0) continue;
+    const ch = (((li.optionChoices as Obj[]) || []).map((c) => String(c && c.id))).sort().join(",");
+    const k = `${itemId}[${ch}]`;
+    m.set(k, (m.get(k) || 0) + n);
+  }
+  return m;
+}
+const sameContent = (a: Map<string, number>, b: Map<string, number>) =>
+  a.size > 0 && a.size === b.size && [...a].every(([k, n]) => b.get(k) === n);
+function addContent(a: Map<string, number>, b: Map<string, number>): Map<string, number> {
+  const m = new Map(a);
+  for (const [k, n] of b) m.set(k, (m.get(k) || 0) + n);
+  return m;
+}
+const timeOf = (v: unknown) => { const t = Date.parse(String(v || "")); return Number.isFinite(t) ? t : NaN; };
+// 기준 시각 앞뒤 20초(MOVE_WINDOW_MS) 안인지 (시각이 없으면 아님 — 짐작하지 않음)
+const near = (v: unknown, at: number) => { const t = timeOf(v); return Number.isFinite(t) && Math.abs(t - at) <= MOVE_WINDOW_MS; };
 async function mergeByLines(id: string, order: Obj): Promise<boolean> {
   try {
     const mine = new Set([...(knownLines.get(id) || []), ...lineIdsOf(order)]);
@@ -782,13 +863,44 @@ async function mergeByLines(id: string, order: Obj): Promise<boolean> {
       const n = ids.filter((x) => mine.has(x)).length;
       if (n > 0) hits.push({ orderId: String(o.id), tableId: Number(t.id), title: String(t.title ?? ""), n });
     }
-    const verdict = hits.length === 1 ? `합석 → ${hits[0].title} ${hits[0].orderId} (같은 줄 ${hits[0].n}개)` : hits.length ? `후보 ${hits.length}개라 취소로` : "같은 줄 없음 → 취소로";
+    // 319차: 같은 줄 ID가 없으면 내용으로 — 취소 시각(없으면 지금) 앞뒤 20초 안에 생겼고 내용이 똑같거나(이동), 바뀌었고 전 내용+취소 내용과 같은(합석) 주문이 딱 하나
+    let byContent: { orderId: string; tableId: number; title: string } | null = null;
+    let contentNote = "";
+    if (!hits.length) {
+      const c0 = contentOf(order);
+      const mineContent = c0.size ? c0 : knownContent.get(id) || new Map<string, number>();
+      const at = Number.isFinite(timeOf(order.cancelledAt)) ? timeOf(order.cancelledAt) : Date.now();
+      const fromTable = order.tableId != null ? Number(order.tableId) : NaN;
+      const found: { orderId: string; tableId: number; title: string }[] = [];
+      if (mineContent.size) {
+        for (const t of tables) {
+          const o = t.order as Obj | undefined;
+          if (!o || o.id == null || String(o.id) === id) continue;
+          if (Number(t.id) === fromTable) continue; // 같은 테이블(취소하고 다시 넣음)은 이동이 아님
+          if (Math.abs(Date.now() - (placedAt.get(String(o.id)) ?? -Infinity)) <= MOVE_WINDOW_MS + 10 * 1000) continue; // 고도리가 방금 넣은 패드 주문(같은 상품을 다른 방이 주문)
+          if (!["OPENED", "REQUESTED"].includes(String(o.orderState))) continue;
+          const now2 = contentOf(o);
+          const fresh = (near(o.openedAt, at) || near(o.createdAt, at)) && sameContent(now2, mineContent); // ① 빈 테이블로 이동
+          const befores = [knownContent.get(String(o.id)), knownPrev.get(String(o.id))].filter((x): x is Map<string, number> => !!x && x.size > 0);
+          const joined = !fresh && near(o.updatedAt, at) && befores.some((b) => sameContent(now2, addContent(b, mineContent))); // ② 합석
+          if (fresh || joined) found.push({ orderId: String(o.id), tableId: Number(t.id), title: String(t.title ?? "") });
+        }
+      }
+      if (found.length === 1) byContent = found[0];
+      contentNote = !mineContent.size ? " · 내용 모름" : found.length === 1 ? "" : ` · 내용 같은 주문 ${found.length}개`;
+    }
+    const verdict = hits.length === 1 ? `합석 → ${hits[0].title} ${hits[0].orderId} (같은 줄 ${hits[0].n}개)`
+      : hits.length ? `후보 ${hits.length}개라 취소로`
+      : byContent ? `자리 이동·합석 → ${byContent.title} ${byContent.orderId} (내용·시각 일치)`
+      : `같은 줄 없음${contentNote} → 취소로`;
     // 204차: 판정 한 줄만 (0.4.7~0.4.8은 다른 테이블 줄 ID 목록까지 보냄)
     const line = `취소된 포스 주문 ${id} 줄 ${mine.size}개 · 열린 주문 ${seen.length}개 확인 · ${verdict}${error ? ` · 테이블 오류 ${error}` : ""}`.slice(0, 200);
     post("hello", { stage: "info", reason: "merge-check", errors: [line] }).catch(() => undefined);
     sLog("info", line);
-    if (hits.length !== 1 || !mine.size) return false;
-    await onMerge({ from: { order: { id } }, to: { order: { id: hits[0].orderId }, table: { id: hits[0].tableId } } });
+    const to = hits.length === 1 && mine.size ? hits[0] : !hits.length ? byContent : null;
+    if (!to) return false;
+    await onMerge({ from: { order: { id } }, to: { order: { id: to.orderId }, table: { id: to.tableId } } }, to === byContent);
+    if (merged.has(id)) { knownContent.delete(id); knownPrev.delete(id); }
     return merged.has(id);
   } catch (e) {
     console.log("[고도리] 합석 찾기 실패", id, errText(e));
@@ -815,7 +927,7 @@ async function onMove(p: Obj) {
     sError(e, "move");
   }
 }
-async function onMerge(p: Obj) {
+async function onMerge(p: Obj, guessed = false) {
   try {
     const from = String((p && p.from && p.from.order && p.from.order.id) || "");
     const to = String((p && p.to && p.to.order && p.to.order.id) || "");
@@ -827,6 +939,7 @@ async function onMerge(p: Obj) {
     const toTableId = p.to && p.to.table ? p.to.table.id : null;
     await post("event", {
       ...who(), kind: "merge", fromPosOrderId: from, toPosOrderId: to, toTableId, toTableTitle: await tableTitleOf(toTableId),
+      ...(guessed ? { guessed: true } : {}), // 319차: 내용으로 찾은 것 — 서버 기록에 '(추정)'
     });
     lastSig.delete(to);
     report(to, "merge");

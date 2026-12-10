@@ -5,6 +5,7 @@ import 'package:boardpad/services/stock_service.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:boardpad/widgets/stock_board.dart';
+import 'package:boardpad/widgets/stock_item_picker.dart'; // 320차: 유통기한 ↔ 재고 품목 연결
 
 /// 239차 매장용 패드(방 0) [재고] 탭 — 위: [재고 | 유통기한 n] 고르기 + [재고 부족 신고]
 ///   재고 = StockBoard(토스 재고관리처럼 목록 + 상세·입출고 기록·[수량 조정])
@@ -78,6 +79,19 @@ class ExpiryBoard extends StatelessWidget {
   final bool loading;
   final String by;
 
+  /// 320차: 이미 올라온 유통기한에 재고 품목 연결·바꾸기·풀기 — 재고 목록은 이 버튼을 누를 때 한 번만 읽음
+  Future<void> _link(BuildContext context, Expiry e) async {
+    try {
+      final items = await StockService.loadItems(activeOnly: true);
+      if (!context.mounted) return;
+      final r = await pickStockItem(context, items, selectedId: e.itemId, allowNone: e.itemId.isNotEmpty, title: '연결할 재고 품목');
+      if (r == null) return;
+      await StockLiveService.setExpiryItem(e.id, r.item?.id, r.item?.name);
+    } catch (err) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('연결하지 못했어요: $err')));
+    }
+  }
+
   Future<void> _finish(BuildContext context, Expiry e, String status) async {
     try {
       await StockLiveService.finishExpiry(e.id, status, by: by.isEmpty ? '매장 패드' : by);
@@ -146,8 +160,22 @@ class ExpiryBoard extends StatelessWidget {
                                 '${e.by.isEmpty ? '' : ' · ${e.by}'}${e.source == 'task' ? ' · 업무' : ''}',
                                 style: const TextStyle(color: Colors.black54),
                               ),
+                              if (e.itemId.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                    const Icon(Icons.link, size: 15, color: _navy),
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text('재고: ${e.itemName.isEmpty ? '연결됨' : e.itemName}',
+                                          maxLines: 1, overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(color: _navy, fontWeight: FontWeight.w600, fontSize: 13)),
+                                    ),
+                                  ]),
+                                ),
                             ]),
                           ),
+                          TextButton(onPressed: () => _link(context, e), child: Text(e.itemId.isEmpty ? '재고 연결' : '연결 변경')),
                           TextButton(onPressed: () => _finish(context, e, 'used'), child: const Text('다 씀')),
                           TextButton(
                             onPressed: () => _finish(context, e, 'discarded'),
@@ -175,8 +203,26 @@ class _ExpiryAddDialogState extends State<_ExpiryAddDialog> {
   final _qty = TextEditingController();
   final _who = TextEditingController();
   DateTime? _date;
+  StockItem? _linked; // 320차: 연결한 재고 품목
   bool _busy = false;
   String? _error;
+
+  /// 320차: 재고 품목 고르기 — 목록은 누를 때 한 번만 읽음. 고르면 품목 이름이 비어 있을 때 이름도 채움
+  Future<void> _pickItem() async {
+    try {
+      final items = await StockService.loadItems(activeOnly: true);
+      if (!mounted) return;
+      final r = await pickStockItem(context, items, selectedId: _linked?.id ?? '', allowNone: _linked != null, title: '연결할 재고 품목');
+      if (r == null || !mounted) return;
+      setState(() {
+        _linked = r.item;
+        if (r.item != null && _name.text.trim().isEmpty) _name.text = r.item!.name;
+        _error = null;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = '재고 품목을 불러오지 못했어요: $e');
+    }
+  }
 
   Future<void> _save() async {
     if (_name.text.trim().isEmpty || _date == null) return setState(() => _error = '품목 이름과 유통기한을 넣어 주세요.');
@@ -188,6 +234,8 @@ class _ExpiryAddDialogState extends State<_ExpiryAddDialog> {
         qty: _qty.text,
         expires: '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}',
         by: _who.text.trim().isNotEmpty ? _who.text : (widget.by.isEmpty ? '매장 패드' : widget.by),
+        itemId: _linked?.id,
+        itemName: _linked?.name,
       );
       if (mounted) Navigator.pop(context);
     } catch (e) {
@@ -208,6 +256,20 @@ class _ExpiryAddDialogState extends State<_ExpiryAddDialog> {
       subtitle: '소분한 품목의 유통기한을 적어 두면 여기에 모여요.',
       width: 440,
       children: [
+        const ToolFieldLabel('재고 품목 연결 (선택)'),
+        OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size.fromHeight(48),
+            alignment: Alignment.centerLeft,
+            foregroundColor: _linked == null ? kAdminMuted : _navy,
+            side: const BorderSide(color: kAdminBorder),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+          onPressed: _busy ? null : _pickItem,
+          icon: const Icon(Icons.link),
+          label: Text(_linked == null ? '재고에서 고르기' : _linked!.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+        ),
+        const SizedBox(height: 14),
         const ToolFieldLabel('품목'),
         TextField(controller: _name, maxLength: 40, decoration: toolInput(hint: '예: 우유 소분').copyWith(counterText: '')),
         const SizedBox(height: 14),

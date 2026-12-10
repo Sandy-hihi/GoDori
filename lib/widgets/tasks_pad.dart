@@ -107,6 +107,7 @@ class _TasksPadPanelState extends State<TasksPadPanel> {
     final (icon, label) = switch (t.kind) {
       TaskKind.confirm => (Icons.fact_check_outlined, '확인'),
       TaskKind.number => (Icons.pin_outlined, t.unit.isEmpty ? '숫자' : t.unit),
+      TaskKind.custom => (Icons.tune_rounded, t.kindLabel),
       _ => (Icons.event_outlined, '유통기한'),
     };
     return Container(
@@ -327,6 +328,10 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
   final _number = TextEditingController();
   final _note = TextEditingController();
   bool _confirmed = false;
+  // 317차: 직접 만든 유형 — 칸 key별 입력
+  final Map<String, TextEditingController> _fText = {};
+  final Map<String, bool> _fCheck = {};
+  final Map<String, String> _fChoice = {};
   final List<_ExpiryRow> _rows = [_ExpiryRow()];
   bool _busy = false;
   String? _error;
@@ -338,6 +343,62 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
     super.initState();
     if (widget.lastName != null && widget.staff.contains(widget.lastName)) _name = widget.lastName;
     if (t.kind == TaskKind.expiry && t.products.isNotEmpty) _rows.first.name.text = t.products.first;
+    for (final f in t.fields) {
+      if (f.type == 'text' || f.type == 'number') _fText[f.key] = TextEditingController();
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in _fText.values) {
+      c.dispose();
+    }
+    _typedName.dispose();
+    _number.dispose();
+    _note.dispose();
+    for (final r in _rows) {
+      r.name.dispose();
+      r.qty.dispose();
+    }
+    super.dispose();
+  }
+
+  /// 317차: 직접 만든 유형의 칸 입력 → 답 목록 (문제가 있으면 안내 글) + 숫자 칸에 이은 재고 변경
+  String? _collectCustom(List<TaskAnswer> answers, List<StockChange> stock) {
+    for (final f in t.fields) {
+      String v = '';
+      switch (f.type) {
+        case 'check':
+          final on = _fCheck[f.key] == true;
+          if (f.required && !on) return '\'${f.label}\' 칸을 체크해 주세요.';
+          v = on ? '예' : '아니오';
+        case 'choice':
+          v = _fChoice[f.key] ?? '';
+          if (v.isEmpty && f.required) return '\'${f.label}\' 보기를 골라 주세요.';
+        case 'number':
+          v = (_fText[f.key]?.text ?? '').trim();
+          if (v.isEmpty && !f.required) break;
+          final n = num.tryParse(v);
+          if (n == null) return '\'${f.label}\' 칸에 숫자를 입력해 주세요.';
+          if (f.stockItemId.isNotEmpty) {
+            final mode = f.stockMode == 'set' ? 'set' : 'add';
+            final delta = f.stockMode == 'use' ? -n : n;
+            final at = stock.indexWhere((c) => c.itemId == f.stockItemId);
+            if (at >= 0 && mode == 'add') {
+              stock[at] = StockChange(f.stockItemId, 'add', stock[at].value + delta);
+            } else if (at >= 0) {
+              stock[at] = StockChange(f.stockItemId, mode, delta);
+            } else {
+              stock.add(StockChange(f.stockItemId, mode, delta));
+            }
+          }
+        default:
+          v = (_fText[f.key]?.text ?? '').trim();
+          if (v.isEmpty && f.required) return '\'${f.label}\' 칸을 적어 주세요.';
+      }
+      if (v.isNotEmpty) answers.add(TaskAnswer(f.label, v, f.type == 'number' ? f.unit : ''));
+    }
+    return null;
   }
 
   String get _who => (widget.staff.isEmpty ? _typedName.text : (_name ?? _typedName.text)).trim();
@@ -347,19 +408,45 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
     String? problem;
     num? value;
     final items = <ExpiryEntry>[];
+    List<StockChange> customStock = const [];
     if (who.isEmpty) problem = '누가 했는지 골라 주세요.';
     if (problem == null && t.kind == TaskKind.confirm && !_confirmed) problem = '확인 칸을 눌러 주세요.';
     if (problem == null && t.kind == TaskKind.number) {
       value = num.tryParse(_number.text.trim());
       if (value == null) problem = '숫자를 입력해 주세요.';
     }
+    final answers = <TaskAnswer>[];
+    if (problem == null && t.kind == TaskKind.custom) {
+      final stock = <StockChange>[];
+      problem = _collectCustom(answers, stock);
+      customStock = stock;
+    }
+    // 314차: 재고 품목을 이은 소분 품목 → 입력한 재고 수를 재고에도 넣음
+    final stockChanges = <StockChange>[];
     if (problem == null && t.kind == TaskKind.expiry) {
+      final mode = t.stockMode == 'add' ? 'add' : 'set';
       for (final r in _rows) {
         final n = r.name.text.trim();
         if (n.isEmpty && r.qty.text.trim().isEmpty && r.expires == null) continue;
         if (n.isEmpty || r.expires == null) {
           problem = '품목 이름과 유통기한을 모두 적어 주세요.';
           break;
+        }
+        final link = t.portionFor(n);
+        if (link != null) {
+          final q = num.tryParse(r.qty.text.trim());
+          if (q == null || q < 0) {
+            problem = '\'$n\' 재고 수를 숫자로 적어 주세요.';
+            break;
+          }
+          final at = stockChanges.indexWhere((c) => c.itemId == link.stockItemId);
+          if (at >= 0 && mode == 'add') {
+            stockChanges[at] = StockChange(link.stockItemId, 'add', stockChanges[at].value + q);
+          } else if (at >= 0) {
+            stockChanges[at] = StockChange(link.stockItemId, 'set', q);
+          } else {
+            stockChanges.add(StockChange(link.stockItemId, mode, q));
+          }
         }
         final e = r.expires!;
         items.add(ExpiryEntry(n, r.qty.text.trim(),
@@ -384,6 +471,7 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
         value: value,
         note: _note.text,
         items: items,
+        answers: answers,
       );
       widget.onName?.call(who);
       // 239차: 재고 품목을 이은 숫자 업무 → 지금 수량 바꾸기 (적정 재고 아래면 사장님 폰 알림)
@@ -398,6 +486,32 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
           );
         } catch (e) {
           stockWarn = '\'${t.title}\' 완료는 저장했는데 재고(${t.stockName})에 넣지 못했어요: $e';
+        }
+      }
+      if (stockChanges.isNotEmpty) {
+        try {
+          await StockLiveService.changeQty(stockChanges, source: 'task', by: who, note: t.title);
+        } catch (e) {
+          stockWarn = '\'${t.title}\' 완료·유통기한은 저장했는데 재고에 넣지 못했어요: $e';
+        }
+      }
+      // 317차: 직접 만든 유형 — 숫자 칸에 이은 재고 반영 + 사장님 알림
+      if (customStock.isNotEmpty) {
+        try {
+          await StockLiveService.changeQty(customStock, source: 'task', by: who, note: t.title);
+        } catch (e) {
+          stockWarn = '\'${t.title}\' 완료는 저장했는데 재고에 넣지 못했어요: $e';
+        }
+      }
+      if (t.kind == TaskKind.custom && t.notify) {
+        try {
+          await StockLiveService.taskNotify(
+            title: t.title,
+            text: [for (final a in answers) '${a.label} ${a.value}${a.unit}', if (_note.text.trim().isNotEmpty) _note.text.trim()].join(', '),
+            by: who,
+          );
+        } catch (e) {
+          stockWarn = '\'${t.title}\' 완료는 저장했는데 사장님 알림을 보내지 못했어요: $e';
         }
       }
       if (mounted) Navigator.pop(context, stockWarn ?? true);
@@ -438,8 +552,65 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
     ]);
   }
 
+  Widget _customInput() {
+    InputDecoration deco(String label, String suffix) => InputDecoration(labelText: label, suffixText: suffix.isEmpty ? null : suffix, border: const OutlineInputBorder());
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (t.fields.isEmpty) const Text('입력할 것 없이 [완료]를 누르면 돼요.', style: TextStyle(fontSize: 16, color: Colors.black54)),
+      for (final f in t.fields)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: switch (f.type) {
+            'check' => CheckboxListTile(
+                value: _fCheck[f.key] == true,
+                onChanged: _busy ? null : (v) => setState(() => _fCheck[f.key] = v ?? false),
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+                title: Text(f.label, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+              ),
+            'choice' => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(f.label, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final o in f.options)
+                    ChoiceChip(
+                      label: Text(o, style: const TextStyle(fontSize: 18)),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                      selected: _fChoice[f.key] == o,
+                      selectedColor: const Color(0xFFD7DFEA),
+                      onSelected: _busy ? null : (_) => setState(() => _fChoice[f.key] = o),
+                    ),
+                ]),
+              ]),
+            'number' => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(f.label, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+                if (f.stockItemId.isNotEmpty)
+                  Text(
+                    f.stockMode == 'set' ? '재고 \'${f.stockName}\' 지금 수량이 이 숫자로 바뀌어요.' : f.stockMode == 'add' ? '재고 \'${f.stockName}\'에 이 숫자만큼 더해져요.' : '재고 \'${f.stockName}\'에서 이 숫자만큼 빠져요.',
+                    style: const TextStyle(fontSize: 14, color: Colors.black54),
+                  ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _fText[f.key],
+                  enabled: !_busy,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  style: const TextStyle(fontSize: 22),
+                  decoration: deco('', f.unit),
+                ),
+              ]),
+            _ => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(f.label, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                TextField(controller: _fText[f.key], enabled: !_busy, maxLength: 100, style: const TextStyle(fontSize: 20), decoration: deco('', '')),
+              ]),
+          },
+        ),
+    ]);
+  }
+
   Widget _input() {
     switch (t.kind) {
+      case TaskKind.custom:
+        return _customInput();
       case TaskKind.confirm:
         return CheckboxListTile(
           value: _confirmed,
@@ -494,7 +665,8 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
           for (final r in _rows)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: Row(children: [
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [
                 Expanded(
                   flex: 4,
                   child: t.products.isEmpty
@@ -517,7 +689,13 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
                   child: TextField(
                     controller: r.qty,
                     enabled: !_busy,
-                    decoration: const InputDecoration(labelText: '개수', border: OutlineInputBorder(), isDense: true),
+                    keyboardType: t.portionFor(r.name.text.trim()) != null ? const TextInputType.numberWithOptions(decimal: true) : null,
+                    inputFormatters: t.portionFor(r.name.text.trim()) != null ? [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))] : null,
+                    decoration: InputDecoration(
+                      labelText: t.portionFor(r.name.text.trim()) == null ? '개수' : (t.stockMode == 'add' ? '소분 수' : '재고 수'),
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -546,6 +724,17 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
                   IconButton(
                     onPressed: _busy ? null : () => setState(() => _rows.remove(r)),
                     icon: const Icon(Icons.close, color: Colors.black38),
+                  ),
+                ]),
+                if (t.portionFor(r.name.text.trim()) != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, left: 2),
+                    child: Text(
+                      t.stockMode == 'add'
+                          ? '재고 \'${t.portionFor(r.name.text.trim())!.stockName}\'에 이 수만큼 더해져요.'
+                          : '재고 \'${t.portionFor(r.name.text.trim())!.stockName}\'이 이 수로 바뀌어요.',
+                      style: const TextStyle(fontSize: 13, color: Colors.black54),
+                    ),
                   ),
               ]),
             ),
@@ -583,7 +772,7 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
             _section('누가 했나요?'),
             _names(),
             if (t.kind != TaskKind.plain) ...[
-              _section(TaskKind.names[t.kind] ?? ''),
+              _section(t.kindLabel),
               _input(),
             ],
             _section('메모 (선택)'),

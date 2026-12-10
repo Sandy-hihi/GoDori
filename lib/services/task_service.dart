@@ -17,24 +17,180 @@ import 'package:boardpad/utils/csv_export.dart';
 /// - 239차: number 유형에 재고 품목을 이으면(stockItemId) 완료 때 재고 '지금 수량'을 바꿈 — stockMode 'use' 쓴 만큼 빼기 / 'set' 그 숫자로
 ///   expiry 유형으로 적은 품목은 유통기한 목록(expiries)에도 같이 올라감
 
+/// 314차: 소분 품목 하나에 이은 재고 품목 — 소분 완료 때 입력한 재고 수를 이 품목에 넣음
+class PortionLink {
+  final String name; // 소분 품목 이름 (products 안의 이름과 같음)
+  final String stockItemId;
+  final String stockName;
+  const PortionLink(this.name, this.stockItemId, this.stockName);
+  Map<String, dynamic> toMap() => {'name': name, 'stockItemId': stockItemId, 'stockName': stockName};
+}
+
+/// 317차: 매장별 완료 유형 — 직접 만든 유형(custom)의 입력 칸 하나
+class TaskField {
+  static const types = ['text', 'number', 'check', 'choice'];
+  static const typeNames = {'text': '글자', 'number': '숫자', 'check': '체크', 'choice': '고르기'};
+  static const maxPerType = 4; // 유형 하나에 넣을 수 있는 칸
+  final String key; // 유형 안에서 겹치지 않는 이름(f1…)
+  final String label; // 직원에게 보이는 질문 — '냉장고 온도는?'
+  final String type; // text | number | check | choice
+  final String unit; // number
+  final List<String> options; // choice (2~8개)
+  final bool required;
+  final String stockItemId; // number — 이은 재고 품목
+  final String stockName;
+  final String stockMode; // use 쓴 만큼 빼기 | set 그 숫자로 | add 그만큼 더하기
+
+  const TaskField({
+    required this.key,
+    required this.label,
+    this.type = 'text',
+    this.unit = '',
+    this.options = const [],
+    this.required = true,
+    this.stockItemId = '',
+    this.stockName = '',
+    this.stockMode = 'use',
+  });
+
+  factory TaskField.fromMap(Map m) {
+    String s(Object? v) => v is String ? v : '';
+    final type = s(m['type']);
+    return TaskField(
+      key: s(m['key']),
+      label: s(m['label']),
+      type: types.contains(type) ? type : 'text',
+      unit: s(m['unit']),
+      options: (m['options'] is List) ? [for (final o in m['options'] as List) if (o is String && o.trim().isNotEmpty) o.trim()] : const [],
+      required: m['required'] != false,
+      stockItemId: s(m['stockItemId']),
+      stockName: s(m['stockName']),
+      stockMode: switch (s(m['stockMode'])) { 'set' => 'set', 'add' => 'add', _ => 'use' },
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'key': key,
+        'label': label,
+        'type': type,
+        if (type == 'number' && unit.isNotEmpty) 'unit': unit,
+        if (type == 'choice') 'options': options,
+        'required': required,
+        if (type == 'number' && stockItemId.isNotEmpty) ...{'stockItemId': stockItemId, 'stockName': stockName, 'stockMode': stockMode},
+      };
+
+  TaskField copyWith({String? label, String? type, String? unit, List<String>? options, bool? required, String? stockItemId, String? stockName, String? stockMode}) => TaskField(
+        key: key,
+        label: label ?? this.label,
+        type: type ?? this.type,
+        unit: unit ?? this.unit,
+        options: options ?? this.options,
+        required: required ?? this.required,
+        stockItemId: stockItemId ?? this.stockItemId,
+        stockName: stockName ?? this.stockName,
+        stockMode: stockMode ?? this.stockMode,
+      );
+}
+
+/// 직접 만든 완료 유형 (settings/taskKinds.custom) — 할 일에 저장할 때 이 내용을 할 일 안에 복사해 둠(패드는 따로 읽지 않음)
+class TaskType {
+  static const iconKeys = ['star', 'camera', 'thermo', 'list', 'cleaning', 'money', 'bell', 'box'];
+  final String id;
+  final String label;
+  final String help;
+  final String icon; // iconKeys 중 하나
+  final List<TaskField> fields;
+  final bool notify; // 완료되면 사장님 폰 알림
+
+  const TaskType({required this.id, required this.label, this.help = '', this.icon = 'star', this.fields = const [], this.notify = false});
+
+  factory TaskType.fromMap(Map m) {
+    String s(Object? v) => v is String ? v : '';
+    final icon = s(m['icon']);
+    return TaskType(
+      id: s(m['id']),
+      label: s(m['label']),
+      help: s(m['help']),
+      icon: iconKeys.contains(icon) ? icon : 'star',
+      fields: (m['fields'] is List) ? [for (final f in m['fields'] as List) if (f is Map) TaskField.fromMap(f)] : const [],
+      notify: m['notify'] == true,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'label': label,
+        if (help.isNotEmpty) 'help': help,
+        'icon': icon,
+        'fields': [for (final f in fields) f.toMap()],
+        'notify': notify,
+      };
+}
+
+/// 매장 완료 유형 설정 — 기본 4개를 숨기거나 이름 바꾸기 + 직접 만든 유형. 눈에 보이는 카드는 모두 합쳐 8개까지
+class TaskKindConfig {
+  static const maxVisible = 8;
+  static const maxLabel = 14;
+  final Set<String> hidden; // 숨긴 기본 유형
+  final Map<String, String> labels; // 기본 유형 이름 바꾸기
+  final List<TaskType> custom;
+
+  const TaskKindConfig({this.hidden = const {}, this.labels = const {}, this.custom = const []});
+
+  static const empty = TaskKindConfig();
+
+  String labelOf(String kind) => (labels[kind] ?? '').isNotEmpty ? labels[kind]! : (TaskKind.names[kind] ?? kind);
+
+  /// 카드로 보이는 개수 (보이는 기본 + 직접 만든 것)
+  int get visibleCount => TaskKind.all.where((k) => !hidden.contains(k)).length + custom.length;
+  bool get canAddCustom => visibleCount < maxVisible;
+
+  TaskType? typeById(String id) {
+    for (final t in custom) {
+      if (t.id == id) return t;
+    }
+    return null;
+  }
+
+  factory TaskKindConfig.fromMap(Map<String, dynamic>? d) {
+    if (d == null) return empty;
+    return TaskKindConfig(
+      hidden: {for (final h in (d['hidden'] is List ? d['hidden'] as List : const [])) if (h is String && TaskKind.all.contains(h)) h},
+      labels: {
+        if (d['labels'] is Map)
+          for (final e in (d['labels'] as Map).entries)
+            if (e.key is String && TaskKind.all.contains(e.key) && e.value is String && (e.value as String).trim().isNotEmpty) e.key as String: (e.value as String).trim(),
+      },
+      custom: [for (final c in (d['custom'] is List ? d['custom'] as List : const [])) if (c is Map) TaskType.fromMap(c)],
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'hidden': hidden.toList(),
+        'labels': labels,
+        'custom': [for (final c in custom) c.toMap()],
+      };
+}
+
 /// 완료 유형
 class TaskKind {
   static const plain = 'plain'; // 그냥 완료
   static const confirm = 'confirm'; // 확인 문구 창 ("토스에도 적었나요?")
   static const number = 'number'; // 숫자 입력 ("슬리브 몇 개 갈았나요?")
-  static const expiry = 'expiry'; // 소분 — 품목·개수·유통기한
+  static const expiry = 'expiry'; // 소분 — 품목·재고 수·유통기한 (314차: 재고 품목을 이으면 재고 수가 재고에도 들어감)
+  static const custom = 'custom'; // 317차: 매장이 직접 만든 유형 (TaskItem.typeId·fields)
   static const all = [plain, confirm, number, expiry];
   static const names = {
     plain: '그냥 완료',
     confirm: '확인 문구',
     number: '숫자 입력',
-    expiry: '유통기한 입력(소분)',
+    expiry: '소분 (유통기한 + 재고)',
   };
   static const help = {
     plain: '[완료]만 누르면 끝나요.',
     confirm: '[완료]를 누르면 확인 문구가 떠요. 예: 토스 포스에도 재고를 적었나요?',
     number: '[완료]를 누르면 숫자를 입력해요. 예: 슬리브 몇 개 갈았나요? (개)',
-    expiry: '[완료]를 누르면 소분한 품목·개수·유통기한을 적어요.',
+    expiry: '[완료]를 누르면 소분한 품목의 유통기한과 재고 수를 적어요.',
   };
 }
 
@@ -49,7 +205,13 @@ class TaskItem {
   final List<String> products; // expiry — 미리 적어 둔 품목(고르기만 하면 되게)
   final String stockItemId; // 239차 number — 이은 재고 품목 ('' = 안 이음)
   final String stockName; // 그 품목 이름(관리자 화면 표시용)
-  final String stockMode; // 'use' 쓴 만큼 빼기 | 'set' 지금 수량으로
+  final String stockMode; // number: 'use' 쓴 만큼 빼기 | 'set' 지금 수량으로 · expiry(314차): 'add' 소분한 만큼 더하기 | 'set' 지금 수량으로
+  final List<PortionLink> portions; // 314차 expiry — 재고 품목을 이은 소분 품목들
+  final String typeId; // 317차 custom — 직접 만든 유형 (저장할 때 유형 내용을 아래에 복사)
+  final String typeLabel;
+  final String typeIcon;
+  final List<TaskField> fields;
+  final bool notify; // custom — 완료하면 사장님 폰 알림
 
   const TaskItem({
     required this.id,
@@ -63,7 +225,24 @@ class TaskItem {
     this.stockItemId = '',
     this.stockName = '',
     this.stockMode = 'use',
+    this.portions = const [],
+    this.typeId = '',
+    this.typeLabel = '',
+    this.typeIcon = 'star',
+    this.fields = const [],
+    this.notify = false,
   });
+
+  /// 317차: 직접 만든 유형인지
+  bool get isCustom => kind == TaskKind.custom;
+
+  /// 314차: 소분 품목 이름으로 이은 재고 품목 (안 이었으면 null)
+  PortionLink? portionFor(String name) {
+    for (final p in portions) {
+      if (p.name == name) return p;
+    }
+    return null;
+  }
 
   bool get linksStock => kind == TaskKind.number && stockItemId.isNotEmpty;
 
@@ -74,14 +253,26 @@ class TaskItem {
       id: s(m['id']),
       title: s(m['title']),
       memo: s(m['memo']),
-      kind: TaskKind.all.contains(kind) ? kind : TaskKind.plain,
+      kind: TaskKind.all.contains(kind) || kind == TaskKind.custom ? kind : TaskKind.plain,
+      typeId: s(m['typeId']),
+      typeLabel: s(m['typeLabel']),
+      typeIcon: TaskType.iconKeys.contains(s(m['typeIcon'])) ? s(m['typeIcon']) : 'star',
+      fields: (m['fields'] is List) ? [for (final f in m['fields'] as List) if (f is Map) TaskField.fromMap(f)] : const [],
+      notify: m['notify'] == true,
       confirmText: s(m['confirmText']),
       question: s(m['question']),
       unit: s(m['unit']),
       products: (m['products'] is List) ? [for (final p in m['products'] as List) if (p is String && p.isNotEmpty) p] : const [],
       stockItemId: s(m['stockItemId']),
       stockName: s(m['stockName']),
-      stockMode: s(m['stockMode']) == 'set' ? 'set' : 'use',
+      stockMode: switch (s(m['stockMode'])) { 'set' => 'set', 'add' => 'add', _ => 'use' },
+      portions: (m['portions'] is List)
+          ? [
+              for (final p in m['portions'] as List)
+                if (p is Map && p['name'] is String && p['stockItemId'] is String && (p['stockItemId'] as String).isNotEmpty)
+                  PortionLink(p['name'] as String, p['stockItemId'] as String, p['stockName'] is String ? p['stockName'] as String : ''),
+            ]
+          : const [],
     );
   }
 
@@ -90,6 +281,13 @@ class TaskItem {
         'title': title,
         if (memo.isNotEmpty) 'memo': memo,
         'kind': kind,
+        if (kind == TaskKind.custom) ...{
+          'typeId': typeId,
+          'typeLabel': typeLabel,
+          'typeIcon': typeIcon,
+          'fields': [for (final f in fields) f.toMap()],
+          if (notify) 'notify': true,
+        },
         if (kind == TaskKind.confirm && confirmText.isNotEmpty) 'confirmText': confirmText,
         if (kind == TaskKind.number && question.isNotEmpty) 'question': question,
         if (kind == TaskKind.number && unit.isNotEmpty) 'unit': unit,
@@ -98,6 +296,10 @@ class TaskItem {
           'stockItemId': stockItemId,
           'stockName': stockName,
           'stockMode': stockMode,
+        },
+        if (kind == TaskKind.expiry && portions.isNotEmpty) ...{
+          'portions': [for (final p in portions) p.toMap()],
+          'stockMode': stockMode == 'add' ? 'add' : 'set',
         },
       };
 
@@ -112,6 +314,12 @@ class TaskItem {
     String? stockItemId,
     String? stockName,
     String? stockMode,
+    List<PortionLink>? portions,
+    String? typeId,
+    String? typeLabel,
+    String? typeIcon,
+    List<TaskField>? fields,
+    bool? notify,
   }) =>
       TaskItem(
         id: id,
@@ -125,7 +333,16 @@ class TaskItem {
         stockItemId: stockItemId ?? this.stockItemId,
         stockName: stockName ?? this.stockName,
         stockMode: stockMode ?? this.stockMode,
+        portions: portions ?? this.portions,
+        typeId: typeId ?? this.typeId,
+        typeLabel: typeLabel ?? this.typeLabel,
+        typeIcon: typeIcon ?? this.typeIcon,
+        fields: fields ?? this.fields,
+        notify: notify ?? this.notify,
       );
+
+  /// 화면에 보일 유형 이름 (직접 만든 유형은 만든 이름)
+  String get kindLabel => isCustom ? (typeLabel.isNotEmpty ? typeLabel : '직접 만든 유형') : (TaskKind.names[kind] ?? '');
 
   String get confirmShown => confirmText.isNotEmpty ? confirmText : '다 했나요?';
   String get questionShown => question.isNotEmpty ? question : '몇 개인가요?';
@@ -236,6 +453,16 @@ class ExpiryEntry {
   factory ExpiryEntry.fromMap(Map m) => ExpiryEntry('${m['name'] ?? ''}', '${m['qty'] ?? ''}', '${m['expires'] ?? ''}');
 }
 
+/// 317차: 직접 만든 유형으로 적은 답 하나 — 로그에 그대로 저장(칸이 나중에 바뀌어도 그때 질문이 남음)
+class TaskAnswer {
+  final String label;
+  final String value; // 글자·숫자·'예'/'아니오'·고른 것
+  final String unit;
+  const TaskAnswer(this.label, this.value, [this.unit = '']);
+  Map<String, dynamic> toMap() => {'label': label.length > 40 ? label.substring(0, 40) : label, 'value': value.length > 100 ? value.substring(0, 100) : value, if (unit.isNotEmpty) 'unit': unit};
+  factory TaskAnswer.fromMap(Map m) => TaskAnswer(m['label'] is String ? m['label'] as String : '', m['value'] is String ? m['value'] as String : '', m['unit'] is String ? m['unit'] as String : '');
+}
+
 class TaskLog {
   final String id;
   final String date;
@@ -251,6 +478,8 @@ class TaskLog {
   final String doneBy;
   final DateTime? doneAt;
   final String status;
+  final List<TaskAnswer> answers; // 317차 custom
+  final String typeLabel; // 317차 custom — 그때의 유형 이름
 
   const TaskLog({
     required this.id,
@@ -267,7 +496,12 @@ class TaskLog {
     this.doneBy = '',
     this.doneAt,
     this.status = 'done',
+    this.answers = const [],
+    this.typeLabel = '',
   });
+
+  /// 유형 이름 (CSV·목록용) — 직접 만든 유형은 그때의 이름
+  String get kindLabel => kind == TaskKind.custom ? (typeLabel.isNotEmpty ? typeLabel : '직접 만든 유형') : (TaskKind.names[kind] ?? kind);
 
   factory TaskLog.fromMap(String id, Map<String, dynamic> d) {
     String s(Object? v) => v is String ? v : '';
@@ -286,6 +520,8 @@ class TaskLog {
       doneBy: s(d['doneBy']),
       doneAt: d['doneAt'] is Timestamp ? (d['doneAt'] as Timestamp).toDate() : null,
       status: s(d['status']).isEmpty ? 'done' : s(d['status']),
+      answers: [for (final x in (d['answers'] is List ? d['answers'] as List : const [])) if (x is Map) TaskAnswer.fromMap(x)],
+      typeLabel: s(d['typeLabel']),
     );
   }
 
@@ -301,6 +537,7 @@ class TaskLog {
                 .where((x) => x.isNotEmpty)
                 .join(' '))
             .join(', '),
+      if (answers.isNotEmpty) answers.map((a) => '${a.label} ${a.value}${a.unit}').join(', '),
       if (note.isNotEmpty) note,
     ];
     return parts.join(' · ');
@@ -318,6 +555,16 @@ class TaskService {
   static CollectionReference<Map<String, dynamic>> get _shifts => StoreScope.col('taskShifts');
   static CollectionReference<Map<String, dynamic>> get _logs => StoreScope.col('taskLogs');
   static DocumentReference<Map<String, dynamic>> get _staff => StoreScope.col('settings').doc('staff');
+  static DocumentReference<Map<String, dynamic>> get _kinds => StoreScope.col('settings').doc('taskKinds');
+
+  /// 317차: 매장 완료 유형 설정 — 관리자 웹이 '할 일 추가' 창·유형 관리를 열 때 한 번만 읽음(패드는 안 읽음: 할 일에 복사해 둠)
+  static Future<TaskKindConfig> loadKinds() async {
+    final d = await _kinds.get();
+    return TaskKindConfig.fromMap(d.data());
+  }
+
+  static Future<void> saveKinds(TaskKindConfig c) =>
+      _kinds.set({...c.toMap(), 'updatedAt': FieldValue.serverTimestamp()});
 
   static Stream<List<TaskShift>> watchShifts() => _shifts.snapshots().metered().map((s) {
         final list = [for (final d in s.docs) TaskShift.fromMap(d.id, d.data())];
@@ -363,6 +610,7 @@ class TaskService {
     num? value,
     String note = '',
     List<ExpiryEntry> items = const [],
+    List<TaskAnswer> answers = const [],
   }) {
     final batch = FirebaseFirestore.instance.batch();
     final logRef = _logs.doc();
@@ -372,7 +620,7 @@ class TaskService {
         StockLiveService.expiryDoc(name: e.name, qty: e.qty, expires: e.expires, source: 'task', by: doneBy, taskLogId: logRef.id),
       );
     }
-    batch.set(logRef, _logDoc(date: date, shift: shift, task: task, doneBy: doneBy, value: value, note: note, items: items));
+    batch.set(logRef, _logDoc(date: date, shift: shift, task: task, doneBy: doneBy, value: value, note: note, items: items, answers: answers));
     return batch.commit();
   }
 
@@ -384,6 +632,7 @@ class TaskService {
     num? value,
     String note = '',
     List<ExpiryEntry> items = const [],
+    List<TaskAnswer> answers = const [],
   }) =>
       {
         'date': date,
@@ -396,6 +645,11 @@ class TaskService {
         if (value != null && task.unit.isNotEmpty) 'unit': task.unit,
         if (note.trim().isNotEmpty) 'note': note.trim(),
         if (items.isNotEmpty) 'items': [for (final e in items.take(20)) e.toMap()],
+        if (task.kind == TaskKind.custom) ...{
+          'typeId': task.typeId,
+          'typeLabel': task.kindLabel.length > 20 ? task.kindLabel.substring(0, 20) : task.kindLabel,
+          if (answers.isNotEmpty) 'answers': [for (final a in answers.take(TaskField.maxPerType)) a.toMap()],
+        },
         'doneBy': doneBy,
         'doneAt': FieldValue.serverTimestamp(),
         'status': 'done',
@@ -447,7 +701,7 @@ class TaskService {
               l.date,
               l.shiftName,
               l.title,
-              TaskKind.names[l.kind] ?? l.kind,
+              l.kindLabel,
               l.doneBy,
               l.doneAt,
               l.summary,

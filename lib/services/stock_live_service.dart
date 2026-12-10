@@ -165,6 +165,8 @@ class Expiry {
   final String status; // active | used | discarded
   final DateTime? doneAt;
   final String doneBy;
+  final String itemId; // 320차: 연결한 재고 품목(stock_items 문서 ID) — 없으면 ''
+  final String itemName; // 320차: 연결할 때의 품목 이름(재고 목록을 안 읽고 보여 주려고 같이 저장) — 예전 업무 소분 기록은 ''일 수 있음
   const Expiry({
     required this.id,
     required this.name,
@@ -176,6 +178,8 @@ class Expiry {
     this.status = 'active',
     this.doneAt,
     this.doneBy = '',
+    this.itemId = '',
+    this.itemName = '',
   });
 
   factory Expiry.fromMap(String id, Map<String, dynamic> d) => Expiry(
@@ -189,6 +193,8 @@ class Expiry {
         status: '${d['status'] ?? 'active'}',
         doneAt: d['doneAt'] is Timestamp ? (d['doneAt'] as Timestamp).toDate() : null,
         doneBy: '${d['doneBy'] ?? ''}',
+        itemId: '${d['itemId'] ?? ''}',
+        itemName: '${d['itemName'] ?? ''}',
       );
 
   static const statusNames = {'active': '보관 중', 'used': '다 씀', 'discarded': '버림'};
@@ -264,6 +270,16 @@ class StockLiveService {
     await _post('/api/stock/undo-order', {'logId': logId});
   }
 
+  /// 317차: 업무 완료 뒤 사장님 폰 알림 (완료 유형에 알림을 켠 업무) → 알림 보낸 기기 수
+  static Future<int> taskNotify({required String title, String text = '', String by = ''}) async {
+    final j = await _post('/api/stock/task-notify', {
+      'title': title,
+      if (text.trim().isNotEmpty) 'text': text.trim(),
+      if (by.trim().isNotEmpty) 'by': by.trim(),
+    });
+    return (j['pushed'] as num?)?.toInt() ?? 0;
+  }
+
   /// 재고 부족 신고 (사장님 폰 알림) → 알림 보낸 기기 수
   static Future<int> report({String? itemId, String text = '', String by = ''}) async {
     final j = await _post('/api/stock/report', {
@@ -312,16 +328,26 @@ class StockLiveService {
       .metered()
       .map((s) => [for (final d in s.docs) Expiry.fromMap(d.id, d.data())]..sort((a, b) => a.expires.compareTo(b.expires)));
 
-  static Future<void> addExpiry({required String name, String qty = '', required String expires, String source = 'manual', String by = '', String? itemId, String? taskLogId}) =>
-      _expiries.add(expiryDoc(name: name, qty: qty, expires: expires, source: source, by: by, itemId: itemId, taskLogId: taskLogId));
+  static Future<void> addExpiry({required String name, String qty = '', required String expires, String source = 'manual', String by = '', String? itemId, String? itemName, String? taskLogId}) =>
+      _expiries.add(expiryDoc(name: name, qty: qty, expires: expires, source: source, by: by, itemId: itemId, itemName: itemName, taskLogId: taskLogId));
 
-  static Map<String, dynamic> expiryDoc({required String name, String qty = '', required String expires, String source = 'manual', String by = '', String? itemId, String? taskLogId}) => {
+  /// 320차: 보관 중인 유통기한에 재고 품목 연결·바꾸기·풀기 (itemId가 null이면 연결 풀기) — 규칙: itemId·itemName만 바뀔 때만 허용
+  static Future<void> setExpiryItem(String id, String? itemId, String? itemName) => _expiries.doc(id).update(
+        itemId == null || itemId.isEmpty
+            ? {'itemId': FieldValue.delete(), 'itemName': FieldValue.delete()}
+            : {'itemId': itemId, 'itemName': _cut(itemName ?? '', 40)},
+      );
+
+  static String _cut(String s, int n) => s.trim().length > n ? s.trim().substring(0, n) : s.trim();
+
+  static Map<String, dynamic> expiryDoc({required String name, String qty = '', required String expires, String source = 'manual', String by = '', String? itemId, String? itemName, String? taskLogId}) => {
         'name': name.trim().length > 40 ? name.trim().substring(0, 40) : name.trim(),
         'qty': qty.trim().length > 20 ? qty.trim().substring(0, 20) : qty.trim(),
         'expires': expires,
         'source': source,
         'by': by.trim().length > 20 ? by.trim().substring(0, 20) : by.trim(),
         if (itemId != null) 'itemId': itemId,
+        if (itemId != null && itemName != null && itemName.trim().isNotEmpty) 'itemName': _cut(itemName, 40),
         if (taskLogId != null) 'taskLogId': taskLogId,
         'createdAt': FieldValue.serverTimestamp(),
         'status': 'active',
@@ -401,10 +427,10 @@ class StockLiveService {
       );
 
   static String expiriesCsv(List<Expiry> list) => toCsv(
-        ['등록 시각', '품목', '개수', '유통기한', '등록', '한 사람', '상태', '끝낸 시각', '끝낸 사람'],
+        ['등록 시각', '품목', '개수', '유통기한', '등록', '한 사람', '상태', '끝낸 시각', '끝낸 사람', '연결한 재고 품목'],
         [
           for (final e in list)
-            [e.createdAt, e.name, e.qty, e.expires, e.source == 'task' ? '업무(소분)' : '직접', e.by, Expiry.statusNames[e.status] ?? e.status, e.doneAt, e.doneBy],
+            [e.createdAt, e.name, e.qty, e.expires, e.source == 'task' ? '업무(소분)' : '직접', e.by, Expiry.statusNames[e.status] ?? e.status, e.doneAt, e.doneBy, e.itemName],
         ],
       );
 }

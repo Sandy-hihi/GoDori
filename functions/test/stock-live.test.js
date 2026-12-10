@@ -304,3 +304,13 @@ test('포스 연결 목록은 30분 기억(메뉴를 매번 읽지 않음)', asy
   await send({ posOrderId: 'B', orderState: 'OPENED', lines: [L('100', 1)] });
   assert.equal(data.stockMenuReads, 1);
 });
+
+test('317차 업무 완료 알림: 제목 필수, 사장님 폰으로 푸시만', async () => {
+  const { data, call, sent } = make();
+  const a = await call(PAD, '/api/stock/task-notify', { title: '마감 사진', text: '온도 4도', by: '김알바' });
+  assert.equal(a.pushed, 1);
+  assert.equal(sent.at(-1).title, '업무 완료: 마감 사진');
+  assert.equal(sent.at(-1).body, '온도 4도 (김알바)');
+  assert.equal(data.st.reports.length, 0);
+  await assert.rejects(call(PAD, '/api/stock/task-notify', {}), /어느 업무/);
+});

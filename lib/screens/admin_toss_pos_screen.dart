@@ -107,6 +107,7 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
   final Set<String> _retrying = {};
   Map<String, List<TossSetPart>> _setsSaved = {}; // 103차 서버에 저장된 세트 구성표
   Map<String, List<TossSetPart>> _sets = {}; // 화면에서 바꾸는 중
+  final Set<String> _whenOpen = {}; // 318차: 조건 [옵션을 골랐을 때만]을 눌렀지만 아직 옵션을 안 고른 구성품('세트ID:줄 번호')
   bool _savingSets = false;
   // 105차: 메뉴 연결 목록 — 고도리 카테고리 순서, 상태 칩, 찾기, 접기
   List<String> _categoryOrder = const [];
@@ -181,6 +182,7 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
         _optEdit = {};
         _setsSaved = TossSetPart.mapFrom(status['setMap']);
         _sets = _copySets(_setsSaved);
+        _whenOpen.clear();
         _categoryOrder = order;
         _touched.clear();
         if (_filter == 'unlinked' && _menus.every((m) => _saved[m.id] != null)) _filter = 'all';
@@ -352,6 +354,7 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
       setState(() {
         _setsSaved = saved;
         _sets = _copySets(saved);
+        _whenOpen.clear();
       });
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('세트 구성품을 저장했어요. 포스 플러그인이 1분 안에 받아 가요.'),
@@ -418,20 +421,52 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
       } else {
         next[optId] = choiceId;
       }
+      _whenOpen.add('$setId:$i'); // 318차: 마지막 조건을 '상관없음'으로 돌려도 버튼이 '항상'으로 튀지 않게
       _putPart(setId, i, part.copyWith(when: next.entries.map((e) => '${e.key}=${e.value}').join(',')));
     }
 
+    // 318차: 조건 고르기를 [항상] [옵션을 골랐을 때만] 버튼으로 — '옵션을 골랐을 때만'일 때만 아래 드롭다운이 펼쳐짐
+    final key = '$setId:$i';
+    final only = cur.isNotEmpty || _whenOpen.contains(key);
+    Widget mode(String label, bool on, VoidCallback tap) => ChoiceChip(
+          label: Text(label, style: TextStyle(fontSize: 13, color: on ? Colors.white : _navy, fontWeight: on ? FontWeight.bold : FontWeight.normal)),
+          selected: on,
+          showCheckmark: false,
+          selectedColor: _navy,
+          visualDensity: VisualDensity.compact,
+          onSelected: _savingSets ? null : (_) => tap(),
+        );
+
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(cur.isEmpty ? '조건: 항상 (세트를 팔면 언제나) — 맛에 따라 빼려면 아래에서 고르세요' : '조건: 아래를 ${cur.length > 1 ? '모두 ' : ''}골랐을 때만',
-          style: const TextStyle(fontSize: 13, color: Colors.black54)),
-      if (cur.length > 1)
+      Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 2),
+        child: Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          const Text('조건', style: TextStyle(fontSize: 13, color: Colors.black54)),
+          mode('항상', !only, () {
+            setState(() => _whenOpen.remove(key));
+            if (cur.isNotEmpty) _putPart(setId, i, part.copyWith(when: ''));
+          }),
+          mode('옵션을 골랐을 때만', only, () => setState(() => _whenOpen.add(key))),
+        ]),
+      ),
+      Text(
+          !only
+              ? '세트를 팔면 언제나 빠져요 — 맛에 따라 빼려면 \'옵션을 골랐을 때만\'을 눌러 주세요'
+              : cur.isEmpty
+                  ? '아래에서 옵션을 하나 이상 골라 주세요 — 하나도 안 고르면 \'항상\'으로 저장돼요'
+                  : '아래를 ${cur.length > 1 ? '모두 ' : ''}골랐을 때만 빠져요',
+          style: TextStyle(fontSize: 13, color: only && cur.isEmpty ? Colors.orange : Colors.black54)),
+      if (only && cur.length > 1)
         const Text('※ 조건 2개 이상은 포스 플러그인 0.4.12를 올린 뒤부터 모두 만족해야 빠져요 (그 전에는 첫 조건만 봐요).', style: TextStyle(fontSize: 12, color: Colors.orange)),
       if (stale)
         Row(children: [
           const Expanded(child: Text('고른 옵션이 포스에 없어요 — 다시 골라 주세요', style: TextStyle(fontSize: 13, color: _red))),
           TextButton(onPressed: _savingSets ? null : () => _putPart(setId, i, part.copyWith(when: '')), child: const Text('조건 지우기')),
         ]),
-      for (final o in groups)
+      if (only && groups.isEmpty && !stale)
+        const Text('이 세트 상품에는 포스 옵션이 없어서 조건을 걸 수 없어요 — \'항상\'만 돼요', style: TextStyle(fontSize: 13, color: Colors.black45)),
+      if (only)
+        for (final o in groups)
         Row(children: [
           SizedBox(width: 90, child: Text('${o.title}:', style: const TextStyle(fontSize: 13, color: Colors.black54), overflow: TextOverflow.ellipsis)),
           Expanded(
@@ -545,6 +580,7 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
               ? null
               : () => setState(() {
                     _sets[setId] = [...?_sets[setId]]..removeAt(i);
+                    _whenOpen.removeWhere((k) => k.startsWith('$setId:')); // 318차: 줄 번호가 밀리므로
                   }),
           icon: const Icon(Icons.close, size: 20, color: Colors.black45),
         ),
@@ -570,7 +606,12 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
             ),
           ),
           TextButton.icon(
-            onPressed: _savingSets ? null : () => setState(() => _sets.remove(setId)),
+            onPressed: _savingSets
+                ? null
+                : () => setState(() {
+                      _sets.remove(setId);
+                      _whenOpen.removeWhere((k) => k.startsWith('$setId:'));
+                    }),
             style: TextButton.styleFrom(foregroundColor: _red),
             icon: const Icon(Icons.delete_outline, size: 18),
             label: const Text('세트 지우기'),

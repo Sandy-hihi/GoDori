@@ -863,7 +863,7 @@ function createHandler({
         return reply(200, await suggestions.route(req, path, { requireAdmin, rate }));
       }
       // 239차: 재고 지금 수량 바꾸기·재고 부족 신고 (src/stock-live.js)
-      if (path === '/api/stock/qty' || path === '/api/stock/report' || path === '/api/stock/undo-order') { // 292차 undo-order
+      if (path === '/api/stock/qty' || path === '/api/stock/report' || path === '/api/stock/task-notify' || path === '/api/stock/undo-order') { // 292차 undo-order
         if (!stockLive) throw httpError(503, 'NO_STOCK_LIVE', '재고 수량 기능이 서버에 연결되지 않았어요.');
         const features = async (s) => ((await stores.getAccount(s)) || {}).features || null;
         const account = async (s) => stores.getAccount(s); // 247차: 직원 아이디가 아직 쓰는 중인지·이름 (같은 문서 한 번만 읽음)
