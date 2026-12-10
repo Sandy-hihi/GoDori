@@ -21,6 +21,7 @@ import 'package:boardpad/widgets/admin_busy_dialog.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
 import 'package:boardpad/widgets/store_features_card.dart';
 import 'package:boardpad/widgets/companion/companion_tools_card.dart';
+import 'package:boardpad/widgets/alert_sounds_card.dart'; // 312차
 import 'admin_event_manage_screen.dart';
 import 'admin_game_manage_screen.dart';
 import 'admin_home_layout_screen.dart';
@@ -55,6 +56,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
   final _hoursKey = GlobalKey(); // 296차: 영업 시간
   final _deviceKey = GlobalKey(); // 142차
   final _companionKey = GlobalKey(); // 189차: 게임 진행 도구
+  final _soundsKey = GlobalKey(); // 312차: 알림음
   final _loginKey = GlobalKey();
   final _viewportKey = GlobalKey();
   final _scroll = ScrollController();
@@ -74,6 +76,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
     _Section('hours', _hoursKey, Icons.schedule_outlined, '영업 시간'), // 296차
     _Section('device', _deviceKey, Icons.tablet_mac_outlined, '태블릿 자동 실행'),
     _Section('companion', _companionKey, Icons.theater_comedy_outlined, '게임 진행 도구'),
+    _Section('sounds', _soundsKey, Icons.notifications_active_outlined, '알림음'), // 312차
     _Section('login', _loginKey, Icons.lock_outline, '로그인'),
   ];
   String _active = 'room';
@@ -309,6 +312,8 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
           const SizedBox(height: 24),
           CompanionToolsCard(key: _companionKey), // 189차: 손님 패드 '게임 진행' 탭에 보일 도구 (자동/항상/숨기기)
           const SizedBox(height: 24),
+          AlertSoundsCard(key: _soundsKey), // 312차: 관리자 패드 알림음 3종 파일·크기
+          const SizedBox(height: 24),
           _LoginCard(key: _loginKey),
         ],
       ),
@@ -518,6 +523,15 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
               _sec('companion'),
               '게임 진행 도구',
               Text(v ?? '…', style: v == null ? const TextStyle(color: Colors.black45) : _valueStyle),
+            ),
+          ),
+          // 312차: 알림음 — 카드가 읽은 값(따로 안 읽음)
+          ValueListenableBuilder<String?>(
+            valueListenable: AlertSoundsCard.summary,
+            builder: (context, v, _) => _summaryRow(
+              _sec('sounds'),
+              '알림음',
+              Text(v ?? '…', style: v == null || v == '모두 기본음' ? const TextStyle(color: Colors.black45) : _valueStyle),
             ),
           ),
           _summaryRow(_sec('login'), '매장 아이디', Text(StoreScope.isSet ? StoreScope.id : '-', style: _valueStyle)),

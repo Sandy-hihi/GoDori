@@ -24,6 +24,14 @@
 //   빼다가 실패해도 주문은 그대로 들어감(영업이 먼저).
 //   비용(주문 1건, 연결 품목 k개): 읽기 k(+ 스위치·매장 계정은 1분 기억) · 쓰기 2k+1
 
+// 313차: 토스 포스 연결 매장 — 차감 시점을 '포스에 주문이 입력됐을 때'로 (패드 주문 때는 안 뺌)
+//   플러그인(0.5.0)이 포스 주문 줄을 서버로 보냄(/api/toss/plugin/event kind:'lines') → applyPosLines
+//   포스 상품 ID(+고정 옵션)로 고도리 메뉴를 거꾸로 찾아(메뉴 연결 menuMap) 그 메뉴의 stockUse로 뺌 — 직원이 포스에서 직접 친 서비스 항목도 같은 상품이면 빠짐
+//   장부 stores/{매장}/stockPosLedger/{포스주문ID} { applied: { 품목ID: 이 포스 주문이 실제로 뺀 양 } } — 줄이 늘면 차이만 더 빼고,
+//   취소(CANCELLED, 또는 결제 없이 완료)면 뺀 만큼 되돌림(사유 '주문 취소'). 같은 신호가 여러 번 와도 결과가 같음(차이만 반영)
+//   비용(포스 주문 1건·신호 n번): 읽기 n×(장부 1 + 바뀐 품목 k) · 쓰기 처음 2k+2 / 취소 때 2k+2 (메뉴·연결 목록은 30분 기억)
+const { parseMapEntry } = require('./toss');
+
 const MAX_CHANGES = 500;
 const MAX_VALUE = 1_000_000;
 const SOURCES = ['pad', 'phone', 'web', 'task', 'count'];
@@ -33,6 +41,12 @@ const ORDER_SOURCE = 'order';
 const ORDER_REASON = 'order';
 const UNDO_REASON = 'undo';
 const CONFIG_CACHE_MS = 60 * 1000;
+const POS_LINKS_CACHE_MS = 30 * 60 * 1000;
+const POS_SOURCE = 'pos';
+const POS_FRESH_MS = 14 * 24 * 3600 * 1000; // 플러그인(0.5.0)이 줄 신호를 보낸 지 이만큼 안 됐으면 '포스로 뺀다'고 봄
+const POS_MARK_EVERY_MS = 60 * 60 * 1000;
+const CANCEL_REASON = 'cancel';
+const MAX_POS_LINES = 200;
 
 const round3 = (n) => Math.round(n * 1000) / 1000;
 const same = (a, b) => String(a == null ? '' : a).trim() === String(b == null ? '' : b).trim();
@@ -56,6 +70,76 @@ function orderStockChanges(lines, menus) {
     }
   }
   return [...total].filter(([, v]) => v > 0).map(([itemId, v]) => ({ itemId, value: -round3(v) }));
+}
+
+const normName = (s) => String(s == null ? '' : s).toLowerCase().replace(/\([^)]*\)/g, '').replace(/\s+/g, '');
+
+// 313차: 포스 주문 줄 → 있어야 할 재고 차감량 { 품목ID: 양(양수) }
+//   links = [{ itemId(포스 상품), fixed: [{ optionId, choiceId }], uses: stockUse[] }] (고도리 메뉴 연결을 거꾸로)
+//   lines = [{ itemId, quantity, choices: [{ id, title? }] }]
+//   같은 포스 상품에 연결된 메뉴가 여럿이면 고정 옵션이 모두 맞는 것 중 가장 구체적인(고정 옵션 많은) 하나
+function posStockWanted(lines, links) {
+  const total = new Map();
+  for (const line of (Array.isArray(lines) ? lines : []).slice(0, MAX_POS_LINES)) {
+    if (!line || line.itemId == null) continue;
+    const qty = Number(line.quantity);
+    if (!Number.isFinite(qty) || qty <= 0 || qty > 1000) continue;
+    const choices = Array.isArray(line.choices) ? line.choices : [];
+    const ids = new Set(choices.map((c) => String(c && c.id)));
+    let best = null;
+    for (const l of links) {
+      if (l.itemId !== String(line.itemId)) continue;
+      if (!l.fixed.every((f) => ids.has(f.choiceId))) continue;
+      if (!best || l.fixed.length > best.fixed.length) best = l;
+    }
+    if (!best) continue;
+    const titles = choices.map((c) => normName(c && c.title)).filter(Boolean);
+    for (const u of best.uses) {
+      if (!u || typeof u.item !== 'string' || !u.item || u.item.includes('/')) continue;
+      const per = Number(u.qty);
+      if (!Number.isFinite(per) || per <= 0 || per > 1000) continue;
+      const w = u.when && typeof u.when === 'object' ? u.when : null;
+      if (w && w.name && !titles.includes(normName(w.name))) continue;
+      total.set(u.item, (total.get(u.item) || 0) + per * qty);
+    }
+  }
+  const out = {};
+  for (const [k, v] of total) if (v > 0) out[k] = round3(v);
+  return out;
+}
+
+// 313차: 장부(이미 뺀 양)와 지금 있어야 할 양의 차이만 반영할 계획
+//   qtyOf(id) → 지금 수량(숫자) | null(수량 모름) | undefined(품목 없음)
+//   moves = [{ itemId, value(부호 있음) }] — 뺄 땐 0 아래로 안 내려가게 실제로 뺀 만큼만 장부에 적음, 되돌릴 땐 장부에 있는 만큼까지만
+function planPosLedger(wanted, applied, qtyOf) {
+  const next = {};
+  const moves = [];
+  const ids = new Set([...Object.keys(wanted || {}), ...Object.keys(applied || {})]);
+  for (const id of ids) {
+    const want = Number((wanted || {})[id]) || 0;
+    const have = Number((applied || {})[id]) || 0;
+    const diff = round3(want - have);
+    const q = qtyOf(id);
+    if (q === undefined) { // 품목이 지워짐 — 더 할 게 없음(장부만 맞춤)
+      if (want > 0 && have > 0) next[id] = have;
+      continue;
+    }
+    if (diff === 0) {
+      if (have > 0) next[id] = have;
+      continue;
+    }
+    if (diff > 0) {
+      if (typeof q !== 'number') { if (have > 0) next[id] = have; continue; } // 수량을 모르는 품목은 안 뺌
+      const took = round3(Math.min(diff, q));
+      if (took > 0) moves.push({ itemId: id, value: -took });
+      if (round3(have + took) > 0) next[id] = round3(have + took);
+    } else {
+      const back = round3(-diff);
+      if (typeof q === 'number') moves.push({ itemId: id, value: back });
+      if (want > 0) next[id] = want;
+    }
+  }
+  return { next, moves };
 }
 
 // '주문 #3 · 아메리카노 x2, 콜라 x1' (100자까지)
@@ -103,21 +187,40 @@ function createStockLiveRoutes({ data, notify = async () => 0, httpError, now = 
   }
 
   // 292차: 매장이 주문 차감을 켰는지 (재고관리 기능 + settings/stockConfig.orderDeduct) — 1분 기억
-  const configCache = new Map(); // storeId → { on, at }
-  async function orderDeductOn(storeId) {
+  const configCache = new Map(); // storeId → { on, pos, at }
+  // 313차: pos = 토스 포스 연결 매장(features.tossPos + 플러그인 연결) — 이런 매장은 '포스에 주문이 입력됐을 때' 뺌(패드 주문 때는 안 뺌)
+  async function deductMode(storeId) {
     const hit = configCache.get(storeId);
-    if (hit && now() - hit.at < CONFIG_CACHE_MS) return hit.on;
+    if (hit && now() - hit.at < CONFIG_CACHE_MS) return hit;
     let on = false;
+    let pos = false; // 포스로 뺌(패드 주문 때는 안 뺌)
+    let linked = false; // 토스 포스(플러그인) 연결 매장
+    let linesAt = 0;
     const f = features ? ((await features(storeId)) || {}) : {};
     const useStock = typeof f.useStock === 'boolean' ? f.useStock : true;
-    if (f.stock === true && useStock) on = ((await data.getStockConfig(storeId)) || {}).orderDeduct === true;
-    configCache.set(storeId, { on, at: now() });
-    return on;
+    if (f.stock === true && useStock) {
+      on = ((await data.getStockConfig(storeId)) || {}).orderDeduct === true;
+      if (on && f.tossPos === true && data.getPosLink) {
+        const c = (await data.getPosLink(storeId)) || {};
+        linked = c.mode === 'live' && c.via === 'plugin';
+        linesAt = Number(c.linesAt) || 0;
+        // ★플러그인 0.5.0이 줄 신호를 처음 보내기 전(또는 14일 넘게 없을 때)엔 예전처럼 패드 주문 때 뺌 — 플러그인을 올리기 전에 재고 차감이 멈추지 않게
+        pos = linked && now() - linesAt < POS_FRESH_MS;
+      }
+    }
+    const v = { on, pos, linked, linesAt, at: now() };
+    configCache.set(storeId, v);
+    return v;
+  }
+  async function orderDeductOn(storeId) {
+    return (await deductMode(storeId)).on;
   }
 
   // 292차: 주문을 만든 바로 뒤 (orders.js onCreated) — 실패는 부른 쪽이 삼킴
   async function deductOrder(storeId, orderId, doc, menus) {
-    if (!(await orderDeductOn(storeId))) return { skipped: 'OFF' };
+    const mode = await deductMode(storeId);
+    if (!mode.on) return { skipped: 'OFF' };
+    if (mode.pos) return { skipped: 'POS' }; // 313차: 포스 연결 매장은 포스 주문 줄로 뺌(applyPosLines)
     const changes = orderStockChanges(doc && doc.lines, menus);
     if (!changes.length) return { skipped: 'NO_LINK' };
     const at = now();
@@ -126,6 +229,54 @@ function createStockLiveRoutes({ data, notify = async () => 0, httpError, now = 
     });
     const alerted = await alertLow(storeId, results, at);
     return { ok: true, items: results.map((r) => ({ id: r.id, before: r.before, after: r.after })), alerted };
+  }
+  // 313차: 포스 주문 줄(플러그인 kind:'lines')로 재고 반영 — toss-routes pluginEvent가 부름. 실패해도 영업(신호 응답)은 그대로
+  //   body: { posOrderId, orderState, unpaid, lines: [{ itemId, quantity, choices: [{ id, title? }] }] }, menuMap: 고도리 메뉴 ID → 포스 상품 값
+  const linksCache = new Map(); // storeId → { key, links, at }
+  async function posLinks(storeId, menuMap) {
+    const key = JSON.stringify(menuMap || {});
+    const hit = linksCache.get(storeId);
+    if (hit && hit.key === key && now() - hit.at < POS_LINKS_CACHE_MS) return hit.links;
+    const menus = await data.getStockMenus(storeId); // stockUse가 있는 메뉴만
+    const links = [];
+    for (const m of menus) {
+      const e = parseMapEntry((menuMap || {})[m.id]);
+      if (e && Array.isArray(m.stockUse) && m.stockUse.length) links.push({ itemId: e.itemId, fixed: e.fixed, uses: m.stockUse });
+    }
+    linksCache.set(storeId, { key, links, at: now() });
+    return links;
+  }
+  async function applyPosLines(storeId, menuMap, body) {
+    const mode = await deductMode(storeId);
+    if (!mode.on || !mode.linked) return { skipped: 'OFF' };
+    if (!mode.pos || now() - mode.linesAt > POS_MARK_EVERY_MS) { // 줄 신호를 받았다고 적어 둠(한 시간에 한 번) → 이 뒤로 패드 주문 때 차감은 꺼짐
+      try {
+        await data.markPosLines(storeId, now());
+        mode.pos = true;
+        mode.linesAt = now();
+      } catch (e) {
+        console.error('[재고] 포스 신호 표시 실패', storeId, e && e.message);
+      }
+    }
+    const posOrderId = str(body && body.posOrderId, 40);
+    if (!posOrderId || posOrderId.includes('/')) return { skipped: 'NO_ORDER' };
+    const state = str(body.orderState, 20);
+    const cancelled = state === 'CANCELLED' || (state === 'COMPLETED' && Number(body.unpaid) > 0); // 결제 없이 비운 주문 = 취소로 봄
+    let wanted = {};
+    if (!cancelled) {
+      if (!Array.isArray(body.lines)) return { skipped: 'NO_LINES' };
+      const links = await posLinks(storeId, menuMap);
+      wanted = links.length ? posStockWanted(body.lines, links) : {};
+    }
+    const at = now();
+    const suffix = posOrderId.slice(-6);
+    const out = await data.applyPosLedger(storeId, posOrderId, wanted, {
+      source: POS_SOURCE, by: '포스 주문', at, orderId: posOrderId,
+      deductNote: `포스 주문 #${suffix}`, restoreNote: `주문 취소 · 포스 주문 #${suffix}`.slice(0, 100),
+      deductReason: ORDER_REASON, restoreReason: CANCEL_REASON,
+    });
+    const alerted = await alertLow(storeId, out.results.filter((r) => r.after < r.before), at);
+    return { ok: true, cancelled, items: out.results.map((r) => ({ id: r.id, before: r.before, after: r.after })), alerted };
   }
   async function guard(req, ctx) {
     const user = await ctx.requireStoreUser(req);
@@ -224,7 +375,7 @@ function createStockLiveRoutes({ data, notify = async () => 0, httpError, now = 
     throw httpError(404, 'NOT_FOUND', '없는 주소예요.');
   }
 
-  return { route, deductOrder };
+  return { route, deductOrder, applyPosLines };
 }
 
 function createFirestoreStockLive(db) {
@@ -333,6 +484,61 @@ function createFirestoreStockLive(db) {
         return results;
       });
     },
+    // 313차: 토스 포스 연결(settings 아님 — private/tossPos) · stockUse가 있는 메뉴 · 포스 주문 장부 반영
+    async getPosLink(s) {
+      const d = await store(s).collection('private').doc('tossPos').get();
+      if (!d.exists) return null;
+      const t = d.data().linesAt;
+      return { mode: d.data().mode, via: d.data().via, linesAt: t && typeof t.toMillis === 'function' ? t.toMillis() : 0 };
+    },
+    async markPosLines(s, atMs) {
+      await store(s).collection('private').doc('tossPos').set({ linesAt: Timestamp.fromMillis(atMs) }, { merge: true });
+    },
+    async getStockMenus(s) {
+      const q = await store(s).collection('menus').where('stockUse', '!=', null).get();
+      return q.docs.map((d) => ({ id: d.id, stockUse: d.data().stockUse }));
+    },
+    // 장부(포스 주문이 이미 뺀 양)와 있어야 할 양(wanted)의 차이만 반영 — 트랜잭션. 뺀 건 사유 'order', 되돌린 건 'cancel'(주문 취소)
+    async applyPosLedger(s, posOrderId, wanted, meta) {
+      const ts = Timestamp.fromMillis(meta.at);
+      const lref = store(s).collection('stockPosLedger').doc(posOrderId);
+      return db.runTransaction(async (tx) => {
+        const ld = await tx.get(lref);
+        const applied = ld.exists && ld.data().applied && typeof ld.data().applied === 'object' ? ld.data().applied : {};
+        const ids = [...new Set([...Object.keys(wanted), ...Object.keys(applied)])].filter((id) => id && !id.includes('/'));
+        if (!ids.length) return { results: [] };
+        const docs = await tx.getAll(...ids.map((id) => items(s).doc(id)));
+        const cur = new Map();
+        for (const d of docs) if (d.exists) cur.set(d.id, d.data());
+        const plan = planPosLedger(wanted, applied, (id) => (cur.has(id) ? (typeof cur.get(id).qty === 'number' ? cur.get(id).qty : null) : undefined));
+        const changed = JSON.stringify(plan.next) !== JSON.stringify(applied);
+        if (!plan.moves.length && !changed) return { results: [] };
+        const results = [];
+        const logs = { out: [], back: [] };
+        for (const m of plan.moves) {
+          const d = cur.get(m.itemId);
+          const before = d.qty;
+          const after = Math.max(0, round3(before + m.value));
+          if (after === before) continue;
+          const ch = { itemId: m.itemId, name: String(d.name || ''), unit: String(d.unit || ''), mode: 'add', value: round3(after - before), before, after };
+          (m.value < 0 ? logs.out : logs.back).push(ch);
+          results.push({
+            id: m.itemId, name: ch.name, unit: ch.unit, before, after,
+            minQty: typeof d.minQty === 'number' ? d.minQty : null, alertOn: d.alertOn === true, lowAlertDay: d.lowAlertDay || '',
+          });
+          const reason = m.value < 0 ? meta.deductReason : meta.restoreReason;
+          const note = m.value < 0 ? meta.deductNote : meta.restoreNote;
+          tx.update(items(s).doc(m.itemId), { qty: after, qtyAt: ts, qtyBy: meta.by });
+          tx.set(items(s).doc(m.itemId).collection('history').doc(), { at: ts, delta: ch.value, before, after, reason, source: meta.source, by: meta.by, note });
+        }
+        for (const [list, reason, note] of [[logs.out, meta.deductReason, meta.deductNote], [logs.back, meta.restoreReason, meta.restoreNote]]) {
+          if (!list.length) continue;
+          tx.set(store(s).collection('stockLogs').doc(), { source: meta.source, reason, by: meta.by, at: ts, note, orderId: meta.orderId, changes: list });
+        }
+        tx.set(lref, { applied: plan.next, at: ts, expireAt: Timestamp.fromMillis(meta.at + 14 * 24 * 3600 * 1000) });
+        return { results };
+      });
+    },
     // 292차: 주문 차감 되돌리기 — 그 기록이 실제로 뺀 만큼(after - before) 다시 더함, 한 번만
     async undoOrderLog(s, logId, meta) {
       const ts = Timestamp.fromMillis(meta.at);
@@ -437,6 +643,38 @@ function createMemoryStockLive(seed = {}) {
       if (results.length) st.logs.push({ id: `L${st.logs.length + 1}`, ...meta, changes: logChanges });
       return results;
     },
+    // 313차 (시험용)
+    posLink: {}, // { store: { mode, via } }
+    stockMenus: {}, // { store: [{ id, stockUse }] }
+    ledger: {}, // { store: { posOrderId: { applied } } }
+    stockMenuReads: 0,
+    async getPosLink(s) {
+      return this.posLink[s] || null;
+    },
+    async markPosLines(s, atMs) {
+      (this.posLink[s] ||= {}).linesAt = atMs;
+    },
+    async getStockMenus(s) {
+      this.stockMenuReads++;
+      return this.stockMenus[s] || [];
+    },
+    async applyPosLedger(s, posOrderId, wanted, meta) {
+      const L = ((this.ledger[s] ||= {})[posOrderId] ||= { applied: {} });
+      const plan = planPosLedger(wanted, L.applied, (id) => { const d = (st.items[s] || {})[id]; return d ? (typeof d.qty === 'number' ? d.qty : null) : undefined; });
+      const results = [];
+      for (const m of plan.moves) {
+        const d = st.items[s][m.itemId];
+        const before = d.qty;
+        const after = Math.max(0, round3(before + m.value));
+        if (after === before) continue;
+        d.qty = after;
+        const reason = m.value < 0 ? meta.deductReason : meta.restoreReason;
+        st.logs.push({ id: `L${st.logs.length + 1}`, source: meta.source, reason, by: meta.by, orderId: meta.orderId, note: m.value < 0 ? meta.deductNote : meta.restoreNote, changes: [{ itemId: m.itemId, value: after - before, before, after }] });
+        results.push({ id: m.itemId, name: d.name, unit: d.unit || '', before, after, minQty: typeof d.minQty === 'number' ? d.minQty : null, alertOn: d.alertOn === true, lowAlertDay: d.lowAlertDay || '' });
+      }
+      L.applied = plan.next;
+      return { results };
+    },
     async undoOrderLog(s, logId, meta) {
       const L = st.logs.find((l) => l.id === logId);
       if (!L) return { error: 'NO_LOG' };
@@ -462,4 +700,4 @@ function createMemoryStockLive(seed = {}) {
   };
 }
 
-module.exports = { createStockLiveRoutes, createFirestoreStockLive, createMemoryStockLive, seoulDay, REASONS, orderStockChanges, orderNote };
+module.exports = { createStockLiveRoutes, createFirestoreStockLive, createMemoryStockLive, seoulDay, REASONS, orderStockChanges, orderNote, posStockWanted, planPosLedger };

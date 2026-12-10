@@ -13,6 +13,7 @@ import 'package:boardpad/widgets/stock_board.dart';
 import 'package:boardpad/widgets/stock_pad.dart';
 import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/store_scope.dart';
+import 'package:boardpad/stock/my_tasks_screen.dart'; // 311차: 직원 [내 업무]
 import 'package:boardpad/stock/owner_parking_screen.dart';
 import 'package:boardpad/stock/owner_push.dart';
 import 'package:boardpad/stock/owner_stock.dart'; // 259차: 사장님 전용 화면
@@ -546,6 +547,23 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
         ),
       );
 
+  // 311차: 업무 분배를 쓰는 매장 — 내 근무 타임의 할 일 확인 (사장님은 전체 타임)
+  Widget _tasksCard() => Card(
+        elevation: 0,
+        margin: const EdgeInsets.only(bottom: 16),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+          leading: const Icon(Icons.checklist_rounded, color: kAdminAccent, size: 30),
+          title: const Text('내 업무', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          subtitle: Text(widget.session.owner ? '모든 타임의 할 일 확인' : '내 근무 타임의 할 일 확인', maxLines: 1, overflow: TextOverflow.ellipsis),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => MyTasksScreen(userId: widget.session.user, name: widget.session.name, owner: widget.session.owner),
+          )),
+        ),
+      );
+
   // 233차: 사장님 + 주차 관리를 켠 매장 — 홈 맨 위 카드
   Widget _parkingCard() => Card(
         elevation: 0,
@@ -779,6 +797,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
     return ListView(padding: const EdgeInsets.all(16), children: [
       const AppUpdateButton.panel(), // 244차: 새 버전이 있을 때만 보임 (안드로이드 앱)
       if (parking) _parkingCard(),
+      if (f.tasksOn) _tasksCard(), // 311차: 업무 분배를 쓰는 매장
       // 259차: 사장님은 [재고 부족 신고] 대신 요약(부족·받은 신고·유통기한 임박) + 사장님 메뉴
       if (widget.session.owner) OwnerDashboard(items: items, features: f) else _reportCard(), // 239차
       _boardCard(), // 239차

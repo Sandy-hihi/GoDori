@@ -325,6 +325,14 @@ class TaskService {
         return list;
       });
 
+  /// 311차: 타임 목록 한 번만 읽기 (재고 앱 [내 업무] — 실시간 리스너 없이). 정렬은 watchShifts와 같음
+  static Future<List<TaskShift>> loadShifts() async {
+    final s = await _shifts.get().metered();
+    final list = [for (final d in s.docs) TaskShift.fromMap(d.id, d.data())];
+    list.sort((a, b) => a.order != b.order ? a.order.compareTo(b.order) : TaskShift.minutes(a.start).compareTo(TaskShift.minutes(b.start)));
+    return list;
+  }
+
   static Future<void> saveShift(TaskShift s) =>
       _shifts.doc(s.id).set({...s.toMap(), 'updatedAt': FieldValue.serverTimestamp()});
 

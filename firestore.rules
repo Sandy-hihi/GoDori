@@ -279,7 +279,8 @@ service cloud.firestore {
         return get(/databases/$(database)/documents/stores/$(storeId)).data.get('features', {}).get('tasks', false) == true;
       }
       match /taskShifts/{shiftId} {
-        allow read: if isAdmin() && tasksOn();
+        // 311차: 재고 앱 직원도 읽음(재고 앱 [내 업무] — 읽기만, 만들기·고치기·지우기는 관리자 웹만)
+        allow read: if (isAdmin() || isStock()) && tasksOn();
         allow create, update: if isAdmin() && tasksOn()
                               && request.resource.data.keys().hasOnly(['name', 'days', 'start', 'end', 'order', 'tasks', 'updatedAt'])
                               && request.resource.data.name is string
@@ -371,7 +372,7 @@ service cloud.firestore {
         allow read: if member();
         // 관리자 페이지가 수정하는 문서만, 그 매장 관리자만 쓰기 허용.
         allow write: if isAdmin()
-                     && docId in ['genres', 'categories', 'events', 'notices', 'appRefresh', 'homeLayout', 'optionLibrary', 'soldOutSchedule', 'translationOverrides', 'padDevice', 'padNotice', 'padNoticePresets']; // staff(직원 명단)는 247차부터 서버만 씀(/api/staff/save — 비밀번호와 같이) // padNotice = 패드 팝업 공지(206차), padNoticePresets = 공지 문구 목록(214차), optionLibrary = 옵션 목록(106차), soldOutSchedule = 자동 품절 시간(112차), translationOverrides = 번역 고침표(120차), padDevice = 태블릿 자동 실행(142차)
+                     && docId in ['genres', 'categories', 'events', 'notices', 'appRefresh', 'homeLayout', 'optionLibrary', 'soldOutSchedule', 'translationOverrides', 'padDevice', 'padNotice', 'padNoticePresets', 'alertSounds']; // alertSounds = 관리자 패드 알림음 3종 파일·크기(312차) // staff(직원 명단)는 247차부터 서버만 씀(/api/staff/save — 비밀번호와 같이) // padNotice = 패드 팝업 공지(206차), padNoticePresets = 공지 문구 목록(214차), optionLibrary = 옵션 목록(106차), soldOutSchedule = 자동 품절 시간(112차), translationOverrides = 번역 고침표(120차), padDevice = 태블릿 자동 실행(142차)
         // 방 개수 (관리자 웹 '매장 설정'): 1 ~ 30 사이 숫자만
         // 224차: 방 이름 — format(기본 표시 세 가지), names·namesEn(방 번호 → 이름, 30개까지. 글자 수는 앱이 10·20자로 자름).
         //   이름은 화면 표시만 — 방 번호 검사(roomOk)·서버는 지금처럼 count만 읽음

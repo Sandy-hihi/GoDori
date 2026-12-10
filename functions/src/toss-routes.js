@@ -106,7 +106,7 @@ const roomOf = (order) => {
 };
 
 // data: src/toss-data.js   live: 진짜 토스 클라이언트(키 없으면 null)   webhookSecret: 웹훅 비밀값(없으면 웹훅 503)
-function createTossRoutes({ data, stores, live = null, webhookSecret = '', now = () => Date.now(), httpError }) {
+function createTossRoutes({ data, stores, live = null, webhookSecret = '', now = () => Date.now(), httpError, onPosLines = null }) {
   const fake = createFakeToss({
     now,
     sandbox: {
@@ -548,11 +548,14 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
   // 포스 주문이 끝나면(완료·취소) 그 포스 주문에 들어간 고도리 주문을 모두 정리 → 방 정산
   async function pluginEvent(body, ctx) {
     const auth = await pluginAuth(body);
-    ctx.rate(`toss-plugin-event:${auth.merchantId}`, 120, 60 * 1000, '포스 플러그인 신호');
+    const kind = cleanText(body.kind, 10) || 'state';
+    // 313차: 재고용 'lines' 신호는 포스 주문마다 와서 따로 셈(상태 신호 한도에 안 섞이게)
+    if (kind === 'lines') ctx.rate(`toss-plugin-lines:${auth.merchantId}`, 240, 60 * 1000, '포스 주문 줄 신호');
+    else ctx.rate(`toss-plugin-event:${auth.merchantId}`, 120, 60 * 1000, '포스 플러그인 신호');
     const link = await pluginStore(auth.merchantId);
     if (!link) return { ok: true, matched: 0 };
     const nowIso = new Date(now()).toISOString();
-    const kind = cleanText(body.kind, 10) || 'state';
+    if (kind === 'lines') return pluginLinesEvent(link, body);
     if (kind === 'move' || kind === 'merge') return pluginMoveEvent(link.storeId, kind, body, nowIso);
     if (kind === 'bills') return syncRoomBills(link.storeId, link.cfg, body.bills, nowIso); // 117차
     const posOrderId = cleanText(body.posOrderId, 40);
@@ -623,6 +626,25 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     }
     console.log(`[토스 플러그인] 포스 주문 ${posOrderId} ${orderState}(남은 ${unpaid}원) → 고도리 주문 ${list.length}건 ${state}${settled ? ' · 방 정산' : ''}`);
     return { ok: true, matched: list.length, settled };
+  }
+
+  // 313차: 포스 주문 줄 → 재고 차감·취소 복구 (stock-live applyPosLines) — 재고 쪽이 실패해도 신호는 성공으로 답함(영업이 먼저)
+  async function pluginLinesEvent(link, body) {
+    if (!onPosLines) return { ok: true, stock: 'OFF' };
+    const lines = Array.isArray(body.lines) ? body.lines.slice(0, 200).map((l) => ({
+      itemId: cleanText(l && l.itemId, 20),
+      quantity: Number(l && l.quantity),
+      choices: (Array.isArray(l && l.choices) ? l.choices : []).slice(0, 30).map((c) => ({ id: cleanText(c && c.id, 20), title: cleanText(c && c.title, 60) })),
+    })) : undefined;
+    try {
+      const r = await onPosLines(link.storeId, link.cfg.menuMap || {}, {
+        posOrderId: cleanText(body.posOrderId, 40), orderState: cleanText(body.orderState, 20), unpaid: Math.max(0, Number(body.unpaid) || 0), lines,
+      });
+      return { ok: true, stock: r && r.ok ? 'APPLIED' : (r && r.skipped) || 'NONE' };
+    } catch (e) {
+      console.error('[토스 플러그인] 포스 주문 재고 반영 실패', link.storeId, e && e.message);
+      return { ok: true, stock: 'ERROR' };
+    }
   }
 
   // 113차: 포스에서 테이블 옮기기·합치기 — 고도리 주문의 테이블(·합치면 포스 주문 번호)을 따라 바꿈. 방 번호·정산은 그대로

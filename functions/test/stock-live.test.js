@@ -194,3 +194,113 @@ test('292차 주문 되돌리기: 뺀 만큼만 다시 더함, 한 번만, 사�
   assert.notEqual(last.source, 'order');
   assert.notEqual(last.reason, 'order');
 });
+
+// ── 313차: 토스 포스 연결 매장 — 포스 주문 줄로 차감·취소 복구 ──
+function makePos({ orderDeduct = true, tossPos = true, via = 'plugin' } = {}) {
+  const data = createMemoryStockLive({
+    p6: { pepsi: { name: '펩시 제로 라임', unit: '캔', qty: 10 }, cup: { name: '컵', unit: '개', qty: 100 }, ice: { name: '얼음', unit: 'kg', qty: 5 } },
+  });
+  data.config.p6 = { orderDeduct };
+  data.posLink.p6 = { mode: 'live', via };
+  data.stockMenus.p6 = [
+    { id: 'm-pepsi', stockUse: [{ item: 'pepsi', qty: 1 }] },
+    { id: 'm-ame', stockUse: [{ item: 'cup', qty: 1 }, { item: 'ice', qty: 0.2, when: { group: '온도', name: 'ICE' } }] },
+    { id: 'm-ame-big', stockUse: [{ item: 'cup', qty: 2 }] },
+  ];
+  const menuMap = { 'm-pepsi': '100', 'm-ame': '200', 'm-ame-big': '200:7=71' };
+  let t = Date.UTC(2026, 11, 10, 3, 0);
+  data.st.later = (ms) => { t += ms; };
+  const r = createStockLiveRoutes({ data, notify: async () => 1, httpError, now: () => t, features: async () => ({ stock: true, tossPos }) });
+  const send = (body) => r.applyPosLines('p6', menuMap, body);
+  return { data, r, send };
+}
+const L = (itemId, quantity, choices = []) => ({ itemId, quantity, choices });
+
+test('포스 연결 매장: 플러그인 줄 신호가 오기 전엔 패드 주문 때 빼고, 온 뒤로는 포스 주문 줄로만 뺌', async () => {
+  const { data, r, send } = makePos();
+  const padDoc = { room: '#2', lines: [{ menuId: 'm-pepsi', quantity: 1, options: [] }] };
+  const menus = new Map([['m-pepsi', { stockUse: [{ item: 'pepsi', qty: 1 }] }]]);
+  // 플러그인 0.5.0을 올리기 전 — 예전처럼(재고 차감이 멈추지 않음)
+  assert.equal((await r.deductOrder('p6', 'o0', padDoc, menus)).ok, true);
+  assert.equal(data.st.items.p6.pepsi.qty, 9);
+  const res = await send({ posOrderId: 'P1001', orderState: 'OPENED', unpaid: 1500, lines: [L('100', 2)] });
+  assert.equal(res.ok, true);
+  assert.equal(data.st.items.p6.pepsi.qty, 7);
+  assert.ok(data.posLink.p6.linesAt > 0);
+  // 줄 신호를 받은 뒤(설정은 1분 기억이라 1분 뒤부터) — 패드 주문 때는 안 뺌
+  data.st.later(61 * 1000);
+  assert.deepEqual(await r.deductOrder('p6', 'o1', padDoc, menus), { skipped: 'POS' });
+  assert.equal(data.st.items.p6.pepsi.qty, 7);
+  assert.equal(data.st.logs.at(-1).source, 'pos');
+  assert.equal(data.st.logs.at(-1).reason, 'order');
+});
+
+test('포스 연결 안 된 매장·스위치 꺼진 매장은 예전처럼(패드 주문 때 뺌 / 포스 줄은 무시)', async () => {
+  const a = makePos({ via: 'api' });
+  const menus = new Map([['m-pepsi', { stockUse: [{ item: 'pepsi', qty: 1 }] }]]);
+  const res = await a.r.deductOrder('p6', 'o1', { room: '#2', lines: [{ menuId: 'm-pepsi', quantity: 1, options: [] }] }, menus);
+  assert.equal(res.ok, true);
+  assert.equal(a.data.st.items.p6.pepsi.qty, 9);
+  assert.equal(a.data.posLink.p6.linesAt, undefined);
+  assert.deepEqual(await a.send({ posOrderId: 'P1', orderState: 'OPENED', lines: [L('100', 1)] }), { skipped: 'OFF' });
+  const b = makePos({ orderDeduct: false });
+  assert.deepEqual(await b.send({ posOrderId: 'P1', orderState: 'OPENED', lines: [L('100', 1)] }), { skipped: 'OFF' });
+  assert.equal(b.data.st.items.p6.pepsi.qty, 10);
+});
+
+test('같은 신호가 여러 번 와도 한 번만, 줄이 늘면 차이만 더 뺌, 줄이 줄면 되돌림', async () => {
+  const { data, send } = makePos();
+  await send({ posOrderId: 'P2', orderState: 'OPENED', lines: [L('100', 1)] });
+  await send({ posOrderId: 'P2', orderState: 'OPENED', lines: [L('100', 1)] });
+  assert.equal(data.st.items.p6.pepsi.qty, 9);
+  await send({ posOrderId: 'P2', orderState: 'OPENED', lines: [L('100', 3)] });
+  assert.equal(data.st.items.p6.pepsi.qty, 7);
+  await send({ posOrderId: 'P2', orderState: 'OPENED', lines: [L('100', 1)] });
+  assert.equal(data.st.items.p6.pepsi.qty, 9);
+  assert.equal(data.st.logs.at(-1).reason, 'cancel');
+});
+
+test('포스 취소 → 전부 되돌림(사유 주문 취소), 취소 신호가 두 번 와도 한 번만, 결제 완료는 취소가 아님', async () => {
+  const { data, send } = makePos();
+  await send({ posOrderId: 'P3', orderState: 'OPENED', lines: [L('100', 2)] });
+  await send({ posOrderId: 'P3', orderState: 'COMPLETED', unpaid: 0, lines: [L('100', 2)] }); // 결제 완료 — 그대로
+  assert.equal(data.st.items.p6.pepsi.qty, 8);
+  await send({ posOrderId: 'P4', orderState: 'OPENED', lines: [L('100', 3)] });
+  assert.equal(data.st.items.p6.pepsi.qty, 5);
+  await send({ posOrderId: 'P4', orderState: 'CANCELLED', unpaid: 0 });
+  await send({ posOrderId: 'P4', orderState: 'CANCELLED', unpaid: 0 });
+  assert.equal(data.st.items.p6.pepsi.qty, 8);
+  assert.equal(data.st.logs.at(-1).reason, 'cancel');
+  assert.match(data.st.logs.at(-1).note, /^주문 취소/);
+  await send({ posOrderId: 'P5', orderState: 'OPENED', lines: [L('100', 1)] });
+  await send({ posOrderId: 'P5', orderState: 'COMPLETED', unpaid: 1500 }); // 결제 없이 비움 = 복구
+  assert.equal(data.st.items.p6.pepsi.qty, 8);
+});
+
+test('0 아래로 안 내려가고, 되돌릴 땐 실제로 뺀 만큼만', async () => {
+  const { data, send } = makePos();
+  data.st.items.p6.pepsi.qty = 1;
+  await send({ posOrderId: 'P6', orderState: 'OPENED', lines: [L('100', 3)] });
+  assert.equal(data.st.items.p6.pepsi.qty, 0);
+  await send({ posOrderId: 'P6', orderState: 'CANCELLED' });
+  assert.equal(data.st.items.p6.pepsi.qty, 1);
+});
+
+test('고정 옵션이 맞는 메뉴를 고르고, 선택지(when)는 포스 선택 이름으로 봄', async () => {
+  const { data, send } = makePos();
+  await send({ posOrderId: 'P7', orderState: 'OPENED', lines: [L('200', 1, [{ id: '99', title: 'ICE' }])] });
+  assert.equal(data.st.items.p6.cup.qty, 99);
+  assert.equal(data.st.items.p6.ice.qty, 4.8);
+  await send({ posOrderId: 'P8', orderState: 'OPENED', lines: [L('200', 1, [{ id: '71', title: '큰 컵' }])] }); // 고정 옵션 7=71 → 컵 2개, 얼음 없음
+  assert.equal(data.st.items.p6.cup.qty, 97);
+  assert.equal(data.st.items.p6.ice.qty, 4.8);
+  await send({ posOrderId: 'P9', orderState: 'OPENED', lines: [L('555', 4)] }); // 연결 안 된 포스 상품
+  assert.equal(data.st.items.p6.cup.qty, 97);
+});
+
+test('포스 연결 목록은 30분 기억(메뉴를 매번 읽지 않음)', async () => {
+  const { data, send } = makePos();
+  await send({ posOrderId: 'A', orderState: 'OPENED', lines: [L('100', 1)] });
+  await send({ posOrderId: 'B', orderState: 'OPENED', lines: [L('100', 1)] });
+  assert.equal(data.stockMenuReads, 1);
+});

@@ -620,6 +620,8 @@ test('포스 플러그인 2단계 (100차): 기기 승인 → 패드 주문 대�
   const opened = (await ev({ posOrderId: '777', orderState: 'OPENED' })).body;
   assert.equal(opened.matched, 2);
   assert.equal(opened.cancelled, 0);
+  // 313차: 재고용 줄 신호 — 재고 쪽을 안 붙인 서버에선 조용히 넘어감(상태 신호는 안 건드림)
+  assert.equal((await ev({ kind: 'lines', posOrderId: '777', orderState: 'OPENED', lines: [{ itemId: '1', quantity: 1, choices: [] }] })).body.stock, 'OFF');
   const done = await ev({ posOrderId: '777', orderState: 'COMPLETED', unpaid: 0 });
   assert.equal(done.body.matched, 2);
   assert.equal(done.body.settled, true);

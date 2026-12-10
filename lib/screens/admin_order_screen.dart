@@ -8,6 +8,7 @@ import 'package:boardpad/models/order_flow.dart';
 import 'package:boardpad/models/staff_call_reason.dart';
 import 'package:boardpad/services/order_flow_service.dart';
 import 'package:boardpad/services/store_scope.dart';
+import 'package:boardpad/services/alert_sound_service.dart'; // 312차
 import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/widgets/toss_send_badge.dart';
 import 'package:boardpad/screens/admin_room_board_screen.dart';
@@ -113,6 +114,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
   void initState() {
     super.initState();
     quietFocus(_audioPlayer); // 279차
+    AlertSounds.instance.attach(); // 312차: 알림음 설정 구독·파일 미리 받기
     _listenForStaffCalls();
     _listenForOrders();
     // 275차: 1분마다 '하루'가 바뀌었는지(아침 6시 지남) 보고 바뀌었으면 구독을 새로 (패드가 잠들었다 깨도 맞게)
@@ -156,7 +158,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
         .metered()
         .listen((snapshot) {
       if (_hasNew(snapshot, _seenCalls, _callsReady)) {
-        _audioPlayer.play(AssetSource('sounds/ddingdong.mp3'));
+        AlertSounds.instance.play(AlertSoundKind.call, _audioPlayer); // 312차: 매장 설정 '알림음'(파일·크기), 없으면 띵동
         PadIdleHome.bump(); // 240차: 알림이 울린 뒤 5분은 자동 업데이트 창을 안 띄움
         _markAway();
       }
@@ -165,10 +167,8 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
   }
 
   /// 200차: 새 주문 소리 — 플랫폼6만 사용자가 보낸 소리(ElevenLabs로 만든 'TOOOOT', 약 4초), 다른 매장은 띵동.
-  /// 직원 호출·POS 전송 실패 소리는 모든 매장 띵동 그대로
-  static const _storeOrderSounds = {'platform6': 'sounds/order_platform6.mp3'};
-  String get _orderSound =>
-      (StoreScope.isSet ? _storeOrderSounds[StoreScope.id] : null) ?? 'sounds/ddingdong.mp3';
+  /// 312차: 이제 알림음 3종(새 주문·직원 호출·포스 실패)은 매장 설정 '알림음'에서 파일·크기를 정함 —
+  ///   파일이 없으면 기본음(AlertSounds.defaultAsset: 플랫폼6 새 주문은 기차 소리, 나머지 띵동)
 
   void _listenForOrders() {
     _orderSubscription = StoreScope.col('orders')
@@ -177,7 +177,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
         .metered()
         .listen((snapshot) {
       if (_hasNew(snapshot, _seenOrders, _ordersReady)) {
-        _audioPlayer.play(AssetSource(_orderSound));
+        AlertSounds.instance.play(AlertSoundKind.order, _audioPlayer); // 312차
         PadIdleHome.bump(); // 240차
         _markAway();
       }
@@ -218,6 +218,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
     _callSubscription?.cancel();
     _orderSubscription?.cancel();
     _categorySubscription?.cancel();
+    AlertSounds.instance.detach(); // 312차
     _audioPlayer.dispose();
     super.dispose();
   }
@@ -831,6 +832,7 @@ class _TossStuckBannerState extends State<TossStuckBanner> {
   void initState() {
     super.initState();
     quietFocus(_player); // 279차
+    AlertSounds.instance.attach(); // 312차
     _tick = Timer.periodic(const Duration(seconds: 20), (_) {
       if (mounted) setState(() {});
     });
@@ -839,6 +841,7 @@ class _TossStuckBannerState extends State<TossStuckBanner> {
   @override
   void dispose() {
     _tick?.cancel();
+    AlertSounds.instance.detach(); // 312차
     _player.dispose();
     super.dispose();
   }
@@ -878,7 +881,7 @@ class _TossStuckBannerState extends State<TossStuckBanner> {
         final fresh = all.where((k) => !_alerted.contains(k)).toList();
         if (fresh.isNotEmpty) {
           _alerted.addAll(fresh);
-          _player.play(AssetSource('sounds/ddingdong.mp3'));
+          AlertSounds.instance.play(AlertSoundKind.posFail, _player); // 312차
         }
         if (all.isEmpty) return const SizedBox.shrink();
         final rooms = {for (final k in all) k.split('|').last}.join(', ');

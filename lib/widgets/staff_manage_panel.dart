@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:boardpad/services/staff_service.dart';
+import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/store_scope.dart';
+import 'package:boardpad/services/task_service.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
@@ -10,6 +14,8 @@ import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 /// 247차: 관리자 웹 직원 명단 — 256차부터 사이드바 '직원 관리' 화면(admin_staff_screen.dart)에만
 ///   직원 추가(이름 + 재고 앱 아이디·처음 비밀번호), 이름 바꾸기, 아이디·비밀번호 초기화, 그만둠/다시 쓰기, 명단에서 빼기
 ///   저장은 모두 서버(/api/staff/save)가 함 — 비밀번호는 서버만 봄
+///   311차: 업무 분배를 쓰는 매장은 직원마다 [근무 타임] — 업무 분배의 타임(taskShifts)을 여러 개 고름.
+///          재고 앱 [내 업무]가 그 직원의 타임 업무만 보여 줌. 업무 분배를 안 쓰는 매장은 이 칸이 안 보임
 class StaffManagePanel extends StatefulWidget {
   const StaffManagePanel({super.key});
 
@@ -21,6 +27,37 @@ class _StaffManagePanelState extends State<StaffManagePanel> {
   late final Stream<List<StaffMember>> _stream = StaffService.watch();
   bool _busy = false;
   bool _showOff = false;
+  List<TaskShift>? _shifts; // 311차: 업무 분배 타임 (업무 분배를 쓰는 매장만 — 아니면 null)
+  StreamSubscription<List<TaskShift>>? _shiftSub;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadShifts();
+  }
+
+  @override
+  void dispose() {
+    _shiftSub?.cancel();
+    super.dispose();
+  }
+
+  // 업무 분배가 켜진 매장만 타임 목록을 읽음(타임은 몇 개뿐이라 읽기 적음). 못 읽으면 근무 타임 칸만 숨김
+  Future<void> _loadShifts() async {
+    final f = await StoreFeaturesService.load();
+    if (!mounted || !f.tasksOn) return;
+    _shiftSub = TaskService.watchShifts().listen((v) {
+      if (mounted) setState(() => _shifts = v);
+    }, onError: (_) {
+      if (mounted) setState(() => _shifts = null);
+    });
+  }
+
+  /// 그 직원의 근무 타임 이름들 (지워진 타임은 뺌)
+  List<TaskShift> _shiftsOf(StaffMember m) => [
+        for (final s in _shifts ?? const <TaskShift>[])
+          if (m.shifts.contains(s.id)) s,
+      ];
 
   static const _green = Color(0xFF16A34A);
   static const _red = Color(0xFFDC2626);
@@ -138,11 +175,20 @@ class _StaffManagePanelState extends State<StaffManagePanel> {
               else
                 _chip(Icons.no_cell_outlined, '재고 앱 아이디 없음', kAdminMuted),
               if (muted) _chip(Icons.block, '그만둠 · 로그인 막힘', _red),
+              if (_shifts != null && m.active)
+                if (_shiftsOf(m).isEmpty)
+                  _chip(Icons.schedule_rounded, '근무 타임 없음', kAdminMuted)
+                else
+                  _chip(Icons.schedule_rounded, _shiftsOf(m).map((s) => s.name).join(' · '), kAdminAccent),
             ]),
           ]),
         ),
-        if (!m.hasLogin && m.active)
+        if (_shifts != null && m.active)
+          AdminToolGroup(children: [AdminToolButton(icon: Icons.schedule_rounded, label: '근무 타임', onPressed: _busy ? null : () => _pickShifts(m))]),
+        if (!m.hasLogin && m.active) ...[
+          const SizedBox(width: 6),
           AdminToolGroup(children: [AdminToolButton(icon: Icons.key_rounded, label: '아이디 만들기', onPressed: _busy ? null : () => _login(all, m))]),
+        ],
         const SizedBox(width: 4),
         PopupMenuButton<String>(
           tooltip: '더 보기',
@@ -153,6 +199,7 @@ class _StaffManagePanelState extends State<StaffManagePanel> {
           onSelected: (v) => switch (v) {
             'rename' => _edit(all, m),
             'login' => _login(all, m),
+            'shifts' => _pickShifts(m),
             'off' => _setActive(m, false),
             'on' => _run(() => StaffService.setActive(m, true), '${m.name} 님을 다시 쓰게 했어요.'),
             'remove' => _remove(m),
@@ -160,6 +207,7 @@ class _StaffManagePanelState extends State<StaffManagePanel> {
           },
           itemBuilder: (_) => [
             _menuItem('rename', Icons.edit_outlined, '이름 바꾸기'),
+            if (_shifts != null && m.active) _menuItem('shifts', Icons.schedule_rounded, '근무 타임 정하기'),
             _menuItem('login', Icons.key_rounded, m.hasLogin ? '아이디·비밀번호 초기화' : '재고 앱 아이디 만들기'),
             if (m.active)
               _menuItem('off', Icons.block, '그만둠 (로그인 막기)')
@@ -207,6 +255,18 @@ class _StaffManagePanelState extends State<StaffManagePanel> {
     } else {
       await _run(() => StaffService.rename(old, r.name), '이름을 바꿨어요. 지난 기록의 이름은 그대로예요.');
     }
+  }
+
+  // 311차: 근무 타임 고르기 (여러 개 — 비우면 타임 없음)
+  Future<void> _pickShifts(StaffMember m) async {
+    final shifts = _shifts;
+    if (shifts == null) return;
+    final r = await showDialog<List<String>>(
+      context: context,
+      builder: (_) => _ShiftsDialog(name: m.name, shifts: shifts, selected: {for (final s in shifts) if (m.shifts.contains(s.id)) s.id}),
+    );
+    if (r == null) return;
+    await _run(() => StaffService.setShifts(m, r), r.isEmpty ? '${m.name} 님의 근무 타임을 비웠어요.' : '${m.name} 님의 근무 타임을 저장했어요.');
   }
 
   // 아이디 만들기 · 아이디 바꾸기 · 비밀번호 초기화
@@ -282,6 +342,55 @@ class _StaffManagePanelState extends State<StaffManagePanel> {
       ),
     );
     if (ok == true) await _run(() => StaffService.remove(m), '${m.name} 님을 명단에서 뺐어요.');
+  }
+}
+
+/// 311차: 직원 근무 타임 고르기 창 — 업무 분배의 타임을 체크로 여러 개
+class _ShiftsDialog extends StatefulWidget {
+  final String name;
+  final List<TaskShift> shifts;
+  final Set<String> selected;
+  const _ShiftsDialog({required this.name, required this.shifts, required this.selected});
+
+  @override
+  State<_ShiftsDialog> createState() => _ShiftsDialogState();
+}
+
+class _ShiftsDialogState extends State<_ShiftsDialog> {
+  late final Set<String> _sel = {...widget.selected};
+
+  @override
+  Widget build(BuildContext context) {
+    return ToolDialogShell(
+      icon: Icons.schedule_rounded,
+      title: '${widget.name} · 근무 타임',
+      subtitle: '고른 타임의 업무가 이 직원의 재고 앱 [내 업무]에 보여요. 여러 개 골라도 돼요.',
+      width: 440,
+      children: [
+        if (widget.shifts.isEmpty)
+          const ToolNotice(text: '아직 만든 타임이 없어요. 관리자 웹 [업무 분배]에서 타임을 먼저 만들어 주세요.', kind: ToolNoticeKind.warn)
+        else
+          for (final s in widget.shifts)
+            CheckboxListTile(
+              value: _sel.contains(s.id),
+              onChanged: (v) => setState(() => v == true ? _sel.add(s.id) : _sel.remove(s.id)),
+              controlAffinity: ListTileControlAffinity.leading,
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(s.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text('${s.daysText} · ${s.start}~${s.end} · 할 일 ${s.tasks.length}개', style: const TextStyle(color: kAdminMuted, fontSize: 12.5)),
+            ),
+      ],
+      actions: [
+        ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context)),
+        ToolDialogButton(
+          label: '저장',
+          primary: true,
+          // 타임 순서 그대로 저장(지워진 타임 ID는 여기서 빠짐)
+          onPressed: () => Navigator.pop(context, [for (final s in widget.shifts) if (_sel.contains(s.id)) s.id]),
+        ),
+      ],
+    );
   }
 }
 

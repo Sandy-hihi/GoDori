@@ -27,6 +27,7 @@ class StockReason {
   static const names = {
     'in': '입고', 'use': '사용', 'waste': '폐기', 'count': '재고 조사', 'fix': '수량 수정', 'task': '업무', 'etc': '기타',
     'order': '주문', 'undo': '주문 되돌림', // 292차: 패드 주문 자동 차감 (서버만 씀)
+    'cancel': '주문 취소', // 312차: 토스 포스 주문 취소·결제 없이 비움 → 뺀 재고 되돌림 (서버만 씀)
   };
 
   /// [수량 조정] 창에서 고르는 것 (재고 조사·업무는 저절로)
@@ -95,7 +96,7 @@ class StockLog {
   const StockLog(this.id, this.source, this.by, this.note, this.at, this.changes,
       {this.reason = '', this.orderId = '', this.undoneAt, this.undoOf = ''});
 
-  static const sourceNames = {'pad': '매장 패드', 'phone': '휴대폰', 'web': '관리자 웹', 'task': '업무', 'count': '재고 조사', 'order': '패드 주문'};
+  static const sourceNames = {'pad': '매장 패드', 'phone': '휴대폰', 'web': '관리자 웹', 'task': '업무', 'count': '재고 조사', 'order': '패드 주문', 'pos': '포스 주문'};
   String get sourceName => sourceNames[source] ?? source;
 
   /// 292차: [이 주문 되돌리기]를 보여 줄 기록 (주문 차감이고 아직 안 되돌림)

@@ -36,6 +36,10 @@
 //   115차 0.4.2: 단체손님을 풀어도 묶음이 남던 것 — group.tableIds에 자기 테이블이 있고 2개 이상일 때만 묶음으로 봄,
 //     테이블 이벤트를 놓쳐도 1분마다 묶음을 다시 읽어(포스 안이라 무료) 바뀌었을 때만 신호. 토스 묶음 색(group.color)도 보냄
 //   125차 0.4.8: 같은 포스 주문 알림이 한꺼번에 여러 번 와도 서버엔 한 번(도는 중이면 끝난 뒤 한 번 더만)
+//   313차 0.5.0: 재고 — 포스 주문(고도리가 넣은 것 + 직원이 포스에서 직접 친 것 모두)의 줄을 서버로 알림(event kind 'lines':
+//     상품 ID·수량·고른 선택지 ID/이름뿐 — 가격·손님·테이블 정보는 안 보냄). 서버가 메뉴 연결을 거꾸로 찾아 재고를 빼고,
+//     포스에서 주문을 취소하면(또는 결제 없이 비우면) 되돌림. 주문을 읽기만 함(바꾸지 않음) · 타이머로 훑지 않음 —
+//     포스 이벤트(order add·update·complete)가 올 때만, 같은 내용이면 안 보내고, 한 번에 하나씩 차례로(서버 한도 보호)
 //   284차 0.4.12: 구성품 조건 여러 개(whenChoices — 모두 골랐을 때만, 예: 로제 + 치즈 추가)
 //   251차 0.4.11: 0.4.10의 '포스 설정 → 외부서비스 설정에 연결 코드'는 웹 워커 플러그인엔 그 화면이 없어서 못 씀 →
 //     운영자가 운영자 페이지에서 이 포스의 시리얼을 미리 등록 → 30분 안에 이 포스가 보낸 신호에 한 번만 열쇠(서버).
@@ -67,7 +71,7 @@ import { posPluginSdk } from "@tossplace/pos-plugin-sdk";
 import * as Sentry from "@sentry/browser";
 
 const SERVER = "https://godori-pad.web.app";
-const VERSION = "0.4.12";
+const VERSION = "0.5.0";
 const PLUGIN_ID = "godori-pad-pos";
 const HELLO_EVERY_MS = 10 * 60 * 1000;
 const WAIT_MS = 30 * 1000; // 승인 전·플러그인으로 안 보내는 매장
@@ -707,6 +711,61 @@ async function recheck() {
   }
 }
 
+// ── 313차 0.5.0: 재고용 주문 줄 알림 ──
+//   이벤트(add·update·complete)가 올 때만 그 포스 주문을 읽어 서버로(타이머로 주문을 훑지 않음 — 0.4.10 검수 반려 반영). 주문은 바꾸지 않음
+const lastLinesSig = new Map<string, string>();
+const linesPending = new Set<string>(); // 줄 서 있는 포스 주문(돌 때 최신 내용을 읽으니 한 번만 서 있으면 됨)
+let linesChain: Promise<void> = Promise.resolve();
+function reportLines(posOrderId: string, why: string) {
+  const id = String(posOrderId);
+  if (!id || id === "undefined" || linesPending.has(id)) return;
+  linesPending.add(id);
+  linesChain = linesChain
+    .then(async () => {
+      linesPending.delete(id);
+      await reportLinesOnce(id, why);
+      await sleep(300); // 서버 신호 한도(분당) 보호 — 한꺼번에 몰려도 천천히
+    })
+    .catch(() => undefined);
+}
+async function reportLinesOnce(id: string, why: string) {
+  try {
+    if (!state.token || state.merchantId == null) return; // 아직 승인 전
+    const order = (await posPluginSdk.order.getOrder(id)) as Obj;
+    const st = String(order.orderState);
+    const pp = (order.paymentPrice || {}) as Obj;
+    const unpaid = num(pp.paymentUnpaidValue);
+    const dead = st === "CANCELLED" || (st === "COMPLETED" && unpaid > 0); // 취소 · 결제 없이 비움 → 서버가 재고를 되돌림
+    const lines = dead
+      ? []
+      : (((order.lineItems as Obj[]) || []).slice(0, 200)
+          .map((li) => {
+            const item = (li && li.item) as Obj | undefined;
+            const q = li && li.quantity;
+            const quantity = q && typeof q === "object" ? num((q as Obj).value) : num(q);
+            const choices = (((li && li.optionChoices) as Obj[]) || []).slice(0, 30).map((c) => ({
+              id: String(c && c.id),
+              title: String((c && (c.title ?? c.name)) ?? "").slice(0, 60),
+            }));
+            return { itemId: item && item.id != null ? String(item.id) : "", quantity, choices };
+          })
+          .filter((l) => l.itemId && l.quantity > 0));
+    if (!dead && !lines.length && !lastLinesSig.has(id)) return; // 줄 없는 빈 주문은 알릴 것 없음
+    const sig = `${st}:${dead ? "x" : "o"}:${lines.map((l) => `${l.itemId}x${l.quantity}[${l.choices.map((c) => c.id).join(",")}]`).join("|")}`;
+    if (lastLinesSig.get(id) === sig) return;
+    const { code } = await post("event", { ...who(), kind: "lines", posOrderId: id, orderState: st, unpaid, lines, reason: why });
+    if (code === 200) {
+      lastLinesSig.set(id, sig);
+      if (lastLinesSig.size > 500) lastLinesSig.delete(lastLinesSig.keys().next().value as string);
+    } else {
+      sLog("warn", `포스 주문 줄 알림 서버 응답 ${code} (${why})`, { orderState: st });
+    }
+  } catch (e) {
+    console.log("[고도리] 주문 줄 알리기 실패", errText(e));
+    sError(e, "report-lines", { why });
+  }
+}
+
 // 122차: 합석 찾기 — 취소된 고도리 포스 주문의 줄 ID가 그대로 든 다른 열린 주문(테이블 화면)이 딱 하나면 그 주문으로 합침
 const knownLines = new Map<string, string[]>(); // 포스 주문 ID → 열려 있을 때 본 줄 ID
 async function mergeByLines(id: string, order: Obj): Promise<boolean> {
@@ -863,14 +922,17 @@ async function main() {
   try {
     posPluginSdk.order.on("complete", (id) => {
       report(String(id), "complete");
+      reportLines(String(id), "complete"); // 313차 재고
       tableChanged(); // 117차: 계산서 금액
     });
     posPluginSdk.order.on("update", (id) => {
       report(String(id), "update");
+      reportLines(String(id), "update"); // 313차 재고
       tableChanged(); // 117차: 포스에서 메뉴를 더 넣으면 계산서 금액
       kickSetParts(String(id)); // 103차: 직원이 포스에서 세트를 더 넣었을 때도
     });
     posPluginSdk.order.on("add", (id) => {
+      reportLines(String(id), "add"); // 313차 재고
       kickSetParts(String(id));
       tableChanged();
     });

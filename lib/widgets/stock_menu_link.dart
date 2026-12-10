@@ -659,10 +659,12 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
           builder: (context, snap) => SwitchListTile(
             value: snap.data ?? false,
             onChanged: (_switchBusy || !snap.hasData) ? null : _setDeduct,
-            title: const Text('패드 주문이 들어오면 연결된 재고를 자동으로 빼기', style: TextStyle(fontWeight: FontWeight.w700)),
+            title: const Text('주문이 들어오면 연결된 재고를 자동으로 빼기', style: TextStyle(fontWeight: FontWeight.w700)),
             subtitle: const Text(
-              '손님 패드 주문만 빼요(포스에 직접 넣은 주문은 재고 앱에서 직접 고쳐 주세요). 지금 수량을 모르는 재고는 안 빼요 — 재고 조사를 한 번 해 주세요. '
-              '잘못 들어온 주문은 아래 \'최근 주문 차감\'이나 사장님 재고 앱 입출고 기록에서 되돌려요.',
+              '토스 포스를 연결하지 않은 매장은 손님 패드 주문이 들어올 때 빼요. 토스 포스를 연결한 매장은 포스에 주문이 입력될 때 빼요 — '
+              '직원이 포스에서 직접 친 주문도 같은 상품이면 빠지고, 포스에서 주문을 취소하거나 결제 없이 비우면 다시 더해져요(사유 \'주문 취소\'). '
+              '지금 수량을 모르는 재고는 안 빼요 — 재고 조사를 한 번 해 주세요. 메뉴 연결을 바꾸면 포스 쪽에는 최대 30분 뒤에 반영돼요. '
+              '잘못 들어온 패드 주문은 아래 \'최근 주문 차감\'이나 사장님 재고 앱 입출고 기록에서 되돌려요.',
               style: TextStyle(height: 1.4),
             ),
           ),
@@ -713,7 +715,7 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
       StreamBuilder<List<StockLog>>(
         stream: _logs,
         builder: (context, snap) {
-          final list = (snap.data ?? const <StockLog>[]).where((l) => l.source == 'order').toList();
+          final list = (snap.data ?? const <StockLog>[]).where((l) => l.source == 'order' || l.source == 'pos').toList();
           if (list.isEmpty) {
             return const Text('아직 없어요. (최근 입출고 기록 30개 안에서 보여 줘요)', style: TextStyle(color: Colors.black54));
           }
@@ -724,12 +726,14 @@ class _StockMenuLinkPanelState extends State<StockMenuLinkPanel> {
               for (final l in list)
                 ListTile(
                   dense: true,
-                  title: Text(l.reason == 'undo' ? l.note : (l.note.isEmpty ? '주문' : l.note)),
+                  title: Text(l.reason == 'undo' || l.reason == 'cancel' ? l.note : (l.note.isEmpty ? '주문' : l.note)),
                   subtitle: Text([
                     if (l.at != null) '${l.at!.month}/${l.at!.day} ${l.at!.hour.toString().padLeft(2, '0')}:${l.at!.minute.toString().padLeft(2, '0')}',
                     l.changes.map((c) => '${c.name} ${stockNum(c.after - (c.before ?? 0))}').join(', '),
                   ].join(' · ')),
-                  trailing: l.reason == 'order' ? StockOrderUndoButton(key: ValueKey(l.id), log: l) : const AdminBadge('되돌림', color: Colors.black45),
+                  trailing: l.source == 'order' && l.reason == 'order'
+                      ? StockOrderUndoButton(key: ValueKey(l.id), log: l)
+                      : AdminBadge(l.reason == 'cancel' ? '주문 취소' : (l.source == 'pos' ? '포스' : '되돌림'), color: Colors.black45),
                 ),
             ]),
           );

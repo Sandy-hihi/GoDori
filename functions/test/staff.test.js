@@ -124,3 +124,35 @@ test('sync: 예전 이름 명단을 그대로 옮겨 key를 줌', async () => {
   assert.ok(r.body.members[0].key);
   assert.equal((await t.stores.getStaffDoc('platform6')).members[0].key, r.body.members[0].key);
 });
+
+test('311차 근무 타임: 직원마다 타임 ID 저장 · 이름 바꾸기·그만둠에도 남음 · 틀린 값 거절 · 패드·직원은 못 바꿈', async () => {
+  const t = make();
+  const key = (await t.save({ action: 'add', name: '민수', id: 'minsu', password: '1234' })).body.members[0].key;
+  assert.deepEqual((await t.stores.getStaffDoc('platform6')).members[0].shifts, []); // 처음엔 빈 목록
+  const r = await t.save({ action: 'shifts', key, shifts: ['abc123', 'Zx_9-k', 'abc123'] }); // 중복은 한 번만
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.members[0].shifts, ['abc123', 'Zx_9-k']);
+  await t.save({ action: 'rename', key, name: '김민수' });
+  await t.save({ action: 'active', key, active: false });
+  assert.deepEqual((await t.stores.getStaffDoc('platform6')).members[0].shifts, ['abc123', 'Zx_9-k']);
+  // 비밀번호(해시)와 섞이지 않음 — 공개 명단에만
+  assert.equal(JSON.stringify(await t.stores.getAccount('platform6')).includes('abc123'), false);
+  // 비우기
+  assert.deepEqual((await t.save({ action: 'shifts', key, shifts: [] })).body.members[0].shifts, []);
+  // 틀린 값
+  assert.equal((await t.save({ action: 'shifts', key, shifts: 'abc' })).body.error, 'BAD_SHIFTS');
+  assert.equal((await t.save({ action: 'shifts', key, shifts: ['a/b'] })).body.error, 'BAD_SHIFTS');
+  assert.equal((await t.save({ action: 'shifts', key, shifts: [123] })).body.error, 'BAD_SHIFTS');
+  assert.equal((await t.save({ action: 'shifts', key, shifts: Array.from({ length: 21 }, (_, i) => `s${i}`) })).body.error, 'BAD_SHIFTS');
+  assert.equal((await t.save({ action: 'shifts', key: 'nope', shifts: [] })).body.error, 'NO_STAFF');
+  // 매장용 패드·직원은 못 바꿈, 사장님 재고 앱은 됨
+  assert.equal((await t.save({ action: 'shifts', key, shifts: ['abc123'] }, 'adminpad')).status, 403);
+  assert.equal((await t.save({ action: 'shifts', key, shifts: ['abc123'] }, 'staff:minsu')).status, 403);
+  assert.equal((await t.save({ action: 'shifts', key, shifts: ['abc123'] }, 'owner')).status, 200);
+  // 추가할 때 같이 줄 수도 있음
+  const a = await t.save({ action: 'add', name: '지호', shifts: ['t1'] });
+  assert.deepEqual(a.body.members[1].shifts, ['t1']);
+  // 예전 명단(shifts 칸 없음)은 빈 목록으로 읽힘
+  const old = make({ staffDoc: { members: [{ key: 'k1', name: '서연', id: null, active: true }] } });
+  assert.deepEqual((await old.save({ action: 'sync' })).body.members[0].shifts, []);
+});

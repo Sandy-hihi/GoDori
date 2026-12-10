@@ -10,6 +10,7 @@
 //     { action: 'add',    name, id?, password? }   직원 추가 (아이디는 나중에 줘도 됨)
 //     { action: 'rename', key, name }
 //     { action: 'active', key, active }             그만둔 직원 = false → 로그인 막힘, 지난 기록 이름은 그대로
+//     { action: 'shifts', key, shifts: [타임 ID...] } 311차: 직원의 근무 타임(업무 분배 taskShifts 문서 ID) 정하기 — 재고 앱 [내 업무]가 읽음
 //     { action: 'login',  key, id, password }       아이디 만들기·바꾸기·비밀번호 초기화
 //     { action: 'remove', key }                     명단에서 빼기 (아이디도 같이 없어짐)
 //     { action: 'sync' }                            예전 이름 명단을 그대로 옮기기만 (앱이 key를 받으려고)
@@ -21,9 +22,28 @@ const crypto = require('crypto');
 const STAFF_ID_RE = /^[a-z0-9_]{3,20}$/;
 const RESERVED_STAFF_IDS = ['master', 'partner', 'admin', 'owner', 'staff', 'manager'];
 const MAX_STAFF = 40;
+const MAX_SHIFTS_PER_STAFF = 20; // 311차: 업무 분배 타임은 매장당 20개까지
+const SHIFT_ID_RE = /^[A-Za-z0-9_-]{1,40}$/; // Firestore 자동 ID 모양
 
 const cleanName = (v) => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ').slice(0, 20) : '');
 const newKey = () => crypto.randomBytes(6).toString('hex');
+
+// 311차: 직원의 근무 타임 ID 목록 — 모양이 틀린 건 버리고 중복은 한 번만
+function cleanShifts(v) {
+  const out = [];
+  for (const s of Array.isArray(v) ? v : []) {
+    if (typeof s === 'string' && SHIFT_ID_RE.test(s) && !out.includes(s)) out.push(s);
+    if (out.length >= MAX_SHIFTS_PER_STAFF) break;
+  }
+  return out;
+}
+// 요청으로 받은 목록 검사 — 저장된 걸 읽을 땐 cleanShifts, 새로 받을 땐 틀린 게 있으면 거절
+function checkShifts(raw, httpError) {
+  if (!Array.isArray(raw)) throw httpError(400, 'BAD_SHIFTS', '근무 타임 목록이 올바르지 않아요.');
+  if (raw.length > MAX_SHIFTS_PER_STAFF) throw httpError(400, 'BAD_SHIFTS', `근무 타임은 ${MAX_SHIFTS_PER_STAFF}개까지예요.`);
+  if (raw.some((s) => typeof s !== 'string' || !SHIFT_ID_RE.test(s))) throw httpError(400, 'BAD_SHIFTS', '근무 타임 목록이 올바르지 않아요.');
+  return cleanShifts(raw);
+}
 
 // 저장된 명단 → [{ key, name, id, active }]
 function membersOf(doc) {
@@ -36,6 +56,7 @@ function membersOf(doc) {
         name: cleanName(m.name),
         id: typeof m.id === 'string' && STAFF_ID_RE.test(m.id) ? m.id : null,
         active: m.active !== false,
+        shifts: cleanShifts(m.shifts),
       }));
   }
   const names = Array.isArray(d.names) ? d.names : [];
@@ -45,7 +66,7 @@ function membersOf(doc) {
     const name = cleanName(n);
     if (!name || seen.has(name)) continue;
     seen.add(name);
-    out.push({ key: newKey(), name, id: null, active: true });
+    out.push({ key: newKey(), name, id: null, active: true, shifts: [] });
   }
   return out;
 }
@@ -99,7 +120,7 @@ async function saveStaff({ stores, user, body, httpError, hashSecret, revokeStaf
       if (!name) throw httpError(400, 'NO_NAME', '이름을 써 주세요.');
       if (members.length >= MAX_STAFF) throw httpError(400, 'TOO_MANY', `직원은 ${MAX_STAFF}명까지예요.`);
       nameFree(name, null);
-      const m = { key: newKey(), name, id: null, active: true };
+      const m = { key: newKey(), name, id: null, active: true, shifts: b.shifts == null ? [] : checkShifts(b.shifts, httpError) };
       if (b.id != null && String(b.id).trim() !== '') {
         const id = checkStaffId(b.id, httpError);
         idFree(id, null);
@@ -121,6 +142,11 @@ async function saveStaff({ stores, user, body, httpError, hashSecret, revokeStaf
       const m = find();
       m.active = b.active === true;
       if (!m.active && m.id) revoke.add(m.id);
+      break;
+    }
+    case 'shifts': {
+      const m = find();
+      m.shifts = checkShifts(b.shifts, httpError);
       break;
     }
     case 'login': {
@@ -166,4 +192,4 @@ async function saveStaff({ stores, user, body, httpError, hashSecret, revokeStaf
   return { ok: true, members };
 }
 
-module.exports = { STAFF_ID_RE, RESERVED_STAFF_IDS, MAX_STAFF, membersOf, saveStaff, canManageStaff, checkStaffPassword };
+module.exports = { STAFF_ID_RE, RESERVED_STAFF_IDS, MAX_STAFF, MAX_SHIFTS_PER_STAFF, membersOf, saveStaff, canManageStaff, checkStaffPassword };

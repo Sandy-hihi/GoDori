@@ -162,6 +162,8 @@ function getHandle() {
       : null,
     webhookSecret: TOSS_ENABLED ? TOSS_WEBHOOK_SECRET.value().trim() : '',
     httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
+    // 313차: 포스 주문 줄 신호 → 재고 차감·취소 복구
+    onPosLines: (storeId, menuMap, body) => stockLiveRoutes.applyPosLines(storeId, menuMap, body),
   });
 
   handle = createHandler({

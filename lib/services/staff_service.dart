@@ -15,7 +15,8 @@ class StaffMember {
   final String name;
   final String? id; // 재고 앱 개인 아이디 (없으면 null)
   final bool active; // false = 그만둠(로그인 막힘, 지난 기록 이름은 그대로)
-  const StaffMember({required this.key, required this.name, this.id, this.active = true});
+  final List<String> shifts; // 311차: 근무 타임 ID들 (업무 분배 taskShifts 문서 ID) — 재고 앱 [내 업무]가 읽음
+  const StaffMember({required this.key, required this.name, this.id, this.active = true, this.shifts = const []});
 
   bool get hasLogin => id != null && id!.isNotEmpty;
 
@@ -25,7 +26,14 @@ class StaffMember {
     final key = (m['key'] ?? '').toString();
     if (name.isEmpty || key.isEmpty) return null;
     final id = m['id'];
-    return StaffMember(key: key, name: name, id: id is String && id.isNotEmpty ? id : null, active: m['active'] != false);
+    final shifts = m['shifts'];
+    return StaffMember(
+      key: key,
+      name: name,
+      id: id is String && id.isNotEmpty ? id : null,
+      active: m['active'] != false,
+      shifts: [if (shifts is List) for (final s in shifts) if (s is String && s.isNotEmpty) s],
+    );
   }
 }
 
@@ -103,6 +111,10 @@ class StaffService {
 
   static Future<void> setActive(StaffMember m, bool active) async =>
       _save({'action': 'active', 'key': await _keyOf(m), 'active': active});
+
+  /// 311차: 근무 타임 정하기 (업무 분배 타임 ID 목록 — 빈 목록이면 타임 없음)
+  static Future<void> setShifts(StaffMember m, List<String> shiftIds) async =>
+      _save({'action': 'shifts', 'key': await _keyOf(m), 'shifts': shiftIds});
 
   /// 아이디 만들기·바꾸기·비밀번호 초기화
   static Future<void> setLogin(StaffMember m, String id, String password) async =>
