@@ -48,6 +48,11 @@ service cloud.firestore {
         return member() && request.auth.token.pad == true && request.auth.token.room is number && active();
       }
       // 토큰의 방 번호 (정수로 맞춤 — 주문의 '#3'과 비교하려고)
+      // 329차: 손님 폰 토큰 { guest, gstore, table, sid } — ★store가 없어서 member()·isAdmin()·isPad()는 이 토큰을 모두 거절함.
+      //   손님 폰이 할 수 있는 건 아래 orders 읽기(자기 sid 주문만)뿐. 주문·세션 쓰기는 서버(functions/src/guest.js)만.
+      function isGuest() {
+        return request.auth != null && request.auth.token.guest == true && request.auth.token.gstore == storeId && active();
+      }
       function padRoom() {
         return int(request.auth.token.room);
       }
@@ -82,7 +87,9 @@ service cloud.firestore {
         // 주문 목록: 관리자 주문현황은 전부, 손님 패드는 자기 방 주문만 (58차 — 준비 완료 알림)
         // 패드 쪽 조회는 반드시 where('room', isEqualTo: '#방번호') 를 붙여야 통과 (order_ready_overlay.dart)
         allow read: if isAdmin()
-                    || (isPad() && resource.data.room == '#' + string(padRoom()));
+                    || (isPad() && resource.data.room == '#' + string(padRoom()))
+                    // 329차: 손님 폰은 자기 세션(sid)의 주문만 — where('sid', isEqualTo: sid) 로 조회해야 통과
+                    || (isGuest() && resource.data.get('sid', '') == request.auth.token.sid);
 
         // 147차: 주문 만들기는 서버만 (functions/src/orders.js — 패드가 메뉴 ID·개수·옵션 이름을 보내면
         //   서버가 메뉴 문서에서 이름·가격을 읽어 씀). 예전엔 패드가 직접 만들었는데, 규칙으로는 목록 안의

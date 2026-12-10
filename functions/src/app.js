@@ -161,6 +161,7 @@ function createHandler({
   suggestions = null, // 221차: 건의함
   ownerPush = null, // 233차: 사장님 휴대폰 알림 + 주차 답하기
   stockLive = null, // 239차: 재고 지금 수량·부족 신고
+  guestOrder = null, // 329차: 손님 폰 주문(src/guest.js) — 입장·주문·수락·QR 키
   guest = null, // 327차: 손님 폰 게임 목록(src/guest-catalog.js) — 없으면 /api/guest/* 는 503
 }) {
   const limit = createLimiter(now);
@@ -212,6 +213,17 @@ function createHandler({
   async function requireOps(req) {
     const decoded = await requireUser(req);
     if (decoded.ops !== true) throw httpError(403, 'FORBIDDEN', '운영자만 쓸 수 있어요.');
+    return decoded;
+  }
+
+  // 329차: 손님 폰 토큰 { guest, gstore, table, sid } — store가 없어서 requireStoreUser는 이 토큰을 거절함
+  async function requireGuest(req) {
+    const decoded = await requireUser(req);
+    if (decoded.guest !== true || typeof decoded.gstore !== 'string' || !STORE_ID_RE.test(decoded.gstore) || typeof decoded.sid !== 'string' || !Number.isInteger(decoded.table)) {
+      throw httpError(401, 'SESSION', '주문 시간이 지났어요. 테이블의 QR을 다시 찍어 주세요.');
+    }
+    const status = await storeStatus(decoded.gstore);
+    if (status !== 'active') throw httpError(403, 'CLOSED', '지금은 주문할 수 없는 매장이에요.');
     return decoded;
   }
 
@@ -622,6 +634,9 @@ function createHandler({
       if (Object.prototype.hasOwnProperty.call(fields, 'guestWeb') && guest && guest.setListEnabled) {
         await guest.setListEnabled(storeId, fields.guestWeb);
       }
+      if (Object.prototype.hasOwnProperty.call(fields, 'guestOrder') && guestOrder && guestOrder.setOrderEnabled) {
+        await guestOrder.setOrderEnabled(storeId, fields.guestOrder);
+      }
       return { ok: true, store: storeId, features };
     }
     if (path === '/api/ops/store-delete' && req.method === 'POST') {
@@ -900,6 +915,11 @@ function createHandler({
       if (path.startsWith('/api/popular/')) {
         if (!popular) throw httpError(503, 'NO_POPULAR', '인기 순위 계산이 서버에 연결되지 않았어요.');
         return reply(200, await popular.route(req, path, { requireAdmin, rate }));
+      }
+      // 329차: 손님 폰 주문 — 입장(로그인 없음)·주문(손님 토큰)·수락 /api/order/respond(관리자)·QR 키(관리자). 목록(meta·catalog)보다 먼저 봄
+      if (guestOrder && guestOrder.owns(path)) {
+        const out = await guestOrder.route(req, path, { requireAdmin, requireGuest, rate, ip: clientIp(req.headers), storeStatus });
+        return { status: out.status || 200, headers: { ...cors, 'Cache-Control': out.cache || 'no-store' }, body: out.body };
       }
       // 327차: 손님 폰 게임 목록 — 로그인 없이 읽는 주소(meta·catalog)는 CDN이 캐시할 수 있게 Cache-Control을 route가 정함
       if (path.startsWith('/api/guest/')) {

@@ -106,7 +106,7 @@ const roomOf = (order) => {
 };
 
 // data: src/toss-data.js   live: 진짜 토스 클라이언트(키 없으면 null)   webhookSecret: 웹훅 비밀값(없으면 웹훅 503)
-function createTossRoutes({ data, stores, live = null, webhookSecret = '', now = () => Date.now(), httpError, onPosLines = null }) {
+function createTossRoutes({ data, stores, live = null, webhookSecret = '', now = () => Date.now(), httpError, onPosLines = null, onSettled = null }) {
   const fake = createFakeToss({
     now,
     sandbox: {
@@ -175,6 +175,8 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       } catch (e) {
         console.error('[토스] 정산 뒤 주문 완료 실패', storeId, room, e);
       }
+      // 329차: 정산된 방의 손님 폰 세션을 닫음(QR 재사용 방지) — 실패해도 정산은 그대로
+      if (onSettled) Promise.resolve().then(() => onSettled(storeId, room)).catch((e) => console.warn('[토스] 손님 폰 세션 닫기 실패', storeId, room, e && e.message));
     }
     return r;
   }

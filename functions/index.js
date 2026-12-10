@@ -107,6 +107,7 @@ function getHandle() {
   const { createGameInfoRoutes, createFirestoreGameInfoData } = require('./src/game-info');
   const { createPopularRoutes, createFirestorePopular } = require('./src/popular');
   const { createGuestRoutes, createFirestoreGuest } = require('./src/guest-catalog');
+  const { createGuestOrderRoutes, createFirestoreGuestOrder } = require('./src/guest');
   const { createSuggestionRoutes, createFirestoreSuggestions } = require('./src/suggestions'); // 221차: 건의함
   const { createOwnerPushRoutes, createFirestoreOwnerPush, createFcmPush } = require('./src/owner-push'); // 233차: 사장님 폰 알림·주차 답
   const { createStockLiveRoutes, createFirestoreStockLive } = require('./src/stock-live'); // 239차: 재고 지금 수량·부족 신고
@@ -154,6 +155,8 @@ function getHandle() {
     httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
   });
 
+  // 329차: 손님 폰 주문 — 토스 정산(onSettled)이 세션을 닫으려고 먼저 자리만 잡고 아래에서 만듦
+  let guestOrderApi = null;
   // 토스 POS 연동 (64차) — 204차: orders(주문 만들기)에서도 sendOrder를 쓰려고 밖으로 꺼냄
   const tossRoutes = createTossRoutes({
     data: createFirestoreTossData(db),
@@ -165,6 +168,18 @@ function getHandle() {
     httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
     // 313차: 포스 주문 줄 신호 → 재고 차감·취소 복구
     onPosLines: (storeId, menuMap, body) => stockLiveRoutes.applyPosLines(storeId, menuMap, body),
+    // 329차: 방이 정산되면 그 테이블의 손님 폰 세션을 닫음
+    onSettled: (storeId, room) => (guestOrderApi ? guestOrderApi.closeTable(storeId, room) : null),
+  });
+  const httpErr = (status, code, message) => Object.assign(new Error(message), { status, code });
+  guestOrderApi = createGuestOrderRoutes({
+    data: createFirestoreGuestOrder(db),
+    orderData: createFirestoreOrders(db),
+    createToken: (uid, claims) => getAdminAuth().createCustomToken(uid, claims),
+    // 수락(또는 첫 주문 수락 뒤 자동 접수) 때만 포스 전송·재고 차감 — 패드 주문과 같은 함수
+    afterCreate: (user, orderId) => tossRoutes.sendOrder(user, orderId),
+    onCreated: (storeId, orderId, doc, menus) => stockLiveRoutes.deductOrder(storeId, orderId, doc, menus),
+    httpError: httpErr,
   });
 
   handle = createHandler({
@@ -196,6 +211,8 @@ function getHandle() {
     ownerPush: ownerPushRoutes,
     // 재고 지금 수량·부족 신고 (239차): 적정 재고 아래로 떨어지면·직접 신고하면 사장님 폰 알림(ownerPushRoutes.notifyOwner)
     stockLive: stockLiveRoutes,
+    // 손님 폰 주문 (329차): 입장·주문·수락·QR 키 (src/guest.js)
+    guestOrder: guestOrderApi,
     // 손님 폰 게임 목록 (327차): 스냅샷 JSON을 Storage에 만들고 meta·catalog로 내보냄 (src/guest-catalog.js)
     guest: createGuestRoutes({
       data: createFirestoreGuest(db, () => {

@@ -15,7 +15,7 @@ const _navy = Color(0xFF1E2B3C);
 const String kGuestWebOrigin = 'https://godori-qrorder.web.app';
 
 /// 327차: 관리자 웹 '매장 설정' → 손님 폰 카드 (1단계: 게임 목록 버전)
-/// 테이블이나 입구에 QR을 붙이면 손님이 자기 폰으로 로그인 없이 게임 목록을 봐요. 설계서: 메뉴얼 모음\손님 폰 QR 주문 설계서.md
+/// 테이블이나 입구에 QR을 붙이면 손님이 자기 폰으로 로그인 없이 게임 목록을 봐요. 설계서: QR기능지원\손님 폰 QR 주문 설계서.md
 /// 설정: stores/{매장}/settings/guestWeb { listEnabled, (서버가 씀) catalogV·catalogBuiltAt·catalogGames … }
 /// 329차: 켜기·끄기는 운영자 페이지(매장 [설정] > '손님 폰(QR) 게임 목록')에서만 — 이 카드는 상태·QR·[새로 만들기]만
 /// 읽기: 카드를 열 때 문서 1개. [새로 만들기]는 서버가 게임을 읽어 목록 파일을 다시 만듦(읽기 약 650, 바뀐 날만)
