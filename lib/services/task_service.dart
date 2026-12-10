@@ -476,6 +476,7 @@ class TaskLog {
   final String note;
   final List<ExpiryEntry> items;
   final String doneBy;
+  final String doneById; // 326차: 재고 앱 개인 아이디로 완료한 기록의 아이디 ('' = 매장 패드·사장님) — 본인 기록만 취소하게
   final DateTime? doneAt;
   final String status;
   final List<TaskAnswer> answers; // 317차 custom
@@ -494,6 +495,7 @@ class TaskLog {
     this.note = '',
     this.items = const [],
     this.doneBy = '',
+    this.doneById = '',
     this.doneAt,
     this.status = 'done',
     this.answers = const [],
@@ -518,6 +520,7 @@ class TaskLog {
       note: s(d['note']),
       items: [for (final x in (d['items'] is List ? d['items'] as List : const [])) if (x is Map) ExpiryEntry.fromMap(x)],
       doneBy: s(d['doneBy']),
+      doneById: s(d['doneById']),
       doneAt: d['doneAt'] is Timestamp ? (d['doneAt'] as Timestamp).toDate() : null,
       status: s(d['status']).isEmpty ? 'done' : s(d['status']),
       answers: [for (final x in (d['answers'] is List ? d['answers'] as List : const [])) if (x is Map) TaskAnswer.fromMap(x)],
@@ -601,17 +604,19 @@ class TaskService {
       .metered()
       .map((s) => [for (final d in s.docs) TaskLog.fromMap(d.id, d.data())]);
 
-  /// 완료 기록 — expiry 유형의 품목은 유통기한 목록(expiries)에도 같이 (한 번에 저장)
-  static Future<void> complete({
+  /// 완료 기록 — expiry 유형의 품목은 유통기한 목록(expiries)에도 같이 (한 번에 저장) → 만든 기록 ID
+  /// 326차: doneById = 재고 앱 개인 아이디(내 업무에서 완료할 때 — 규칙이 토큰의 아이디와 같은지 봄). 매장 패드·사장님은 ''
+  static Future<String> complete({
     required String date,
     required TaskShift shift,
     required TaskItem task,
     required String doneBy,
+    String doneById = '',
     num? value,
     String note = '',
     List<ExpiryEntry> items = const [],
     List<TaskAnswer> answers = const [],
-  }) {
+  }) async {
     final batch = FirebaseFirestore.instance.batch();
     final logRef = _logs.doc();
     for (final e in items.take(20)) {
@@ -620,8 +625,9 @@ class TaskService {
         StockLiveService.expiryDoc(name: e.name, qty: e.qty, expires: e.expires, source: 'task', by: doneBy, taskLogId: logRef.id),
       );
     }
-    batch.set(logRef, _logDoc(date: date, shift: shift, task: task, doneBy: doneBy, value: value, note: note, items: items, answers: answers));
-    return batch.commit();
+    batch.set(logRef, _logDoc(date: date, shift: shift, task: task, doneBy: doneBy, doneById: doneById, value: value, note: note, items: items, answers: answers));
+    await batch.commit();
+    return logRef.id;
   }
 
   static Map<String, dynamic> _logDoc({
@@ -629,6 +635,7 @@ class TaskService {
     required TaskShift shift,
     required TaskItem task,
     required String doneBy,
+    String doneById = '',
     num? value,
     String note = '',
     List<ExpiryEntry> items = const [],
@@ -651,9 +658,24 @@ class TaskService {
           if (answers.isNotEmpty) 'answers': [for (final a in answers.take(TaskField.maxPerType)) a.toMap()],
         },
         'doneBy': doneBy,
+        if (doneById.isNotEmpty) 'doneById': doneById.length > 60 ? doneById.substring(0, 60) : doneById,
         'doneAt': FieldValue.serverTimestamp(),
         'status': 'done',
       };
+
+  /// 326차: 재고 앱 [내 업무] — 한 타임의 그 업무 날짜 기록을 한 번만 읽기(실시간 리스너 없이). 같음 조건 둘이라 색인 필요 없음
+  static Future<List<TaskLog>> loadShiftLogs(String date, String shiftId) async {
+    final s = await _logs.where('date', isEqualTo: date).where('shiftId', isEqualTo: shiftId).get().metered();
+    return [for (final d in s.docs) TaskLog.fromMap(d.id, d.data())];
+  }
+
+  /// 326차: 방금 완료한 기록 하나만 다시 읽기 (읽기 1) — 없으면 null
+  static Future<TaskLog?> loadLog(String id) async {
+    final d = await _logs.doc(id).get();
+    if (!d.exists || d.data() == null) return null;
+    if (!d.metadata.isFromCache) UsageMeter.addReads(1);
+    return TaskLog.fromMap(d.id, d.data()!);
+  }
 
   /// 잘못 누른 완료 취소 — 기록은 남기고 '취소'로
   static Future<void> cancel(String logId) =>

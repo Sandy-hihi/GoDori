@@ -304,6 +304,9 @@ class TaskCompleteDialog extends StatefulWidget {
     required this.staff,
     this.lastName,
     this.onName,
+    this.fixedName,
+    this.doneById = '',
+    this.onSaved,
   });
   final TaskShift shift;
   final TaskItem task;
@@ -311,6 +314,15 @@ class TaskCompleteDialog extends StatefulWidget {
   final List<String> staff;
   final String? lastName;
   final ValueChanged<String>? onName;
+
+  /// 326차: 재고 앱 [내 업무] — 로그인한 본인 이름으로 고정(이름 고르는 칸을 숨김). 매장 패드는 null
+  final String? fixedName;
+
+  /// 326차: 재고 앱 개인 아이디 (기록에 같이 남겨 본인 기록만 취소하게). 매장 패드·사장님은 ''
+  final String doneById;
+
+  /// 326차: 업무 기록이 저장된 직후 기록 ID (재고 반영이 끝나기 전 — 창이 먼저 닫혀도 불림)
+  final ValueChanged<String>? onSaved;
 
   @override
   State<TaskCompleteDialog> createState() => _TaskCompleteDialogState();
@@ -401,7 +413,7 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
     return null;
   }
 
-  String get _who => (widget.staff.isEmpty ? _typedName.text : (_name ?? _typedName.text)).trim();
+  String get _who => (widget.fixedName ?? (widget.staff.isEmpty ? _typedName.text : (_name ?? _typedName.text))).trim();
 
   Future<void> _save() async {
     final who = _who;
@@ -463,17 +475,19 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
       _error = null;
     });
     try {
-      await TaskService.complete(
+      final logId = await TaskService.complete(
         date: widget.date,
         shift: widget.shift,
         task: t,
         doneBy: who.length > 20 ? who.substring(0, 20) : who,
+        doneById: widget.doneById,
         value: value,
         note: _note.text,
         items: items,
         answers: answers,
       );
       widget.onName?.call(who);
+      widget.onSaved?.call(logId);
       // 239차: 재고 품목을 이은 숫자 업무 → 지금 수량 바꾸기 (적정 재고 아래면 사장님 폰 알림)
       String? stockWarn;
       if (t.linksStock && value != null) {
@@ -666,10 +680,10 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Row(children: [
-                Expanded(
-                  flex: 4,
-                  child: t.products.isEmpty
+                LayoutBuilder(builder: (context, box) {
+                  // 326차: 휴대폰(재고 앱 [내 업무])처럼 좁은 화면에서는 품목 / 개수·유통기한 두 줄로
+                  final narrow = box.maxWidth < 440;
+                  final nameField = t.products.isEmpty
                       ? TextField(
                           controller: r.name,
                           enabled: !_busy,
@@ -681,12 +695,8 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
                           decoration: const InputDecoration(labelText: '품목', border: OutlineInputBorder(), isDense: true),
                           items: [for (final p in t.products) DropdownMenuItem(value: p, child: Text(p))],
                           onChanged: _busy ? null : (v) => setState(() => r.name.text = v ?? ''),
-                        ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  flex: 2,
-                  child: TextField(
+                        );
+                  final qtyField = TextField(
                     controller: r.qty,
                     enabled: !_busy,
                     keyboardType: t.portionFor(r.name.text.trim()) != null ? const TextInputType.numberWithOptions(decimal: true) : null,
@@ -696,12 +706,8 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
                       border: const OutlineInputBorder(),
                       isDense: true,
                     ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  flex: 3,
-                  child: OutlinedButton.icon(
+                  );
+                  final dateButton = OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                     onPressed: _busy
                         ? null
@@ -718,14 +724,29 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
                           },
                     icon: const Icon(Icons.event, size: 18),
                     label: Text(r.expires == null ? '유통기한' : '${r.expires!.month}/${r.expires!.day}'),
-                  ),
-                ),
-                if (_rows.length > 1)
-                  IconButton(
+                  );
+                  final closeButton = _rows.length > 1
+                      ? IconButton(
                     onPressed: _busy ? null : () => setState(() => _rows.remove(r)),
                     icon: const Icon(Icons.close, color: Colors.black38),
-                  ),
-                ]),
+                  )
+                      : null;
+                  if (narrow) {
+                    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Row(children: [Expanded(child: nameField), if (closeButton != null) closeButton]),
+                      const SizedBox(height: 8),
+                      Row(children: [Expanded(flex: 2, child: qtyField), const SizedBox(width: 8), Expanded(flex: 3, child: dateButton)]),
+                    ]);
+                  }
+                  return Row(children: [
+                    Expanded(flex: 4, child: nameField),
+                    const SizedBox(width: 8),
+                    Expanded(flex: 2, child: qtyField),
+                    const SizedBox(width: 8),
+                    Expanded(flex: 3, child: dateButton),
+                    if (closeButton != null) closeButton,
+                  ]);
+                }),
                 if (t.portionFor(r.name.text.trim()) != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 4, left: 2),
@@ -769,8 +790,10 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (t.memo.isNotEmpty) Text(t.memo, style: const TextStyle(color: Colors.black54, fontSize: 15)),
-            _section('누가 했나요?'),
-            _names(),
+            if (widget.fixedName == null) ...[
+              _section('누가 했나요?'),
+              _names(),
+            ],
             if (t.kind != TaskKind.plain) ...[
               _section(t.kindLabel),
               _input(),
