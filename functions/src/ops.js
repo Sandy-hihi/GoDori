@@ -49,15 +49,16 @@ const METRICS = [
 
 // getAccessToken: async () => 'ya29...'   fetchImpl: fetch
 function createMonitoring({ projectId, getAccessToken, fetchImpl = fetch, now = () => Date.now() }) {
-  async function series(metric, days, token) {
+  // o.hours가 있으면 1시간 단위(324차) — 칸 이름은 그 시간의 시작(UTC, 'YYYY-MM-DDTHH')
+  async function series(metric, days, token, o = {}) {
     const end = new Date(now());
-    const start = new Date(now() - days * 86400 * 1000);
+    const start = new Date(now() - (o.hours ? o.hours * 3600 * 1000 : days * 86400 * 1000));
     const filter = `metric.type="${metric.type}"${metric.extra ? ` AND ${metric.extra}` : ''}`;
     const params = new URLSearchParams({
       filter,
       'interval.startTime': start.toISOString(),
       'interval.endTime': end.toISOString(),
-      'aggregation.alignmentPeriod': '86400s',
+      'aggregation.alignmentPeriod': o.hours ? '3600s' : '86400s',
       'aggregation.perSeriesAligner': 'ALIGN_SUM',
       'aggregation.crossSeriesReducer': 'REDUCE_SUM',
       view: 'FULL',
@@ -74,7 +75,9 @@ function createMonitoring({ projectId, getAccessToken, fetchImpl = fetch, now = 
     const byDay = {};
     for (const ts of body.timeSeries || []) {
       for (const p of ts.points || []) {
-        const day = String((p.interval && (p.interval.endTime || p.interval.startTime)) || '').slice(0, 10);
+        const day = o.hours
+          ? String((p.interval && (p.interval.startTime || p.interval.endTime)) || '').slice(0, 13)
+          : String((p.interval && (p.interval.endTime || p.interval.startTime)) || '').slice(0, 10);
         const v = p.value || {};
         const n = Number(v.int64Value != null ? v.int64Value : v.doubleValue || 0);
         if (day) byDay[day] = (byDay[day] || 0) + (Number.isFinite(n) ? n : 0);
@@ -84,6 +87,12 @@ function createMonitoring({ projectId, getAccessToken, fetchImpl = fetch, now = 
   }
 
   return {
+    // 324차: Firestore 읽기를 시간 단위로 -> { hours: [{ hour: '2026-12-10T05'(UTC), reads }] } (호출 1번)
+    async hourlyReads(hours) {
+      const token = await getAccessToken();
+      const byHour = await series(METRICS[0], 0, token, { hours });
+      return { hours: Object.entries(byHour).map(([hour, reads]) => ({ hour, reads })).sort((a, b) => a.hour.localeCompare(b.hour)) };
+    },
     // -> { days: [{ date, firestoreReads, ... }], totals: {...}, errors: { key: 문구 } }
     async summary(days) {
       const token = await getAccessToken();

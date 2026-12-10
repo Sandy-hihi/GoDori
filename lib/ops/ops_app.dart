@@ -818,7 +818,7 @@ class _UsageTab extends StatefulWidget {
 
 class _UsageTabState extends State<_UsageTab> {
   // 309차: 오른쪽 '현재 위치' 목차 — 누르면 그 구역으로 이동, 스크롤하면 지금 보는 구역이 표시됨
-  static const _secNames = ['예상 비용 한눈에', '무료 한도 (Firestore)', 'Firebase 전체', '룰 영상 R2 요금', '그 밖의 서비스', '매장별'];
+  static const _secNames = ['예상 비용 한눈에', '무료 한도 (Firestore)', '시간대별 읽기', 'Firebase 전체', '룰 영상 R2 요금', '그 밖의 서비스', '매장별'];
   final _scroll = ScrollController();
   final _listKey = GlobalKey();
   final _secKeys = [for (var i = 0; i < _secNames.length; i++) GlobalKey()];
@@ -898,6 +898,9 @@ class _UsageTabState extends State<_UsageTab> {
   String? _recounting;
   double _sharedBytes = 0; // 공용 룰 영상 용량(매장별 r2Bytes에는 안 들어 있음)
   double _sharedFiles = 0;
+  List<Map<String, dynamic>> _hourRows = []; // 324차: 시간대별 읽기 [{hour(UTC 'YYYY-MM-DDTHH'), reads}]
+  String? _hourErr;
+  String? _limitDate; // 325차: 무료 한도 게이지에 보여 줄 날짜(UTC 날짜 'YYYY-MM-DD'), null이면 가장 최근 날
 
   Future<(Map<String, dynamic>, Map<String, dynamic>)> _load() async {
     final results = await Future.wait([
@@ -905,7 +908,12 @@ class _UsageTabState extends State<_UsageTab> {
       OpsService.projectUsage(_days),
       // 공용 영상 용량 — 못 가져와도 나머지 통계는 보여 줌
       OpsService.sharedVideos().then<Map<String, dynamic>>((v) => v, onError: (_) => <String, dynamic>{}),
+      // 시간대별 읽기 — 못 가져와도 나머지는 보여 줌
+      OpsService.hourlyReads(72).then<Map<String, dynamic>>((v) => v, onError: (e) => <String, dynamic>{'hours': [], 'error': '$e'}),
     ]);
+    final hv = results[3];
+    _hourRows = [for (final h in (hv['hours'] as List? ?? const [])) if (h is Map) Map<String, dynamic>.from(h)];
+    _hourErr = hv['error'] == null ? null : '${hv['error']}';
     final sv = results[2];
     _sharedBytes = _num(sv['totalBytes']).toDouble();
     _sharedFiles = 0;
@@ -936,12 +944,13 @@ class _UsageTabState extends State<_UsageTab> {
     }
   }
 
-  Widget _section(String title, String? sub, List<Widget> children, {Key? key}) {
+  Widget _section(String title, String? sub, List<Widget> children, {Key? key, Widget? trailing}) {
     return KeyedSubtree(
       key: key,
       child: AdminPanel(
         title: title,
         subtitle: sub,
+        trailing: trailing,
         margin: const EdgeInsets.only(bottom: 20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: children),
       ),
@@ -999,7 +1008,7 @@ class _UsageTabState extends State<_UsageTab> {
       stores.fold<num>(0, (a, s) => a + _num(((s as Map)['totals'] as Map? ?? {})[key]));
 
   /// 무료 한도 사용률 막대 — 70% 넘으면 빨간 경고
-  Widget _meter(String label, double pct, String detail, {String? note}) {
+  Widget _meter(String label, double pct, String detail, {String? note, String? foot, double footPct = 0, VoidCallback? onFoot}) {
     final color = _usageColor(pct);
     return Container(
       padding: const EdgeInsets.all(16),
@@ -1022,6 +1031,13 @@ class _UsageTabState extends State<_UsageTab> {
         const SizedBox(height: 6),
         Text(detail, style: const TextStyle(fontSize: 13, color: _ink)),
         if (note != null) ...[const SizedBox(height: 2), Text(note, style: const TextStyle(color: Colors.black45, fontSize: 12))],
+        if (foot != null) ...[
+          const SizedBox(height: 6),
+          InkWell(
+            onTap: onFoot,
+            child: Text(foot, style: TextStyle(fontSize: 12, color: footPct >= 70 ? _red : Colors.black54, fontWeight: footPct >= 70 ? FontWeight.w700 : FontWeight.w400, decoration: onFoot == null ? null : TextDecoration.underline)),
+          ),
+        ],
         if (pct >= 70) ...[
           const SizedBox(height: 4),
           const Text('⚠ 70% 넘음 — 새 기능을 더하기 전에 줄일 방법부터', style: TextStyle(color: _red, fontSize: 12, fontWeight: FontWeight.w700)),
@@ -1073,43 +1089,167 @@ class _UsageTabState extends State<_UsageTab> {
     ];
   }
 
-  /// 무료 한도 사용률 (Firestore 하루 한도 대비)
+  /// 무료 한도 게이지에 쓸 날짜 목록(날짜 순)과 지금 고른 날
+  (List<Map<String, dynamic>>, String) _limitDays(Map<String, dynamic> project) {
+    final days = [for (final d in (project['days'] as List? ?? const [])) if (d is Map) Map<String, dynamic>.from(d)];
+    if (days.isEmpty) return (days, '');
+    final last = '${days.last['date'] ?? ''}';
+    final sel = (_limitDate != null && days.any((d) => '${d['date']}' == _limitDate)) ? _limitDate! : last;
+    return (days, sel);
+  }
+
+  /// 무료 한도 박스 오른쪽 위 달력 버튼 — 날짜를 고르면 그날 사용량으로 게이지가 바뀜
+  Widget? _limitsTrailing(Map<String, dynamic> project) {
+    final (days, sel) = _limitDays(project);
+    if (days.isEmpty) return null;
+    final dates = {for (final d in days) '${d['date']}'};
+    String fmt(DateTime t) => '${t.year.toString().padLeft(4, '0')}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')}';
+    return OutlinedButton.icon(
+      icon: const Icon(Icons.calendar_month_outlined, size: 18),
+      label: Text(sel),
+      onPressed: () async {
+        final picked = await showDatePicker(
+          context: context,
+          initialDate: DateTime.parse(sel),
+          firstDate: DateTime.parse('${days.first['date']}'),
+          lastDate: DateTime.parse('${days.last['date']}'),
+          selectableDayPredicate: (d) => dates.contains(fmt(d)),
+          helpText: '사용량을 볼 날짜',
+        );
+        if (picked != null && mounted) setState(() => _limitDate = fmt(picked));
+      },
+    );
+  }
+
+  /// 무료 한도 사용률 (Firestore 하루 한도 대비) — 게이지는 고른 날(기본: 가장 최근 날), 아래 줄에 이 기간 가장 많았던 날
   List<Widget> _limits(Map<String, dynamic> project) {
-    final days = (project['days'] as List?) ?? const [];
+    final (days, sel) = _limitDays(project);
     if (days.isEmpty) {
       return [const Text('아직 하루 값이 없어요. 새로고침해 보세요.', style: TextStyle(color: Colors.black54))];
     }
-    final last = Map<String, dynamic>.from(days.last as Map);
-    final lastDate = '${last['date'] ?? ''}';
-    var peakReads = 0.0;
-    var peakDate = '';
-    var sumReads = 0.0;
-    for (final d in days) {
-      final m = d as Map;
-      final v = _num(m['firestoreReads']).toDouble();
-      sumReads += v;
-      if (v > peakReads) {
-        peakReads = v;
-        peakDate = '${m['date'] ?? ''}';
-      }
-    }
-    final avg = sumReads / days.length;
+    final cur = days.firstWhere((d) => '${d['date']}' == sel);
+    final isLast = '${days.last['date']}' == sel;
     const readLimit = OpsPricing.firestoreFreeReadsPerDay;
     const writeLimit = OpsPricing.firestoreFreeWritesPerDay;
     const deleteLimit = OpsPricing.firestoreFreeDeletesPerDay;
     double pct(num used, num limit) => limit > 0 ? (used / limit * 100).toDouble() : 0.0;
-    final lastReads = _num(last['firestoreReads']);
-    final lastWrites = _num(last['firestoreWrites']);
-    final lastDeletes = _num(last['firestoreDeletes']);
+    var sumReads = 0.0;
+    for (final d in days) {
+      sumReads += _num(d['firestoreReads']).toDouble();
+    }
+    final avg = sumReads / days.length;
     final busy = avg * 1.5;
+    // 이 기간 가장 많았던 날 (읽기·쓰기·삭제 각각) — 누르면 그 날짜로 게이지를 바꿈
+    ({String foot, double p, String date}) peak(String key, num limit) {
+      var best = -1.0;
+      var date = '';
+      for (final d in days) {
+        final v = _num(d[key]).toDouble();
+        if (v > best) {
+          best = v;
+          date = '${d['date']}';
+        }
+      }
+      if (best < 0) best = 0;
+      final p = pct(best, limit);
+      return (foot: '이 기간 가장 많았던 날 $date · ${_n(best)} / ${_n(limit)} (${p.toStringAsFixed(p < 10 ? 1 : 0)}%)', p: p, date: date);
+    }
+
+    final pr = peak('firestoreReads', readLimit);
+    final pw = peak('firestoreWrites', writeLimit);
+    final pd = peak('firestoreDeletes', deleteLimit);
+    final reads = _num(cur['firestoreReads']);
+    final writes = _num(cur['firestoreWrites']);
+    final deletes = _num(cur['firestoreDeletes']);
+    final lateNote = isLast ? '아직 끝나지 않은 날이면 실제보다 적게 보여요' : null;
     return [
       OpsCardGrid(minWidth: 300, children: [
-        _meter('읽기 · 가장 최근 하루 ($lastDate)', pct(lastReads, readLimit), '${_n(lastReads)} / ${_n(readLimit)}', note: '아직 끝나지 않은 날이면 실제보다 적게 보여요'),
+        _meter('읽기 · $sel', pct(reads, readLimit), '${_n(reads)} / ${_n(readLimit)}',
+            note: lateNote, foot: pr.foot, footPct: pr.p, onFoot: pr.date == sel ? null : () => setState(() => _limitDate = pr.date)),
         _meter('읽기 · 바쁜 날 환산 (평균 × 1.5)', pct(busy, readLimit), '${_n(busy)} / ${_n(readLimit)}', note: '하루 평균 ${_n(avg)} · 판단 기준은 70%'),
-        _meter('읽기 · 이 기간 가장 많았던 날 ($peakDate)', pct(peakReads, readLimit), '${_n(peakReads)} / ${_n(readLimit)}'),
-        _meter('쓰기 · 가장 최근 하루', pct(lastWrites, writeLimit), '${_n(lastWrites)} / ${_n(writeLimit)}'),
-        _meter('삭제 · 가장 최근 하루', pct(lastDeletes, deleteLimit), '${_n(lastDeletes)} / ${_n(deleteLimit)}'),
+        _meter('쓰기 · $sel', pct(writes, writeLimit), '${_n(writes)} / ${_n(writeLimit)}',
+            foot: pw.foot, footPct: pw.p, onFoot: pw.date == sel ? null : () => setState(() => _limitDate = pw.date)),
+        _meter('삭제 · $sel', pct(deletes, deleteLimit), '${_n(deletes)} / ${_n(deleteLimit)}',
+            foot: pd.foot, footPct: pd.p, onFoot: pd.date == sel ? null : () => setState(() => _limitDate = pd.date)),
       ]),
+    ];
+  }
+
+  /// 시간대별 읽기 막대 (한국 시간)
+  List<Widget> _hourlyWidgets() {
+    if (_hourRows.isEmpty) {
+      return [
+        Text(_hourErr != null ? '시간대별 값을 못 가져왔어요: $_hourErr' : '아직 시간별 값이 없어요. 새로고침해 보세요.',
+            style: const TextStyle(color: kAdminMuted)),
+      ];
+    }
+    DateTime kst(String h) {
+      final p = RegExp(r'^(\d{4})-(\d{2})-(\d{2})T(\d{2})$').firstMatch(h);
+      if (p == null) return DateTime.fromMillisecondsSinceEpoch(0);
+      return DateTime.utc(int.parse(p[1]!), int.parse(p[2]!), int.parse(p[3]!), int.parse(p[4]!)).add(const Duration(hours: 9));
+    }
+
+    String label(DateTime t) => '${t.month}/${t.day} ${t.hour}시';
+    final rows = [for (final r in _hourRows) (kst('${r['hour']}'), _num(r['reads']).toDouble())];
+    var maxV = 0.0;
+    var total = 0.0;
+    for (final r in rows) {
+      total += r.$2;
+      if (r.$2 > maxV) maxV = r.$2;
+    }
+    final top = [...rows]..sort((a, b) => b.$2.compareTo(a.$2));
+    final hot = {for (final r in top.take(3)) r.$1.millisecondsSinceEpoch};
+    final perDay = <String, double>{};
+    for (final r in rows) {
+      final k = '${r.$1.month}/${r.$1.day}';
+      perDay[k] = (perDay[k] ?? 0) + r.$2;
+    }
+    return [
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final e in top.take(5)) AdminBadge('${label(e.$1)} · ${_n(e.$2)}건', color: _orange, icon: Icons.bolt),
+      ]),
+      const SizedBox(height: 4),
+      Text('위 5개가 가장 많이 읽힌 시간이에요. 3일 합계 ${_n(total)}건 · 날짜별(한국 날짜) ${perDay.entries.map((e) => '${e.key} ${_n(e.value)}').join(' · ')}',
+          style: const TextStyle(color: kAdminMuted, fontSize: 12)),
+      const SizedBox(height: 14),
+      SizedBox(
+        height: 170,
+        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          for (final r in rows)
+            Expanded(
+              child: Tooltip(
+                message: '${label(r.$1)} · ${_n(r.$2)}건',
+                child: Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 1),
+                  height: maxV > 0 ? (160 * r.$2 / maxV).clamp(2.0, 160.0) : 2.0,
+                  decoration: BoxDecoration(
+                    color: hot.contains(r.$1.millisecondsSinceEpoch) ? _orange : kAdminInfo,
+                    borderRadius: const BorderRadius.vertical(top: Radius.circular(2)),
+                  ),
+                ),
+              ),
+            ),
+        ]),
+      ),
+      const SizedBox(height: 4),
+      SizedBox(
+        height: 30,
+        child: Row(children: [
+          for (final r in rows)
+            Expanded(
+              child: r.$1.hour % 6 == 0
+                  ? Stack(clipBehavior: Clip.none, children: [
+                      Positioned(
+                        left: 0,
+                        child: Text(r.$1.hour == 0 ? '${r.$1.month}/${r.$1.day}' : '${r.$1.hour}시',
+                            softWrap: false,
+                            style: TextStyle(fontSize: 11, color: r.$1.hour == 0 ? Colors.black87 : kAdminMuted, fontWeight: r.$1.hour == 0 ? FontWeight.w700 : FontWeight.w400)),
+                      ),
+                    ])
+                  : const SizedBox.shrink(),
+            ),
+        ]),
+      ),
     ];
   }
 
@@ -1347,28 +1487,36 @@ class _UsageTabState extends State<_UsageTab> {
             _section(
               '무료 한도 사용률 (Firestore)',
               'Firestore 무료 한도는 하루 단위예요(한국 시간 겨울 오후 5시, 여름 오후 4시에 리셋). 아래는 Google 집계(UTC 하루)라 몇 시간 어긋날 수 있어요. '
-                  '70%를 넘으면 새 기능을 더하기 전에 줄일 방법부터 보세요(메뉴얼 모음\\서버 비용 총정리.md 4-2).',
+                  '70%를 넘으면 새 기능을 더하기 전에 줄일 방법부터 보세요(메뉴얼 모음\\서버 비용 총정리.md 4-2). 오른쪽 위 달력에서 날짜를 고르면 그날 사용량이 게이지에 나와요.',
               _limits(project),
               key: _secKeys[1],
+              trailing: _limitsTrailing(project),
+            ),
+            _section(
+              '시간대별 Firestore 읽기 (최근 3일)',
+              '한국 시간 기준, 1시간마다 합친 프로젝트 전체 읽기예요(Google Cloud 집계, 몇 분 늦게 반영). 막대에 마우스를 올리면 시각과 건수가 보여요. '
+                  '높게 솟은 시간에 무엇을 했는지(배포·패드 재시작·운영자 화면 열기·도구 실행) 맞춰 보세요.',
+              _hourlyWidgets(),
+              key: _secKeys[2],
             ),
             _section(
               'Firebase 전체 (Google Cloud 집계)',
               '프로젝트 전체 실제 사용량이에요(매장별로는 안 나뉨, UTC 하루 기준, 몇 분 늦게 반영). 비용은 위 기준으로 계산한 추정치예요. '
                   '정확한 청구 금액은 Google Cloud 콘솔 → 결제에서 확인하세요.',
               _project(project),
-              key: _secKeys[2],
+              key: _secKeys[3],
             ),
             _section(
               '룰 영상 서버 (Cloudflare R2) 요금',
               'R2는 내보내기(재생 전송)가 무료라 저장 용량이 비용의 대부분이에요. 요청 수(Class A·B)는 서버가 안 세서 영상 재생·올림 횟수로 추정했어요 — 정확한 값은 Cloudflare 대시보드 → R2 → Metrics.',
               _r2Widgets(r2),
-              key: _secKeys[3],
+              key: _secKeys[4],
             ),
             _section(
               '그 밖에 비용이 나오는 서비스',
               'Firebase·R2 말고 돈이 나갈 수 있는 서비스예요. 서버가 세는 것(Claude 게임 설명 AI · BGG · Hosting)은 숫자로, 못 세는 것은 어디서 확인하는지 적었어요.',
               _others(stores, pTotals),
-              key: _secKeys[4],
+              key: _secKeys[5],
             ),
             _section(
               '매장별 (${usage['from'] ?? ''} ~ 오늘, 한국 날짜)',
@@ -1377,7 +1525,7 @@ class _UsageTabState extends State<_UsageTab> {
                   'AI 비용은 호출 수로 추정, 합계는 Firestore + AI + R2 저장(월 요금을 기간으로 환산)이에요. '
                   'R2 저장 용량이 0인데 영상이 있으면(48차 전에 올린 영상) "R2 다시 세기"를 누르세요(게임 문서를 전부 한 번 읽음).',
               [_storeTable(stores, project, r2)],
-              key: _secKeys[5],
+              key: _secKeys[6],
             ),
           ],
         );

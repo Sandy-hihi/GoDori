@@ -209,6 +209,10 @@ class OpsService {
   static Future<Map<String, dynamic>> projectUsage(int days) =>
       _call('GET', '/api/ops/project-usage', query: {'days': '$days'});
 
+  /// 324차: Firestore 읽기를 시간 단위로(UTC 'YYYY-MM-DDTHH' 칸) — Cloud Monitoring 1번 호출
+  static Future<Map<String, dynamic>> hourlyReads(int hours) =>
+      _call('GET', '/api/ops/project-usage/hourly', query: {'hours': '$hours'});
+
   static Future<Map<String, dynamic>> recountR2(String storeId) =>
       _call('POST', '/api/ops/recount-r2', body: {'storeId': storeId});
 

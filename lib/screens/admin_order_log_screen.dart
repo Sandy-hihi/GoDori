@@ -116,7 +116,7 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
         width: 460,
         children: [
           Text('${_hm(e.at)} ${_roomOf(e.data['room'])} · $items', style: const TextStyle(height: 1.5, fontWeight: FontWeight.w600)),
-          const ToolNotice(text: '지우면 되돌릴 수 없어요. 매장 통계(운영자 페이지)에 센 숫자는 그대로 남아요.', kind: ToolNoticeKind.danger),
+          const ToolNotice(text: '지우면 되돌릴 수 없어요.', kind: ToolNoticeKind.danger),
         ],
         actions: [
           ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
@@ -158,7 +158,7 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
         children: [
           Text('주문 $orderN건 · 직원 호출 $callN건을 지워요.${kept > 0 ? '\n아직 끝나지 않은 주문·확인 전 호출 $kept건은 남겨요.' : ''}',
               style: const TextStyle(height: 1.5, fontWeight: FontWeight.w600)),
-          const ToolNotice(text: '지우면 되돌릴 수 없어요. 매장 통계(운영자 페이지)에 센 숫자는 그대로 남아요.', kind: ToolNoticeKind.danger),
+          const ToolNotice(text: '지우면 되돌릴 수 없어요.', kind: ToolNoticeKind.danger),
         ],
         actions: [
           ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),

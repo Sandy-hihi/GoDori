@@ -403,6 +403,25 @@ test('프로젝트 사용량: Cloud Monitoring 응답 합치기, 실패한 항�
   assert.equal(r.body.days.length, 2);
   assert.match(r.body.errors.storageSentBytes, /Monitoring API가 꺼져/);
 });
+test('프로젝트 사용량 시간대별 읽기 (324차): 1시간 단위로 합치고 시간 순서, 실패하면 error 문구', async () => {
+  let seen = '';
+  const fetchImpl = async (url) => {
+    const u = new URL(url);
+    seen = u.searchParams.get('aggregation.alignmentPeriod');
+    return { ok: true, json: async () => ({ timeSeries: [{ points: [
+      { interval: { startTime: '2026-12-10T05:00:00Z', endTime: '2026-12-10T06:00:00Z' }, value: { int64Value: '700' } },
+      { interval: { startTime: '2026-12-10T04:00:00Z', endTime: '2026-12-10T05:00:00Z' }, value: { int64Value: '300' } },
+    ] }] }) };
+  };
+  const monitoring = createMonitoring({ projectId: 'p', getAccessToken: async () => 't', fetchImpl });
+  const r = await ops(make({ monitoring }), 'GET', '/api/ops/project-usage/hourly', { query: { hours: '48' } });
+  assert.equal(seen, '3600s');
+  assert.deepEqual(r.body.hours, [{ hour: '2026-12-10T04', reads: 300 }, { hour: '2026-12-10T05', reads: 700 }]);
+  const bad = createMonitoring({ projectId: 'p', getAccessToken: async () => 't', fetchImpl: async () => ({ ok: false, status: 403, json: async () => ({ error: { message: 'nope' } }) }) });
+  const r2 = await ops(make({ monitoring: bad }), 'GET', '/api/ops/project-usage/hourly', {});
+  assert.deepEqual(r2.body.hours, []);
+  assert.match(r2.body.error, /nope/);
+});
 test('패드 로그아웃 확인: 패드 비밀번호나 PIN이면 OK, 틀리면 401·실패 횟수, 로그인 없으면 401', async () => {
   const h = make();
   const exit = (password, token = 'pad-token', ip = '6.6.6.6') => h(req('POST', '/api/auth/verify-exit', { token, ip, body: { password } }));

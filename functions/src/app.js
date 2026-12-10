@@ -668,6 +668,15 @@ function createHandler({
         return { days: [], totals: {}, errors: { all: String((e && e.message) || e).slice(0, 200) } };
       }
     }
+    if (path === '/api/ops/project-usage/hourly' && req.method === 'GET') { // 324차: 시간대별 Firestore 읽기
+      const hours = Math.min(168, Math.max(1, Math.trunc(Number((req.query || {}).hours)) || 72));
+      if (!monitoring || !monitoring.hourlyReads) return { hours: [], error: '프로젝트 사용량 연결이 없어요.' };
+      try {
+        return await monitoring.hourlyReads(hours);
+      } catch (e) {
+        return { hours: [], error: String((e && e.message) || e).slice(0, 200) };
+      }
+    }
     if (path === '/api/ops/recount-r2' && req.method === 'POST') {
       return stores.recountR2(cleanStoreId(body.storeId));
     }
