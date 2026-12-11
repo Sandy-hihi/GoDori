@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 
 import '../firebase_options.dart';
 import '../services/admin_session.dart';
+import '../services/bgg_service.dart' show BggSearchResult;
 import '../services/r2_upload.dart';
 import '../services/suggestion_service.dart' show Suggestion;
 
@@ -302,6 +303,12 @@ class OpsService {
   /// 349차: 매장 게임을 공용 영상 기준으로 분류 + 영상 없는 게임의 연결 후보 (누를 때만 그 매장 게임을 한 번 읽음)
   static Future<Map<String, dynamic>> sharedVideoStoreStatus(String storeId) =>
       _call('POST', '/api/ops/shared-video/store-status', body: {'storeId': storeId});
+
+  /// 349차: BGG 이름 검색 (관리자 웹 게임 추가의 BGG 검색과 같은 결과 — { results: [{ id, name, yearPublished, thumbnail }] })
+  static Future<List<BggSearchResult>> bggSearch(String query) async {
+    final r = await _call('GET', '/api/ops/bgg/search', query: {'q': query});
+    return [for (final e in (r['results'] as List? ?? const [])) BggSearchResult.fromJson(Map<String, dynamic>.from(e as Map))];
+  }
 
   static Future<void> removeSharedVideoAlias(String aliasId) =>
       _call('POST', '/api/ops/shared-video/alias-remove', body: {'aliasId': aliasId});

@@ -771,7 +771,10 @@ class _GameFormFieldsState extends State<GameFormFields> {
 /// BGG 이름 검색 팝업. 고른 결과를 돌려줌 (닫으면 null)
 class BggSearchDialog extends StatefulWidget {
   final String initialQuery;
-  const BggSearchDialog({super.key, this.initialQuery = ''});
+
+  /// 349차: 검색 방법을 바꿀 때(운영자 페이지는 운영자 로그인으로 검색) — 없으면 관리자 웹과 같은 BggService.search
+  final Future<List<BggSearchResult>> Function(String query)? searchFn;
+  const BggSearchDialog({super.key, this.initialQuery = '', this.searchFn});
 
   @override
   State<BggSearchDialog> createState() => _BggSearchDialogState();
@@ -808,7 +811,7 @@ class _BggSearchDialogState extends State<BggSearchDialog> {
       _error = null;
     });
     try {
-      final r = await BggService.search(q);
+      final r = await (widget.searchFn ?? BggService.search)(q);
       if (!mounted) return;
       setState(() {
         _results = r;

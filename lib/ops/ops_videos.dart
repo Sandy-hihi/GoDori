@@ -3,7 +3,8 @@ import 'package:flutter/material.dart';
 import '../services/rule_video_service.dart' show RuleVideoChapter;
 import '../utils/mp4_info.dart';
 import '../widgets/rule_video_chapters_editor.dart';
-import '../widgets/game_admin/game_form.dart' show pickVideoFile, ruleVideoMaxBytes, PickedVideo;
+import '../services/bgg_service.dart' show BggSearchResult;
+import '../widgets/game_admin/game_form.dart' show pickVideoFile, ruleVideoMaxBytes, PickedVideo, BggSearchDialog;
 import '../widgets/game_admin/tool_dialog_kit.dart';
 import '../widgets/admin_page.dart';
 import 'ops_pager.dart';
@@ -125,24 +126,6 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
     } catch (e) {
       _snack('연결하지 못했어요: $e', error: true);
     }
-  }
-
-  /// 349차: 불러온 매장 게임 목록(매장별 영상 현황)에서 이름으로 찾기 — 'BGG 연결' 창용. 같은 BGG 번호는 한 번만, 최대 8개
-  List<Map<String, dynamic>> _findGames(String q, {required String exceptId}) {
-    final n = q.replaceAll(' ', '').toLowerCase();
-    if (n.isEmpty || _status == null) return const [];
-    final seen = <String>{};
-    final out = <Map<String, dynamic>>[];
-    for (final k in const ['none', 'alias', 'own', 'shared']) {
-      for (final g in _statusGroup(k)) {
-        final id = '${g['bggId']}';
-        if (id == exceptId || !'${g['title']}'.replaceAll(' ', '').toLowerCase().contains(n)) continue;
-        if (!seen.add(id)) continue;
-        out.add({...g, 'group': k});
-        if (out.length >= 8) return out;
-      }
-    }
-    return out;
   }
 
   // 영상 없는 게임 → 위 '공용 영상 올리기' 칸에 BGG 번호·이름을 넣어 줌
@@ -423,9 +406,23 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
     var busy = false;
     var changed = false;
     String? err;
+    String? picked; // BGG 검색에서 고른 게임 (이름 · 번호)
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
+        Future<void> pick() async {
+          final r = await showDialog<BggSearchResult>(
+            context: ctx,
+            builder: (_) => BggSearchDialog(initialQuery: '${v['title'] ?? ''}', searchFn: OpsService.bggSearch),
+          );
+          if (r == null || !ctx.mounted) return;
+          setD(() {
+            input.text = r.id;
+            picked = '${r.name}${r.yearPublished != null ? ' (${r.yearPublished}년)' : ''} · BGG #${r.id}';
+            err = null;
+          });
+        }
+
         Future<void> run(Future<void> Function() job) async {
           setD(() {
             busy = true;
@@ -442,13 +439,14 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
 
         Future<void> add() => run(() async {
               final id = input.text.trim();
-              if (!RegExp(r'^\d{1,9}$').hasMatch(id)) throw '번호(숫자)를 넣거나, 게임 이름을 치고 아래 목록에서 골라 주세요.';
+              if (!RegExp(r'^\d{1,9}$').hasMatch(id)) throw 'BGG 번호(숫자)를 넣거나, [BGG에서 게임 이름으로 찾기]로 골라 주세요.';
               if (id == bggId || aliases.contains(id)) throw '이미 연결돼 있어요.';
               await OpsService.addSharedVideoAlias(bggId, id);
               aliases
                 ..add(id)
                 ..sort((a, b) => int.parse(a).compareTo(int.parse(b)));
               input.clear();
+              picked = null;
             });
 
         return ToolDialogShell(
@@ -478,79 +476,38 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
               ]),
             const SizedBox(height: 12),
             Row(children: [
-              SizedBox(
-                width: 180,
+              Expanded(
                 child: TextField(
                   controller: input,
                   keyboardType: TextInputType.number,
-                  decoration: toolInput(label: 'BGG 번호 또는 게임 이름', hint: '예: 버건디'),
-                  onChanged: (_) => setD(() => err = null),
+                  decoration: toolInput(label: '연결할 BGG 번호', hint: '번호를 알면 바로 입력'),
+                  onChanged: (_) => setD(() {
+                    err = null;
+                    picked = null;
+                  }),
                   onSubmitted: busy ? null : (_) => add(),
                 ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 8),
               busy
                   ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
                   : AdminToolGroup(children: [AdminToolButton(icon: Icons.add_link, label: '연결', onPressed: add)]),
             ]),
-            // 349차: 게임 이름으로 찾기 — 매장 게임 목록(매장별 영상 현황과 같은 목록)에서
-            if (_status == null) ...[
-              const SizedBox(height: 10),
-              Row(children: [
-                const Expanded(child: Text('게임 이름으로 찾으려면 매장 게임 목록을 한 번 불러와야 해요.', style: TextStyle(color: Colors.black54, fontSize: 13))),
-                AdminToolGroup(children: [
-                  AdminToolButton(
-                    icon: Icons.download_outlined,
-                    label: '${_statusStore.text.trim()} 게임 불러오기',
-                    onPressed: busy || _statusLoading
-                        ? null
-                        : () async {
-                            setD(() => busy = true);
-                            await _checkStatus();
-                            if (ctx.mounted) setD(() => busy = false);
-                          },
-                  ),
-                ]),
+            const SizedBox(height: 8),
+            // 349차: 관리자 웹 '게임 추가'의 BGG 이름 검색 창을 그대로 — 번호를 모를 때 이름으로 찾아 고르면 번호가 들어감
+            Align(
+              alignment: Alignment.centerLeft,
+              child: AdminToolGroup(children: [
+                AdminToolButton(
+                  icon: Icons.travel_explore_rounded,
+                  label: 'BGG에서 게임 이름으로 찾기',
+                  onPressed: busy ? null : pick,
+                ),
               ]),
-            ] else if (input.text.trim().isNotEmpty && !RegExp(r'^\d+$').hasMatch(input.text.trim())) ...[
-              const SizedBox(height: 10),
-              Builder(builder: (_) {
-                final found = _findGames(input.text, exceptId: bggId);
-                if (found.isEmpty) return const Text('이름이 맞는 게임이 없어요. (BGG 번호가 없는 게임은 안 나와요)', style: TextStyle(color: Colors.black54));
-                String note(String g) => switch (g) {
-                      'none' => '영상 없음',
-                      'alias' => '다른 영상에 연결됨 — 연결하면 이 영상으로 옮겨져요',
-                      'own' => '매장이 올린 영상이 있음',
-                      _ => '따로 올린 공용 영상이 있어 연결할 수 없어요',
-                    };
-                return Column(children: [
-                  for (final g in found)
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      title: Text("${g['title']}  ·  BGG #${g['bggId']}"),
-                      subtitle: Text(note('${g['group']}')),
-                      enabled: g['group'] != 'shared' && !aliases.contains('${g['bggId']}'),
-                      onTap: g['group'] == 'shared' || aliases.contains('${g['bggId']}')
-                          ? null
-                          : () => setD(() {
-                                input.text = '${g['bggId']}';
-                                err = null;
-                              }),
-                      trailing: aliases.contains('${g['bggId']}') ? const Text('연결됨') : null,
-                    ),
-                ]);
-              }),
-            ] else if (RegExp(r'^\d+$').hasMatch(input.text.trim()) && _status != null) ...[
-              Builder(builder: (_) {
-                final id = input.text.trim();
-                final m = [for (final k in const ['none', 'alias', 'own', 'shared']) ..._statusGroup(k)].where((g) => '${g['bggId']}' == id).firstOrNull;
-                return Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(m == null ? '이 번호의 게임이 ${_status!['storeId']} 매장에는 없어요. (번호가 맞으면 그대로 연결해도 돼요)' : "선택한 게임: ${m['title']}",
-                      style: const TextStyle(color: Colors.black54, fontSize: 13)),
-                );
-              }),
+            ),
+            if (picked != null) ...[
+              const SizedBox(height: 8),
+              Text('선택한 게임: $picked', style: const TextStyle(fontWeight: FontWeight.w600)),
             ],
             if (err != null) ...[
               const SizedBox(height: 10),

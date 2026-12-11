@@ -578,3 +578,13 @@ test('운영자 로그인: 맞히면 틀린 기록 초기화 (147차)', async ()
   for (let i = 0; i < 9; i++) await h(req('POST', '/api/ops/login', { token: null, ip: `31.2.${i}.1`, body: { password: 'nope' } }));
   assert.equal((await h(req('POST', '/api/ops/login', { token: null, ip: '31.3.0.1', body: { password: 'ops-password-1' } }))).status, 200);
 });
+
+test('운영자 BGG 이름 검색 (349차): 운영자만, 관리자 웹과 같은 결과, 빈 검색어는 거절', async () => {
+  const h = make();
+  const r = await ops(h, 'GET', '/api/ops/bgg/search', { query: { q: '카탄' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.results.map((x) => x.id), ['13']);
+  assert.deepEqual((await ops(h, 'GET', '/api/ops/bgg/search', { query: { q: '없는게임' } })).body.results, []);
+  assert.equal((await ops(h, 'GET', '/api/ops/bgg/search', { query: { q: ' ' } })).status, 400);
+  assert.equal((await ops(h, 'GET', '/api/ops/bgg/search', { query: { q: '카탄' }, token: 'admin-token' })).status, 403);
+});

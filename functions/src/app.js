@@ -710,6 +710,17 @@ function createHandler({
       console.log(`[운영] ${storeId} AI 월 한도: ${now.monthlyLimit == null ? '무제한' : now.monthlyLimit} · 기능별 ${JSON.stringify(now.featureLimits)}`);
       return { ok: true, store: storeId, monthlyLimit: now.monthlyLimit, featureLimits: now.featureLimits };
     }
+    // 349차: 운영자 페이지 BGG 이름 검색 (공용 영상 'BGG 연결' 창 — 관리자 웹 게임 추가의 /api/bgg/search와 같은 검색, 매장 사용량엔 안 셈)
+    if (path === '/api/ops/bgg/search' && req.method === 'GET') {
+      const q = String((req.query || {}).q || '').trim().slice(0, 60);
+      if (!q) throw httpError(400, 'EMPTY_QUERY', '검색어를 입력해 주세요.');
+      rate('ops-search', 20, MIN);
+      try {
+        return { results: await bgg.search(q) };
+      } catch (e) {
+        throw bggFail(e);
+      }
+    }
     if (path === '/api/ops/project-usage' && req.method === 'GET') {
       const days = Math.min(90, Math.max(1, Math.trunc(Number((req.query || {}).days)) || 30));
       if (!monitoring) return { days: [], totals: {}, errors: { all: '프로젝트 사용량 연결이 없어요.' } };
