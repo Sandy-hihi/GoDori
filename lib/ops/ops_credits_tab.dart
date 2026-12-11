@@ -21,11 +21,8 @@ class _OpsCreditsTabState extends State<OpsCreditsTab> {
   late Future<Map<String, dynamic>> _future = OpsService.allCredits();
   bool _busy = false;
 
-  /// 서버 AI_FEATURES와 같은 순서·이름 (credits.js) — 새 AI 기능을 더하면 여기에도 한 줄
-  static const _features = [
-    ('aiGameInfo', '게임 설명 AI', 'Claude Opus 5.5'),
-    ('aiTranslate', '자동 번역', 'Claude Sonnet 5.5 · 실패 시 구글 번역'),
-  ];
+  /// 서버 AI_FEATURES와 같은 순서·이름 — 목록은 ops_credits.dart(kOpsCreditFeatures)에 한 곳
+  static const _features = kOpsCreditFeatures;
 
   void _reload() => setState(() => _future = OpsService.allCredits());
 
@@ -65,24 +62,11 @@ class _OpsCreditsTabState extends State<OpsCreditsTab> {
   }
 
   Future<void> _changeLimit(Map<String, dynamic> s) async {
-    final id = '${s['id']}';
-    final res = await showDialog<Map<String, Object?>>(
-      context: context,
-      builder: (ctx) => OpsCreditLimitDialog(storeId: id, current: s['monthlyLimit'] as num?, used: s['used'] as num?),
-    );
-    if (res == null || !mounted) return;
     setState(() => _busy = true);
-    try {
-      final limit = res['limit'] as int?;
-      await OpsService.setCreditLimit(id, limit);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$id: 월 한도를 ${limit == null ? '무제한' : '$limit 크레딧'}으로 바꿨어요.')));
-        _reload();
-      }
-    } on OpsException catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-    } finally {
-      if (mounted) setState(() => _busy = false);
+    final saved = await editOpsCreditLimits(context, '${s['id']}', s);
+    if (mounted) {
+      setState(() => _busy = false);
+      if (saved) _reload();
     }
   }
 
@@ -129,15 +113,15 @@ class _OpsCreditsTabState extends State<OpsCreditsTab> {
         // 합계 — 서버가 매장마다 보낸 값을 더하기만 함
         num totalUsed = 0, totalCalls = 0, inTok = 0, outTok = 0, chars = 0;
         var exhausted = 0, limited = 0;
-        final perFeature = {for (final f in _features) f.$1: (credits: 0.0, calls: 0, onCount: 0)};
+        final perFeature = {for (final f in _features) f.$1: (credits: 0.0, calls: 0, onCount: 0, limited: 0, exhausted: 0)};
         for (final s in stores) {
           totalUsed += _n(s['used']);
           totalCalls += _n(s['calls']);
           inTok += _n(s['inTok']);
           outTok += _n(s['outTok']);
           chars += _n(s['chars']);
-          if (s['monthlyLimit'] != null) limited++;
-          if (s['exhausted'] == true) exhausted++;
+          var anyLimit = s['monthlyLimit'] != null;
+          var anyExhausted = s['exhausted'] == true;
           final sw = s['features'] is Map ? s['features'] as Map : const {};
           for (final f in _features) {
             final x = _feat(s, f.$1);
@@ -146,8 +130,14 @@ class _OpsCreditsTabState extends State<OpsCreditsTab> {
               credits: old.credits + _n(x['credits']).toDouble(),
               calls: old.calls + _n(x['calls']).toInt(),
               onCount: old.onCount + (sw[f.$1] == false ? 0 : 1),
+              limited: old.limited + (x['limit'] != null ? 1 : 0),
+              exhausted: old.exhausted + (x['exhausted'] == true ? 1 : 0),
             );
+            if (x['limit'] != null) anyLimit = true;
+            if (x['exhausted'] == true) anyExhausted = true;
           }
+          if (anyLimit) limited++;
+          if (anyExhausted) exhausted++;
         }
 
         return ListView(padding: const EdgeInsets.all(24), children: [
@@ -156,13 +146,13 @@ class _OpsCreditsTabState extends State<OpsCreditsTab> {
           AdminStatRow(stats: [
             AdminStat(icon: Icons.toll_outlined, label: '$month 전체 사용', value: '${_fmt(totalUsed)} 크레딧', note: '원가 약 ${_usd(totalUsed)}'),
             AdminStat(icon: Icons.bolt_outlined, label: '호출 수', value: '${_fmt(totalCalls)}번', note: 'AI·번역 합계'),
-            AdminStat(icon: Icons.storefront_outlined, label: '한도를 정한 매장', value: '$limited / ${stores.length}곳', note: '비운 매장은 무제한'),
+            AdminStat(icon: Icons.storefront_outlined, label: '한도를 정한 매장', value: '$limited / ${stores.length}곳', note: '전체·기능별 중 하나라도 정한 매장'),
             AdminStat(
               icon: Icons.block_outlined,
               label: '한도를 다 쓴 매장',
               value: '$exhausted곳',
               color: exhausted > 0 ? kAdminDanger : kAdminOk,
-              note: exhausted > 0 ? 'AI가 멈춰 있어요' : '없음',
+              note: exhausted > 0 ? '전체 또는 일부 기능이 멈춤' : '없음',
             ),
           ]),
           _storePanel(stores),
@@ -177,7 +167,7 @@ class _OpsCreditsTabState extends State<OpsCreditsTab> {
     return AdminPanel(
       icon: Icons.storefront_outlined,
       title: '매장별 사용량·한도',
-      subtitle: '사용이 많은 매장부터. 한도를 비워 둔 매장은 무제한이고, 다 쓰면 그 매장만 게임 설명 AI·자동 번역이 멈춰요.',
+      subtitle: '사용이 많은 매장부터. 기능 칸은 "사용 / 그 기능 한도"예요. 전체 한도를 다 쓰면 그 매장의 모든 AI가, 기능별 한도를 다 쓰면 그 기능만 멈춰요(비운 한도는 무제한).',
       child: stores.isEmpty
           ? const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Text('등록된 매장이 없어요.', style: TextStyle(color: kAdminMuted)))
           : SingleChildScrollView(
@@ -204,6 +194,15 @@ class _OpsCreditsTabState extends State<OpsCreditsTab> {
               ),
             ),
     );
+  }
+
+  /// 기능 한 칸: '사용 / 그 기능 한도 (호출 수)' — 그 기능 한도를 다 쓴 칸은 빨강
+  Widget _featureCell(Map<String, dynamic> s, String key) {
+    final x = _feat(s, key);
+    final lim = x['limit'] as num?;
+    final ex = x['exhausted'] == true;
+    final text = '${_fmt(_n(x['credits']))}${lim == null ? '' : ' / ${_fmt(lim)}'}  (${_fmt(_n(x['calls']))}번)';
+    return Text(text, style: ex ? const TextStyle(color: kAdminDanger, fontWeight: FontWeight.w700) : null);
   }
 
   DataRow _storeRow(Map<String, dynamic> s) {
@@ -242,8 +241,7 @@ class _OpsCreditsTabState extends State<OpsCreditsTab> {
       DataCell(exhausted
           ? const AdminBadge('한도 소진', color: kAdminDanger, icon: Icons.block)
           : Text(limit == null ? '-' : _fmt(s['remaining'] as num?))),
-      for (final f in _features)
-        DataCell(Text('${_fmt(_n(_feat(s, f.$1)['credits']))}  (${_fmt(_n(_feat(s, f.$1)['calls']))}번)')),
+      for (final f in _features) DataCell(_featureCell(s, f.$1)),
       DataCell(off.isEmpty
           ? const Text('모두 켜짐', style: TextStyle(color: kAdminMuted, fontSize: 12.5))
           : AdminBadge('${off.join('·')} 꺼짐', color: kAdminWarn)),
@@ -252,7 +250,7 @@ class _OpsCreditsTabState extends State<OpsCreditsTab> {
   }
 
   // ── ③ API(기능)별 현황 ──
-  Widget _featurePanel(Map<String, ({double credits, int calls, int onCount})> per, num totalUsed, num inTok, num outTok, num chars, int storeCount) {
+  Widget _featurePanel(Map<String, ({double credits, int calls, int onCount, int limited, int exhausted})> per, num totalUsed, num inTok, num outTok, num chars, int storeCount) {
     final rows = <DataRow>[];
     for (final f in _features) {
       final v = per[f.$1]!;
@@ -267,6 +265,8 @@ class _OpsCreditsTabState extends State<OpsCreditsTab> {
         DataCell(Text(v.calls == 0 ? '-' : _fmt(double.parse(avg.toStringAsFixed(1))))),
         DataCell(Text('$share%')),
         DataCell(Text('${v.onCount} / $storeCount곳')),
+        DataCell(Text('${v.limited}곳')),
+        DataCell(v.exhausted > 0 ? AdminBadge('${v.exhausted}곳 소진', color: kAdminDanger) : const Text('없음', style: TextStyle(color: kAdminMuted))),
       ]));
     }
     return AdminPanel(
@@ -290,6 +290,8 @@ class _OpsCreditsTabState extends State<OpsCreditsTab> {
               DataColumn(label: Text('호출당 평균'), numeric: true),
               DataColumn(label: Text('전체 비중'), numeric: true),
               DataColumn(label: Text('켜진 매장')),
+              DataColumn(label: Text('한도 정한 매장')),
+              DataColumn(label: Text('한도 소진')),
             ],
             rows: rows,
           ),

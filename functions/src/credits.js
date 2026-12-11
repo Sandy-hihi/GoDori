@@ -8,12 +8,14 @@
 //    ★단가는 'MODEL_RATES'에서 한 곳만 고친다. 처음 값은 메뉴얼 모음\서버 비용 총정리.md 1절(2026-12-09)에서 옮김.
 //
 //  ■ 저장 (서버만 — firestore.rules에 안 적힌 곳은 막혀 있음)
-//    stores/{매장}/private/credits          { monthlyLimit: 숫자(크레딧) | null(무제한), updatedAt }   ← 한도. 문서가 없으면 무제한
+//    stores/{매장}/private/credits          { monthlyLimit: 숫자(크레딧) | null(무제한), featureLimits: { aiGameInfo?: 숫자, aiTranslate?: 숫자 }, updatedAt }   ← 한도. 문서가 없으면 무제한
+//                                           (340차) featureLimits = 기능(API)별 월 한도. 없는 기능은 그 기능만의 한도 없음 — 전체 한도(monthlyLimit)와 따로 둘 다 걸림
 //    stores/{매장}/usageMonthly/{YYYY-MM}   { month, milli, calls, inTok, outTok, chars, f_<기능>_milli, f_<기능>_calls }   ← 달마다 새로(서울 시각)
 //    기능 스위치는 stores/{매장}.features.aiGameInfo · aiTranslate (stores.js FEATURE_DEFAULTS — 기본 켜짐)
 //
 //  ■ 막는 규칙
-//    호출 직전 check(): 기능이 꺼졌으면 FEATURE_OFF(403), 이번 달 사용량 ≥ 한도면 CREDITS_EXHAUSTED(402).
+//    호출 직전 check(): 기능이 꺼졌으면 FEATURE_OFF(403), 이번 달 전체 사용량 ≥ 전체 한도면 CREDITS_EXHAUSTED(402),
+//      (340차) 그 기능의 이번 달 사용량 ≥ 그 기능의 한도면 FEATURE_CREDITS_EXHAUSTED(402) — 다른 기능은 계속 씀.
 //    호출 직후 record(): 쓴 만큼 더함. → 동시에 몇 건이 겹치면 한도를 조금(호출 몇 번 분량) 넘을 수 있음.
 //    한도가 없는(무제한) 매장도 사용량은 기록한다 — 한도가 없다고 기능이 바뀌지는 않음(기존 매장 영향 없음).
 //    매장 정보(store)가 없는 호출(AI 추천 등)은 세지도 막지도 않는다.
@@ -76,25 +78,45 @@ function cleanLimit(v, httpError) {
   if (v === null) return null;
   const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
   if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > MAX_LIMIT) {
-    throw httpError(400, 'INVALID_LIMIT', `월 한도는 0 이상 ${MAX_LIMIT.toLocaleString('en-US')} 이하 숫자이거나 비워 두세요(무제한).`);
+    throw httpError(400, 'INVALID_LIMIT', `한도는 0 이상 ${MAX_LIMIT.toLocaleString('en-US')} 이하 숫자이거나 비워 두세요(무제한).`);
   }
   return Math.round(n);
 }
 
+// (340차) 기능별 한도 { aiGameInfo: 숫자|null, ... } → 검사한 같은 모양. 모르는 기능 이름·이상한 값은 에러. null = 그 기능 한도 없음(지움)
+function cleanFeatureLimits(v, httpError) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw httpError(400, 'INVALID_LIMIT', '기능별 한도는 { 기능이름: 숫자 또는 null } 모양이어야 해요.');
+  const out = {};
+  for (const [k, n] of Object.entries(v)) {
+    if (!Object.prototype.hasOwnProperty.call(AI_FEATURES, k)) throw httpError(400, 'INVALID_FEATURE', `모르는 기능이에요: ${String(k).slice(0, 40)}`);
+    out[k] = cleanLimit(n === undefined ? null : n, httpError);
+  }
+  return out;
+}
+
 /**
- * data: { getLimit(store) → 숫자|null, setLimit(store, 숫자|null), getUsage(store, month) → {milli, calls, ...}|null,
+ * data: { getLimits(store) → { monthlyLimit: 숫자|null, featureLimits: {기능: 숫자} }, setLimit(store, 숫자|null), setFeatureLimits(store, {기능: 숫자|null}),
+ *         getUsage(store, month) → {milli, calls, ...}|null,
  *         addUsage(store, month, { feature, milli, calls, inTok, outTok, chars }) }
  * getFeatures: async (store) → { aiGameInfo, aiTranslate, ... } | null
  */
 function createCreditMeter({ data, getFeatures = async () => null, now = () => Date.now(), ttlMs = 30_000, httpError = (s, c, m) => Object.assign(new Error(m), { status: s, code: c }) }) {
-  const cache = new Map(); // store → { at, month, features, limit, milli }
+  const cache = new Map(); // store → { at, month, features, limit, featureLimits, milli, fMilli }
 
   async function load(store) {
     const month = monthKey(new Date(now()));
     const hit = cache.get(store);
     if (hit && hit.month === month && now() - hit.at < ttlMs) return hit;
-    const [features, limit, usage] = await Promise.all([getFeatures(store), data.getLimit(store), data.getUsage(store, month)]);
-    const s = { at: now(), month, features: features || {}, limit: typeof limit === 'number' ? limit : null, milli: Number((usage && usage.milli) || 0) };
+    const [features, limits, usage] = await Promise.all([getFeatures(store), data.getLimits(store), data.getUsage(store, month)]);
+    const u = usage || {};
+    const fMilli = {};
+    for (const f of Object.keys(AI_FEATURES)) fMilli[f] = Number(u[`f_${f}_milli`] || 0);
+    const s = {
+      at: now(), month, features: features || {},
+      limit: limits && typeof limits.monthlyLimit === 'number' ? limits.monthlyLimit : null,
+      featureLimits: (limits && limits.featureLimits) || {},
+      milli: Number(u.milli || 0), fMilli,
+    };
     cache.set(store, s);
     return s;
   }
@@ -111,6 +133,10 @@ function createCreditMeter({ data, getFeatures = async () => null, now = () => D
     if (s.limit != null && s.milli >= s.limit * MILLI) {
       throw blockedError(402, 'CREDITS_EXHAUSTED', '이번 달 AI 크레딧을 모두 썼어요. 다음 달 1일에 다시 채워져요. (급하면 운영자에게 문의해 주세요)');
     }
+    const fl = s.featureLimits[feature];
+    if (typeof fl === 'number' && (s.fMilli[feature] || 0) >= fl * MILLI) { // 340차: 이 기능만의 월 한도
+      throw blockedError(402, 'FEATURE_CREDITS_EXHAUSTED', `이번 달 ${AI_FEATURES[feature] || 'AI 기능'} 크레딧을 모두 썼어요. 다음 달 1일에 다시 채워져요. (급하면 운영자에게 문의해 주세요)`);
+    }
   }
 
   /** 호출 직후 — 쓴 만큼 더함. 기록이 실패해도 호출 결과는 그대로(경고만) */
@@ -119,7 +145,10 @@ function createCreditMeter({ data, getFeatures = async () => null, now = () => D
     const m = milli != null ? milli : (chars > 0 && !inputTokens && !outputTokens ? milliOfChars(chars) : milliOfTokens(model, inputTokens, outputTokens));
     if (!m) return 0;
     const hit = cache.get(store);
-    if (hit) hit.milli += m; // 같은 인스턴스 안에서는 바로 반영
+    if (hit) { // 같은 인스턴스 안에서는 바로 반영
+      hit.milli += m;
+      if (hit.fMilli) hit.fMilli[feature] = (hit.fMilli[feature] || 0) + m;
+    }
     try {
       await data.addUsage(store, monthKey(new Date(now())), { feature, milli: m, calls: 1, inTok: Math.round(inputTokens) || 0, outTok: Math.round(outputTokens) || 0, chars: Math.round(chars) || 0 });
     } catch (e) {
@@ -131,20 +160,30 @@ function createCreditMeter({ data, getFeatures = async () => null, now = () => D
   /** 운영자 화면용 — 한 매장의 이번 달 요약 (캐시를 안 쓰고 새로 읽음) */
   async function summary(store, features = null) {
     const month = monthKey(new Date(now()));
-    const [limit, usage] = await Promise.all([data.getLimit(store), data.getUsage(store, month)]);
+    const [limits, usage] = await Promise.all([data.getLimits(store), data.getUsage(store, month)]);
     const u = usage || {};
+    const fl = (limits && limits.featureLimits) || {};
     const byFeature = {};
+    const featureLimits = {};
     for (const f of Object.keys(AI_FEATURES)) {
-      byFeature[f] = { credits: toCredits(u[`f_${f}_milli`]), calls: Number(u[`f_${f}_calls`] || 0) };
+      const fm = Number(u[`f_${f}_milli`] || 0);
+      const flim = typeof fl[f] === 'number' ? fl[f] : null; // 340차: 기능별 한도
+      featureLimits[f] = flim;
+      byFeature[f] = {
+        credits: toCredits(fm), calls: Number(u[`f_${f}_calls`] || 0),
+        limit: flim,
+        remaining: flim == null ? null : Math.max(0, Math.round((flim - toCredits(fm)) * 10) / 10),
+        exhausted: flim != null && fm >= flim * MILLI,
+      };
     }
-    const lim = typeof limit === 'number' ? limit : null;
+    const lim = limits && typeof limits.monthlyLimit === 'number' ? limits.monthlyLimit : null;
     const used = toCredits(u.milli);
     return {
       store, month, monthlyLimit: lim, used,
       remaining: lim == null ? null : Math.max(0, Math.round((lim - used) * 10) / 10),
       exhausted: lim != null && Number(u.milli || 0) >= lim * MILLI,
       calls: Number(u.calls || 0), inTok: Number(u.inTok || 0), outTok: Number(u.outTok || 0), chars: Number(u.chars || 0),
-      byFeature,
+      byFeature, featureLimits,
       ...(features ? { features: Object.fromEntries(Object.keys(AI_FEATURES).map((f) => [f, features[f] !== false])) } : {}),
     };
   }
@@ -156,7 +195,17 @@ function createCreditMeter({ data, getFeatures = async () => null, now = () => D
     return limit;
   }
 
-  return { check, record, summary, setLimit, invalidate };
+  /** 340차: 전체 한도·기능별 한도를 한 번에 — 둘 다 검사한 뒤에 저장. 안 보낸 쪽은 그대로. 반환: 지금 값 { monthlyLimit, featureLimits } */
+  async function setLimits(store, { monthlyLimit, featureLimits } = {}) {
+    const m = monthlyLimit !== undefined ? cleanLimit(monthlyLimit, httpError) : undefined;
+    const f = featureLimits !== undefined ? cleanFeatureLimits(featureLimits, httpError) : undefined;
+    if (m !== undefined) await data.setLimit(store, m);
+    if (f !== undefined && Object.keys(f).length) await data.setFeatureLimits(store, f);
+    invalidate(store);
+    return data.getLimits(store);
+  }
+
+  return { check, record, summary, setLimit, setLimits, invalidate };
 }
 
 // ── 호출을 감싸는 도우미 (한 곳에서 세기) ──
@@ -203,8 +252,23 @@ function createFirestoreCredits(db) {
       const v = d.exists ? d.get('monthlyLimit') : null;
       return typeof v === 'number' ? v : null;
     },
+    async getLimits(store) { // 한 번 읽어 전체 한도 + 기능별 한도 (340차)
+      const d = await limitRef(store).get();
+      const featureLimits = {};
+      if (d.exists) {
+        const f = d.get('featureLimits');
+        if (f && typeof f === 'object') for (const [k, n] of Object.entries(f)) if (typeof n === 'number') featureLimits[k] = n;
+      }
+      const v = d.exists ? d.get('monthlyLimit') : null;
+      return { monthlyLimit: typeof v === 'number' ? v : null, featureLimits };
+    },
     async setLimit(store, limit) {
       await limitRef(store).set({ monthlyLimit: limit, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    },
+    async setFeatureLimits(store, map) { // { 기능: 숫자|null } — null이면 그 기능 한도를 지움
+      const upd = {};
+      for (const [k, n] of Object.entries(map)) upd[k] = n == null ? FieldValue.delete() : n;
+      await limitRef(store).set({ featureLimits: upd, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     },
     async getUsage(store, month) {
       const d = await usageRef(store, month).get();
@@ -222,12 +286,20 @@ function createFirestoreCredits(db) {
 
 function createMemoryCredits() {
   const limits = new Map();
+  const featureLimits = new Map(); // store → { 기능: 숫자 }
   const usage = new Map(); // `${store}|${month}` → 문서
   return {
     limits,
+    featureLimits,
     usage,
     async getLimit(store) { return limits.has(store) ? limits.get(store) : null; },
+    async getLimits(store) { return { monthlyLimit: limits.has(store) ? limits.get(store) : null, featureLimits: { ...(featureLimits.get(store) || {}) } }; },
     async setLimit(store, limit) { limits.set(store, limit); },
+    async setFeatureLimits(store, map) {
+      const cur = { ...(featureLimits.get(store) || {}) };
+      for (const [k, n] of Object.entries(map)) { if (n == null) delete cur[k]; else cur[k] = n; }
+      featureLimits.set(store, cur);
+    },
     async getUsage(store, month) { const u = usage.get(`${store}|${month}`); return u ? { ...u } : null; },
     async addUsage(store, month, { feature, milli, calls, inTok, outTok, chars }) {
       const k = `${store}|${month}`;
@@ -242,6 +314,6 @@ function createMemoryCredits() {
 
 module.exports = {
   MILLI, USD_PER_CREDIT, MODEL_RATES, AI_FEATURES, MAX_LIMIT,
-  milliOfTokens, milliOfChars, toCredits, monthKey, cleanLimit, isCreditBlock,
+  milliOfTokens, milliOfChars, toCredits, monthKey, cleanLimit, cleanFeatureLimits, isCreditBlock,
   createCreditMeter, meterLlm, meterTranslator, createFirestoreCredits, createMemoryCredits,
 };

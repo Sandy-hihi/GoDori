@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const {
-  milliOfTokens, milliOfChars, toCredits, monthKey, cleanLimit, createCreditMeter, meterLlm, meterTranslator, createMemoryCredits,
+  milliOfTokens, milliOfChars, toCredits, monthKey, cleanLimit, cleanFeatureLimits, createCreditMeter, meterLlm, meterTranslator, createMemoryCredits,
 } = require('../src/credits');
 const { createClaudeTranslator } = require('../src/translate');
 const { createGameInfoRoutes, createMemoryGameInfoData, aiBlocked, aiReason } = require('../src/game-info');
@@ -266,4 +266,84 @@ test('크레딧 연결이 없으면(예전 배포) 운영자 API는 빈 값', as
   const r = await call(h, 'GET', '/api/ops/credits');
   assert.deepEqual([r.status, r.body.stores], [200, []]);
   assert.equal((await call(h, 'POST', '/api/ops/store-credits', { body: { storeId: 'cafe2', monthlyLimit: 5 } })).status, 503);
+});
+
+// ── 340차: 기능(API)별 한도 ──
+
+test('기능별 한도 검사: 모르는 기능·이상한 값은 에러, null은 지움', () => {
+  assert.deepEqual(cleanFeatureLimits({ aiGameInfo: 100, aiTranslate: null }, httpError), { aiGameInfo: 100, aiTranslate: null });
+  assert.deepEqual(cleanFeatureLimits({ aiGameInfo: '40' }, httpError), { aiGameInfo: 40 });
+  assert.throws(() => cleanFeatureLimits({ nope: 5 }, httpError), (e) => e.code === 'INVALID_FEATURE');
+  assert.throws(() => cleanFeatureLimits({ aiGameInfo: -1 }, httpError), (e) => e.code === 'INVALID_LIMIT');
+  for (const bad of [null, 5, 'x', []]) assert.throws(() => cleanFeatureLimits(bad, httpError), (e) => e.code === 'INVALID_LIMIT', String(bad));
+});
+
+test('기능별 한도: 그 기능만 막히고 다른 기능·다른 매장은 그대로', async () => {
+  const { meter } = meterOf();
+  await meter.setLimits('s1', { featureLimits: { aiGameInfo: 40 } });
+  await meter.record('s1', 'aiGameInfo', { model: 'claude-opus-5-5', inputTokens: 1500, outputTokens: 1500 }); // 36
+  await meter.check('s1', 'aiGameInfo'); // 36 < 40
+  await meter.record('s1', 'aiGameInfo', { model: 'claude-opus-5-5', inputTokens: 1500, outputTokens: 1500 }); // 72 ≥ 40
+  await assert.rejects(meter.check('s1', 'aiGameInfo'), (e) => e.code === 'FEATURE_CREDITS_EXHAUSTED' && e.status === 402 && e.creditBlock === true && /게임 설명 AI/.test(e.message));
+  await meter.check('s1', 'aiTranslate'); // 번역은 한도 없음 → 계속 씀
+  await meter.check('s2', 'aiGameInfo'); // 다른 매장은 그대로
+  const sum = await meter.summary('s1');
+  assert.equal(sum.exhausted, false); // 전체 한도는 안 정함
+  assert.deepEqual(sum.featureLimits, { aiGameInfo: 40, aiTranslate: null });
+  assert.deepEqual([sum.byFeature.aiGameInfo.limit, sum.byFeature.aiGameInfo.exhausted, sum.byFeature.aiGameInfo.remaining], [40, true, 0]);
+  assert.deepEqual([sum.byFeature.aiTranslate.limit, sum.byFeature.aiTranslate.exhausted, sum.byFeature.aiTranslate.remaining], [null, false, null]);
+});
+
+test('기능별 한도 0이면 그 기능만 처음부터 못 씀, 지우면(null) 다시 씀', async () => {
+  const { meter } = meterOf();
+  await meter.setLimits('s1', { featureLimits: { aiTranslate: 0 } });
+  await assert.rejects(meter.check('s1', 'aiTranslate'), (e) => e.code === 'FEATURE_CREDITS_EXHAUSTED');
+  await meter.check('s1', 'aiGameInfo');
+  const now = await meter.setLimits('s1', { featureLimits: { aiTranslate: null } });
+  assert.deepEqual(now, { monthlyLimit: null, featureLimits: {} });
+  await meter.check('s1', 'aiTranslate');
+});
+
+test('전체 한도와 기능별 한도가 둘 다 걸림 — 전체가 먼저, 달이 바뀌면 새로 시작', async () => {
+  const { meter, clock } = meterOf();
+  await meter.setLimits('s1', { monthlyLimit: 50, featureLimits: { aiGameInfo: 30, aiTranslate: 100 } });
+  await meter.record('s1', 'aiTranslate', { chars: 2000 }); // 40 — 번역 한도(100)는 안 넘었고 전체(50)도 안 넘음
+  await meter.check('s1', 'aiTranslate');
+  await meter.record('s1', 'aiTranslate', { chars: 1000 }); // 60 ≥ 전체 50
+  await assert.rejects(meter.check('s1', 'aiGameInfo'), (e) => e.code === 'CREDITS_EXHAUSTED'); // 게임 설명은 자기 한도(30) 전이지만 전체가 끝남
+  await assert.rejects(meter.check('s1', 'aiTranslate'), (e) => e.code === 'CREDITS_EXHAUSTED');
+  clock.t = Date.UTC(2027, 0, 1, 0, 0);
+  await meter.check('s1', 'aiGameInfo');
+  await meter.check('s1', 'aiTranslate');
+});
+
+test('setLimits: 안 보낸 쪽은 그대로, 잘못된 값이면 아무것도 저장하지 않음', async () => {
+  const { meter } = meterOf();
+  await meter.setLimits('s1', { monthlyLimit: 500, featureLimits: { aiGameInfo: 200 } });
+  let now = await meter.setLimits('s1', { featureLimits: { aiTranslate: 30 } });
+  assert.deepEqual(now, { monthlyLimit: 500, featureLimits: { aiGameInfo: 200, aiTranslate: 30 } });
+  now = await meter.setLimits('s1', { monthlyLimit: null });
+  assert.deepEqual(now, { monthlyLimit: null, featureLimits: { aiGameInfo: 200, aiTranslate: 30 } });
+  await assert.rejects(meter.setLimits('s1', { monthlyLimit: 7, featureLimits: { nope: 1 } }), (e) => e.code === 'INVALID_FEATURE');
+  assert.deepEqual(await meter.setLimits('s1', {}), { monthlyLimit: null, featureLimits: { aiGameInfo: 200, aiTranslate: 30 } }); // 7이 저장되지 않음
+});
+
+test('운영자 API: 기능별 한도 저장·조회·검사', async () => {
+  const { meter } = meterOf();
+  const { h } = makeHandler(meter);
+  let r = await call(h, 'POST', '/api/ops/store-credits', { body: { storeId: 'cafe2', monthlyLimit: 300, featureLimits: { aiGameInfo: 120, aiTranslate: null } } });
+  assert.deepEqual([r.status, r.body.monthlyLimit, r.body.featureLimits], [200, 300, { aiGameInfo: 120 }]);
+  r = await call(h, 'GET', '/api/ops/credits', { query: { storeId: 'cafe2' } });
+  const s = r.body.stores[0];
+  assert.equal(s.monthlyLimit, 300);
+  assert.deepEqual(s.featureLimits, { aiGameInfo: 120, aiTranslate: null });
+  assert.equal(s.byFeature.aiGameInfo.limit, 120);
+  assert.equal(s.byFeature.aiTranslate.limit, null);
+  // 기능별만 보내도 전체 한도는 그대로
+  r = await call(h, 'POST', '/api/ops/store-credits', { body: { storeId: 'cafe2', featureLimits: { aiGameInfo: null } } });
+  assert.deepEqual([r.body.monthlyLimit, r.body.featureLimits], [300, {}]);
+  assert.equal((await call(h, 'POST', '/api/ops/store-credits', { body: { storeId: 'cafe2', featureLimits: { nope: 1 } } })).body.error, 'INVALID_FEATURE');
+  assert.equal((await call(h, 'POST', '/api/ops/store-credits', { body: { storeId: 'cafe2', featureLimits: { aiGameInfo: -3 } } })).body.error, 'INVALID_LIMIT');
+  assert.equal((await call(h, 'POST', '/api/ops/store-credits', { body: { storeId: 'cafe2', featureLimits: 'x' } })).status, 400);
+  assert.equal((await call(h, 'POST', '/api/ops/store-credits', { body: { storeId: 'cafe2', featureLimits: { aiGameInfo: 5 } }, token: 'admin-token' })).status, 403);
 });

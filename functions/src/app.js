@@ -699,10 +699,16 @@ function createHandler({
       if (!credits) throw httpError(503, 'NO_CREDITS', '크레딧 기능이 연결되지 않았어요.');
       const storeId = cleanStoreId(body.storeId);
       if (!(await stores.exists(storeId))) throw httpError(404, 'NO_STORE', '없는 매장이에요.');
-      if (!Object.prototype.hasOwnProperty.call(body, 'monthlyLimit')) throw httpError(400, 'NOTHING', '월 한도를 보내 주세요(무제한이면 null).');
-      const monthlyLimit = await credits.setLimit(storeId, body.monthlyLimit);
-      console.log(`[운영] ${storeId} AI 월 한도: ${monthlyLimit == null ? '무제한' : monthlyLimit}`);
-      return { ok: true, store: storeId, monthlyLimit };
+      // 340차: 전체 한도(monthlyLimit)와 기능별 한도(featureLimits: { aiGameInfo: 숫자|null, aiTranslate: 숫자|null })를 같이 또는 따로 — 안 보낸 쪽은 그대로
+      const hasMonthly = Object.prototype.hasOwnProperty.call(body, 'monthlyLimit');
+      const hasFeature = body.featureLimits !== undefined;
+      if (!hasMonthly && !hasFeature) throw httpError(400, 'NOTHING', '월 한도를 보내 주세요(무제한이면 null).');
+      const now = await credits.setLimits(storeId, {
+        ...(hasMonthly ? { monthlyLimit: body.monthlyLimit } : {}),
+        ...(hasFeature ? { featureLimits: body.featureLimits } : {}),
+      });
+      console.log(`[운영] ${storeId} AI 월 한도: ${now.monthlyLimit == null ? '무제한' : now.monthlyLimit} · 기능별 ${JSON.stringify(now.featureLimits)}`);
+      return { ok: true, store: storeId, monthlyLimit: now.monthlyLimit, featureLimits: now.featureLimits };
     }
     if (path === '/api/ops/project-usage' && req.method === 'GET') {
       const days = Math.min(90, Math.max(1, Math.trunc(Number((req.query || {}).days)) || 30));

@@ -137,8 +137,9 @@ class OpsService {
   static Future<Map<String, dynamic>> allCredits() => _call('GET', '/api/ops/credits');
 
   /// 338차: 매장별 AI 월 한도(크레딧) — null이면 무제한
-  static Future<void> setCreditLimit(String storeId, int? monthlyLimit) =>
-      _call('POST', '/api/ops/store-credits', body: {'storeId': storeId, 'monthlyLimit': monthlyLimit});
+  /// 340차: 기능(API)별 한도도 같이 — featureLimits { 'aiGameInfo': 숫자|null, 'aiTranslate': 숫자|null } (null = 그 기능은 한도 없음)
+  static Future<void> setCreditLimits(String storeId, {int? monthlyLimit, required Map<String, int?> featureLimits}) =>
+      _call('POST', '/api/ops/store-credits', body: {'storeId': storeId, 'monthlyLimit': monthlyLimit, 'featureLimits': featureLimits});
 
   // ── 토스 POS 연결 (64차) ──
   static Future<Map<String, dynamic>> tossOverview() => _call('GET', '/api/ops/toss/overview');
