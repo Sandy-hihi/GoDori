@@ -632,26 +632,76 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
 
   // 313차: 포스 주문 줄 → 재고 차감·취소 복구 (stock-live applyPosLines) — 재고 쪽이 실패해도 신호는 성공으로 답함(영업이 먼저)
   async function pluginLinesEvent(link, body) {
-    if (!onPosLines) return { ok: true, stock: 'OFF' };
     const lines = Array.isArray(body.lines) ? body.lines.slice(0, 200).map((l) => ({
       itemId: cleanText(l && l.itemId, 20),
       quantity: Number(l && l.quantity),
       choices: (Array.isArray(l && l.choices) ? l.choices : []).slice(0, 30).map((c) => ({ id: cleanText(c && c.id, 20), title: cleanText(c && c.title, 60) })),
+      set: l && l.set === true, // 344차: 0.5.1~ 세트 구성품(0원 줄)이면 true — 메뉴 이름 표시에서 뺌(재고는 그대로 셈)
     })) : undefined;
-    try {
-      const r = await onPosLines(link.storeId, link.cfg.menuMap || {}, {
-        posOrderId: cleanText(body.posOrderId, 40), orderState: cleanText(body.orderState, 20), unpaid: Math.max(0, Number(body.unpaid) || 0), lines,
-      });
-      return { ok: true, stock: r && r.ok ? 'APPLIED' : (r && r.skipped) || 'NONE' };
-    } catch (e) {
-      console.error('[토스 플러그인] 포스 주문 재고 반영 실패', link.storeId, e && e.message);
-      return { ok: true, stock: 'ERROR' };
+    let stock = 'OFF';
+    if (onPosLines) {
+      try {
+        const r = await onPosLines(link.storeId, link.cfg.menuMap || {}, {
+          posOrderId: cleanText(body.posOrderId, 40), orderState: cleanText(body.orderState, 20), unpaid: Math.max(0, Number(body.unpaid) || 0), lines,
+        });
+        stock = r && r.ok ? 'APPLIED' : (r && r.skipped) || 'NONE';
+      } catch (e) {
+        console.error('[토스 플러그인] 포스 주문 재고 반영 실패', link.storeId, e && e.message);
+        stock = 'ERROR';
+      }
     }
+    try {
+      await posItemsFromLines(link, body, lines); // 344차
+    } catch (e) {
+      console.error('[토스 플러그인] 포스 주문 메뉴 이름 저장 실패', link.storeId, e && e.message);
+    }
+    return { ok: true, stock };
+  }
+  // 344차: 방 현황판에 포스에서 친 주문의 실제 메뉴 이름 — 줄 알림(상품 ID·수량·선택지 이름) + 포스 상품 목록(토스 API, 1분 캐시 — Firestore 읽기 아님)
+  //   posOrderLines/{포스 주문}(서버만)에 늘 두고, 그 포스 주문이 계산서 신호로 이어진 방이면 roomStatus/{방}.posItems.{포스 주문}에도.
+  //   계산서 신호가 늦게 와서 방을 아직 모르면 syncRoomBills가 새로 이어질 때 posOrderLines를 읽어 채움. 끝난 주문(완료·취소)은 지움
+  async function posItemsFromLines(link, body, lines) {
+    const id = cleanText(body.posOrderId, 40);
+    if (!POS_ORDER_ID.test(id)) return;
+    const st = cleanText(body.orderState, 20);
+    let items = null;
+    if (st !== 'CANCELLED' && st !== 'COMPLETED') {
+      if (!Array.isArray(lines)) return;
+      let byId = new Map();
+      try {
+        byId = new Map((await catalogOf(link.cfg)).map((i) => [String(i.id), i]));
+      } catch (e) {
+        console.warn('[토스 플러그인] 메뉴 이름용 포스 상품 목록 실패 — 번호로 씀', link.storeId, e && e.message);
+      }
+      items = posItemsOf(lines, byId);
+    }
+    await data.savePosOrderLines(link.storeId, id, items, now());
+    // 방 찾기: 기억해 둔 설정(계산서 신호가 같은 곳을 고침)에서 먼저, 없을 때만 새로 읽음(서버가 여러 대라 늦을 수 있어서) — 읽기 아끼기
+    const roomOfId = (cfg) => (Array.isArray(cfg && cfg.roomBills) ? cfg.roomBills : []).find((b) => Array.isArray(b && b.posOrderIds) && b.posOrderIds.includes(id));
+    const rb = roomOfId(link.cfg) || roomOfId(await data.getConfig(link.storeId));
+    if (rb) await data.setRoomPosItems(link.storeId, rb.room, { [id]: items });
   }
 
   // 113차: 포스에서 테이블 옮기기·합치기 — 고도리 주문의 테이블(·합치면 포스 주문 번호)을 따라 바꿈. 방 번호·정산은 그대로
   //   합치면 줄 ID가 바뀔 수 있어서 줄 추적(lineIds)은 그만둠
   const LINES_GONE = '포스에서 이 주문 줄을 모두 지웠어요.';
+  const POS_ORDER_ID = /^[A-Za-z0-9_-]{1,40}$/; // 344차
+  // 344차: 줄 알림 → 방 현황판 메뉴 이름 [{ n: 이름, q: 수량, o: [선택지 이름] }] (같은 이름·선택지는 합침, 세트 구성품 줄은 뺌)
+  function posItemsOf(lines, byId) {
+    const m = new Map();
+    for (const l of lines || []) {
+      const q = Math.round(Number(l && l.quantity) || 0);
+      if (!l || !l.itemId || q <= 0 || l.set === true) continue;
+      const item = byId.get(String(l.itemId));
+      const n = String((item && item.title) || `포스 상품 ${l.itemId}`).slice(0, 40);
+      const o = (l.choices || []).map((c) => String((c && c.title) || '').slice(0, 30)).filter(Boolean).slice(0, 8);
+      const k = `${n}|${o.join(',')}`;
+      const cur = m.get(k);
+      if (cur) cur.q += q;
+      else m.set(k, { n, q, o });
+    }
+    return [...m.values()].slice(0, 40);
+  }
   async function pluginMoveEvent(storeId, kind, body, nowIso) {
     const from = cleanText(kind === 'merge' ? body.fromPosOrderId : body.posOrderId, 40);
     const to = cleanText(body.toPosOrderId, 40);
@@ -791,7 +841,9 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     for (const b of list) {
       const room = roomFromTableTitle(cleanText(b && b.tableTitle, 40));
       if (room == null) continue;
-      const cur = byRoom.get(room) || { room, total: 0, paid: 0, unpaid: 0, tables: [] };
+      const cur = byRoom.get(room) || { room, total: 0, paid: 0, unpaid: 0, tables: [], posOrderIds: [] };
+      const pid = cleanText(b && b.posOrderId, 40); // 344차: 포스 주문 → 방 (메뉴 이름 표시용)
+      if (POS_ORDER_ID.test(pid) && !cur.posOrderIds.includes(pid)) cur.posOrderIds.push(pid);
       cur.total += Math.max(0, Math.round(Number(b.total) || 0));
       cur.paid += Math.max(0, Math.round(Number(b.paid) || 0));
       cur.unpaid += Math.max(0, Math.round(Number(b.unpaid) || 0));
@@ -800,18 +852,39 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     }
     const next = [...byRoom.values()].filter((b) => b.total > 0 || b.unpaid > 0).sort((a, b) => a.room - b.room);
     const prev = Array.isArray(cfg.roomBills) ? cfg.roomBills : [];
-    const key = (b) => `${b.room}:${b.total}:${b.paid}:${b.unpaid}:${(b.tables || []).join(',')}`;
+    const key = (b) => `${b.room}:${b.total}:${b.paid}:${b.unpaid}:${(b.tables || []).join(',')}:${(b.posOrderIds || []).join(',')}`;
     const changes = {};
     for (const b of prev) if (!next.some((x) => x.room === b.room)) changes[b.room] = null;
     for (const b of next) {
       const p = prev.find((x) => x.room === b.room);
-      if (!p || key(p) !== key(b)) changes[b.room] = { total: b.total, paid: b.paid, unpaid: b.unpaid, tables: b.tables, at: nowIso };
+      // 344차: ids = 지금 이 방에 이어진 포스 주문 — 화면은 posItems 중 이것만 보여 줌(다른 서버가 옛 기억으로 남긴 이름을 걸러 냄)
+      if (!p || key(p) !== key(b)) changes[b.room] = { total: b.total, paid: b.paid, unpaid: b.unpaid, tables: b.tables, ids: b.posOrderIds, at: nowIso };
     }
     const rooms = Object.keys(changes);
-    if (rooms.length) {
-      await data.setRoomBills(storeId, changes);
+    // 344차: 방마다 이어진 포스 주문이 바뀌면 메뉴 이름(posItems)도 — 새로 이어진 건 posOrderLines에서 읽고, 빠진 건 지움
+    const idsOf = (b) => (b && Array.isArray(b.posOrderIds) ? b.posOrderIds : []);
+    const itemChanges = [];
+    for (const b of next) {
+      const p = prev.find((x) => x.room === b.room);
+      const added = idsOf(b).filter((x) => !idsOf(p).includes(x));
+      const gone = p ? idsOf(p).filter((x) => !idsOf(b).includes(x)) : [];
+      if (added.length || gone.length) itemChanges.push({ room: b.room, added, gone });
+    }
+    if (rooms.length || itemChanges.length) {
+      if (rooms.length) await data.setRoomBills(storeId, changes);
       await data.patchConfig(storeId, { roomBills: next });
       cfg.roomBills = next;
+    }
+    for (const c of itemChanges) {
+      try {
+        const found = c.added.length ? await data.getPosOrderLines(storeId, c.added) : {};
+        const ch = {};
+        for (const id of c.added) if (found[id]) ch[id] = found[id];
+        for (const id of c.gone) ch[id] = null;
+        await data.setRoomPosItems(storeId, c.room, ch);
+      } catch (e) {
+        console.error('[토스 플러그인] 방 메뉴 이름 채우기 실패', storeId, c.room, e && e.message);
+      }
     }
     // 271차 주차: 포스 테이블이 빈 방(퇴실) → 그 방 차 10분 뒤 자동 출차. 다시 열린 방 → 포스로 건 자동 출차 취소
     //   주차 기록이 실패해도 포스 계산서 처리는 그대로(로그만)

@@ -321,9 +321,31 @@ function createFirestoreTossData(db) {
       const batch = db.batch();
       // 123차: 포스 계산서가 생기면(새 손님 — 포스에서만 주문해도) '…번 방으로 옮김' 지움
       for (const r of Object.keys(changes)) {
-        batch.set(roomRef(storeId, r), { posBill: changes[r], ...(changes[r] ? { movedTo: null } : {}), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        batch.set(roomRef(storeId, r), { posBill: changes[r], ...(changes[r] ? { movedTo: null } : { posItems: null }), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
       }
       await batch.commit();
+    },
+    // 344차: 포스 주문 메뉴 이름(방 현황판) — posOrderLines/{포스 주문}(서버만, 7일 뒤 지워도 되는 expireAt) · 방 문서 posItems.{포스 주문}
+    async savePosOrderLines(storeId, posOrderId, items, nowMs) {
+      const ref = store(storeId).collection('posOrderLines').doc(String(posOrderId));
+      if (items == null) {
+        await ref.delete();
+        return;
+      }
+      await ref.set({ items, at: FieldValue.serverTimestamp(), expireAt: Timestamp.fromMillis(nowMs + 7 * 24 * 60 * 60 * 1000) });
+    },
+    async getPosOrderLines(storeId, ids) {
+      if (!ids.length) return {};
+      const docs = await db.getAll(...ids.map((id) => store(storeId).collection('posOrderLines').doc(String(id))));
+      const out = {};
+      for (const d of docs) if (d.exists && Array.isArray(d.data().items)) out[d.id] = d.data().items;
+      return out;
+    },
+    async setRoomPosItems(storeId, room, changes) {
+      const map = {};
+      for (const [id, v] of Object.entries(changes)) map[id] = v == null ? FieldValue.delete() : v;
+      if (!Object.keys(map).length) return;
+      await roomRef(storeId, room).set({ posItems: map, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     },
     // 114차 2: 단체손님 표시 — {방: {id, rooms} | null}
     async setRoomGroups(storeId, changes) {
@@ -401,6 +423,7 @@ function createFirestoreTossData(db) {
       batch.set(ref, {
         open: [], cycle: [], paidInCycle: false, posPayment: null, movedTo: null, settledAt: atIso, updatedAt: FieldValue.serverTimestamp(),
         posBill: null, // 252차: 포스 계산서 표시도 지움(플러그인이 끊겨 있으면 예전 값이 남아 방이 안 비워졌음)
+        posItems: null, // 344차
       }, { merge: true });
       const mine = orders.docs.filter((o) => o.data().room === `#${Number(room)}`);
       for (const o of mine) batch.update(o.ref, { status: 'completed', clearedByRoomResetAt: atIso });
@@ -786,7 +809,7 @@ function createMemoryTossData({ menus = {}, orders = {} } = {}) {
     async resetRoom(s, r, atIso) {
       const k = `${s}/${r}`;
       const cur = rooms.get(k) || {};
-      rooms.set(k, { ...cur, open: [], cycle: [], paidInCycle: false, posPayment: null, movedTo: null, settledAt: atIso, posBill: null });
+      rooms.set(k, { ...cur, open: [], cycle: [], paidInCycle: false, posPayment: null, movedTo: null, settledAt: atIso, posBill: null, posItems: null });
       let n = 0;
       for (const [key, o] of ordersMap.entries()) {
         if (key.startsWith(`${s}/`) && o.room === `#${Number(r)}` && ['pending', 'preparing', 'ready'].includes(o.status)) {
@@ -850,9 +873,29 @@ function createMemoryTossData({ menus = {}, orders = {} } = {}) {
       for (const r of Object.keys(changes)) {
         const k = `${s}/${r}`;
         rooms.set(k, {
-          ...(rooms.get(k) || { open: [] }), posBill: changes[r] == null ? null : JSON.parse(JSON.stringify(changes[r])), ...(changes[r] ? { movedTo: null } : {}),
+          ...(rooms.get(k) || { open: [] }), posBill: changes[r] == null ? null : JSON.parse(JSON.stringify(changes[r])), ...(changes[r] ? { movedTo: null } : { posItems: null }),
         });
       }
+    },
+    posOrderLines: new Map(), // 344차 `${store}/${posOrderId}` -> items
+    async savePosOrderLines(s, id, items) {
+      if (items == null) this.posOrderLines.delete(`${s}/${id}`);
+      else this.posOrderLines.set(`${s}/${id}`, JSON.parse(JSON.stringify(items)));
+    },
+    async getPosOrderLines(s, ids) {
+      const out = {};
+      for (const id of ids) if (this.posOrderLines.has(`${s}/${id}`)) out[id] = this.posOrderLines.get(`${s}/${id}`);
+      return out;
+    },
+    async setRoomPosItems(s, r, changes) {
+      const k = `${s}/${r}`;
+      const cur = rooms.get(k) || { open: [] };
+      const next = { ...(cur.posItems || {}) };
+      for (const [id, v] of Object.entries(changes)) {
+        if (v == null) delete next[id];
+        else next[id] = JSON.parse(JSON.stringify(v));
+      }
+      rooms.set(k, { ...cur, posItems: next });
     },
     async setRoomGroups(s, changes) {
       for (const r of Object.keys(changes)) {

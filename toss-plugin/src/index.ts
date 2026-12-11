@@ -40,6 +40,11 @@
 //     상품 ID·수량·고른 선택지 ID/이름뿐 — 가격·손님·테이블 정보는 안 보냄). 서버가 메뉴 연결을 거꾸로 찾아 재고를 빼고,
 //     포스에서 주문을 취소하면(또는 결제 없이 비우면) 되돌림. 주문을 읽기만 함(바꾸지 않음) · 타이머로 훑지 않음 —
 //     포스 이벤트(order add·update·complete)가 올 때만, 같은 내용이면 안 보내고, 한 번에 하나씩 차례로(서버 한도 보호)
+//   345차 0.5.1: 토스 0.5.0(v30) 조건부 승인 권고 반영
+//     ① 자리 이동·합석을 내용으로 추정한(guessed) 대상 포스 주문이 원래 고도리 주문이 아니었으면 세트 구성품 덧붙이기에서 뺌
+//        (godori.guessed — 상태 알림은 그대로 하려고 godori.mine에는 넣되, 추정이 틀려도 직원이 받은 주문에 구성품 줄이 붙지 않게)
+//     ② 줄 알림(kind 'lines')에 세트 구성품 줄 표시(set: true) — 서버 방 현황판 메뉴 이름에서 뺌(재고는 그대로 셈)
+//     ③ 버전 메모에 줄 알림 범위(이 포스의 모든 주문 — 직원이 직접 받은 주문 포함 · 재고 차감용 · 손님 정보 없음)를 적음
 //   319차 0.5.0(같은 버전, 검수 전): 자리 이동도 토스가 '원래 주문 취소 + 새 주문(새 줄 ID)'으로 처리해 고도리에 '포스에서 취소'로 뜨던 것 —
 //     줄 ID로 못 찾으면 내용으로 한 번 더 찾음(다른 테이블만, 후보가 딱 하나일 때만, 아니면 예전처럼 취소):
 //       ① 빈 테이블로 자리 이동 = 취소 전후 20초 안에 새로 생긴 주문(openedAt·createdAt)의 상품·옵션·수량이 취소된 주문과 똑같음
@@ -82,7 +87,7 @@ import { posPluginSdk } from "@tossplace/pos-plugin-sdk";
 import * as Sentry from "@sentry/browser";
 
 const SERVER = "https://godori-pad.web.app";
-const VERSION = "0.5.0";
+const VERSION = "0.5.1";
 const PLUGIN_ID = "godori-pad-pos";
 const HELLO_EVERY_MS = 10 * 60 * 1000;
 const WAIT_MS = 30 * 1000; // 승인 전·플러그인으로 안 보내는 매장
@@ -91,6 +96,7 @@ const K_DONE = "godori.done"; // { 고도리 주문 ID: { posOrderId, tableId, t
 const K_MINE = "godori.mine"; // 고도리 주문을 넣은 포스 주문 ID — 최근 300개
 const K_PARTS = "godori.parts"; // 103차 { 포스 주문 ID: { 구성품 상품 ID: 덧붙인 개수 } } — 최근 200개
 const K_SENTRY = "godori.sentryDsn"; // 204차: 서버가 준 Sentry DSN
+const K_GUESSED = "godori.guessed"; // 345차: 자리 이동·합석을 추정해서 이어 받은(원래 고도리 주문이 아니던) 포스 주문 — 세트 구성품 덧붙이기 안 함, 최근 100개
 const K_OPEN = "godori.open"; // 113차 { 포스 주문 ID: 넣은 시각 ms } — 아직 안 끝난 고도리 포스 주문 (다시 확인용)
 const RECHECK_MS = 2 * 60 * 1000; // 113차: 열린 고도리 포스 주문 다시 확인 간격
 const OPEN_KEEP_MS = 2 * 86400 * 1000; // 이틀 넘은 건 그만 확인
@@ -448,6 +454,10 @@ async function place(o: Obj) {
   }
   await remember(orderId, info);
   placedAt.set(String(info.posOrderId), Date.now()); // 319차: 고도리가 방금 넣은 주문은 '자리 이동·합석' 후보에서 뺌
+  { // 345차: 고도리가 직접 패드 주문을 넣었으니 이제 진짜 고도리 주문 → 추정 표시를 풀어 구성품 덧붙이기 대상으로
+    const g = await loadJson<string[]>(K_GUESSED, []);
+    if (g.includes(String(info.posOrderId))) await saveJson(K_GUESSED, g.filter((x) => x !== String(info.posOrderId)));
+  }
   if (placedAt.size > 200) placedAt.delete(placedAt.keys().next().value as string);
   kickSetParts(info.posOrderId);
   const amount = posOrder && posOrder.chargePrice ? posOrder.chargePrice.chargePriceValue : null;
@@ -573,6 +583,8 @@ async function addSetParts(posOrderId: string) {
   // 250차(검수 반려 ①): 고도리가 넣은(또는 고도리 주문이 합쳐진) 포스 주문에만 — 직원이 포스에서 직접 받은 주문은 건드리지 않음
   const mine = await loadJson<string[]>(K_MINE, []);
   if (!mine.includes(String(posOrderId))) return;
+  // 345차: 자리 이동·합석을 추정해서 이어 받은 주문은 안 붙임(추정이 틀리면 직원이 받은 주문일 수 있음) — 고도리가 그 주문에 패드 주문을 넣으면 풀림
+  if ((await loadJson<string[]>(K_GUESSED, [])).includes(String(posOrderId))) return;
   const order = (await posPluginSdk.order.getOrder(posOrderId)) as Obj;
   const st = String(order.orderState);
   if (st !== "OPENED" && st !== "REQUESTED") return; // 결제 끝·취소된 주문엔 안 붙임
@@ -799,7 +811,8 @@ async function reportLinesOnce(id: string, why: string) {
               id: String(c && c.id),
               title: String((c && (c.title ?? c.name)) ?? "").slice(0, 60),
             }));
-            return { itemId: item && item.id != null ? String(item.id) : "", quantity, choices };
+            // 345차: 고도리가 덧붙인 세트 구성품(0원) 줄 표시 — 서버 방 현황판 메뉴 이름에서 뺌
+            return { itemId: item && item.id != null ? String(item.id) : "", quantity, choices, ...(String((li && li.memo) || "") === SET_MEMO ? { set: true } : {}) };
           })
           .filter((l) => l.itemId && l.quantity > 0));
     if (!dead && !lines.length && !lastLinesSig.has(id)) return; // 줄 없는 빈 주문은 알릴 것 없음
@@ -934,6 +947,10 @@ async function onMerge(p: Obj, guessed = false) {
     const mine = await loadJson<string[]>(K_MINE, []);
     if (!from || !to || !mine.includes(from)) return;
     merged.add(from);
+    if (guessed && !mine.includes(to)) { // 345차: 추정으로 처음 이어 받는 주문 → 구성품 덧붙이기에서 뺌
+      const g = await loadJson<string[]>(K_GUESSED, []);
+      if (!g.includes(to)) await saveJson(K_GUESSED, [...g, to].slice(-100));
+    }
     await rememberPosOrder(to);
     await forgetOpen(from);
     const toTableId = p.to && p.to.table ? p.to.table.id : null;

@@ -1376,6 +1376,81 @@ test('117차: 포스 계산서 — 테이블별 합계를 방 번호로 (포스�
   assert.equal(data.rooms.get('platform6/1').posBill, null);
 });
 
+test('344차: 방 현황판 포스 메뉴 이름 — 줄 알림이 계산서보다 먼저 와도·나중에 와도 방에 이름으로, 끝나면 지움', async () => {
+  const { call, data, ev, catalog } = await pluginSetup({ orders: {} });
+  const [ame] = catalog; // 아메리카노(온도 옵션)
+  // ① 줄 알림 먼저(방을 아직 모름) → 서버만 보는 곳에 두었다가 계산서로 이어지면 방에
+  const r = await ev({ kind: 'lines', posOrderId: 'P10', orderState: 'OPENED', lines: [
+    { itemId: ame.id, quantity: 1, choices: [{ id: '1', title: 'ICE' }] },
+    { itemId: ame.id, quantity: 2, choices: [{ id: '1', title: 'ICE' }] }, // 같은 이름·선택지는 합침
+    { itemId: '999999', quantity: 1, choices: [] }, // 포스 목록에 없는 상품 → 번호로
+    { itemId: ame.id, quantity: 1, choices: [], set: true }, // 0.5.1 세트 구성품 줄 → 뺌
+  ] });
+  assert.equal(r.status, 200);
+  assert.equal(data.rooms.get('platform6/1'), undefined);
+  await ev({ kind: 'bills', bills: [{ tableId: 1, tableTitle: '기본홀01', posOrderId: 'P10', total: 9000, paid: 0, unpaid: 9000 }] });
+  assert.deepEqual(data.rooms.get('platform6/1').posItems.P10, [
+    { n: ame.title, q: 3, o: ['ICE'] },
+    { n: '포스 상품 999999', q: 1, o: [] },
+  ]);
+  // ② 방을 안 뒤의 줄 알림은 바로 방에
+  await ev({ kind: 'lines', posOrderId: 'P10', orderState: 'OPENED', lines: [{ itemId: ame.id, quantity: 1, choices: [] }] });
+  assert.deepEqual(data.rooms.get('platform6/1').posItems.P10, [{ n: ame.title, q: 1, o: [] }]);
+  // ③ 같은 방에 포스 주문이 하나 더(합석) → 둘 다
+  await ev({ kind: 'lines', posOrderId: 'P11', orderState: 'OPENED', lines: [{ itemId: ame.id, quantity: 1, choices: [] }] });
+  await ev({ kind: 'bills', bills: [
+    { tableId: 1, tableTitle: '기본홀01', posOrderId: 'P10', total: 9000, paid: 0, unpaid: 9000 },
+    { tableId: 21, tableTitle: '1번', posOrderId: 'P11', total: 3000, paid: 0, unpaid: 3000 },
+  ] });
+  assert.deepEqual(Object.keys(data.rooms.get('platform6/1').posItems).sort(), ['P10', 'P11']);
+  assert.deepEqual(data.rooms.get('platform6/1').posBill.ids, ['P10', 'P11']); // 화면은 이 목록의 이름만
+  // ④ P11이 방에서 빠짐 → 그 이름만 지움
+  await ev({ kind: 'bills', bills: [{ tableId: 1, tableTitle: '기본홀01', posOrderId: 'P10', total: 9000, paid: 0, unpaid: 9000 }] });
+  assert.deepEqual(Object.keys(data.rooms.get('platform6/1').posItems), ['P10']);
+  // ⑤ 포스 주문 끝(완료) → 서버만 보는 곳·방에서 지움, 테이블 비우면 방 표시도 비움
+  await ev({ kind: 'lines', posOrderId: 'P10', orderState: 'COMPLETED', unpaid: 0, lines: [] });
+  assert.equal(data.posOrderLines.has('platform6/P10'), false);
+  assert.equal(data.rooms.get('platform6/1').posItems.P10, undefined);
+  await ev({ kind: 'lines', posOrderId: 'P12', orderState: 'OPENED', lines: [{ itemId: ame.id, quantity: 1, choices: [] }] });
+  await ev({ kind: 'bills', bills: [{ tableId: 1, tableTitle: '기본홀01', posOrderId: 'P12', total: 3000, paid: 0, unpaid: 3000 }] });
+  assert.ok(data.rooms.get('platform6/1').posItems.P12);
+  await ev({ kind: 'bills', bills: [] });
+  assert.equal(data.rooms.get('platform6/1').posItems, null);
+  // ⑥ 방 비우기 → 표시 지움, 포스에 아직 열려 있으면 다음 계산서 신호에 이름도 다시
+  await ev({ kind: 'bills', bills: [{ tableId: 1, tableTitle: '기본홀01', posOrderId: 'P12', total: 3000, paid: 0, unpaid: 3000 }] });
+  assert.equal((await call('POST', '/api/toss/room-clear', { token: 'admin', body: { room: 1 } })).status, 200);
+  assert.equal(data.rooms.get('platform6/1').posItems, null);
+  await ev({ kind: 'bills', bills: [{ tableId: 1, tableTitle: '기본홀01', posOrderId: 'P12', total: 3000, paid: 0, unpaid: 3000 }] });
+  assert.ok(data.rooms.get('platform6/1').posItems.P12);
+  // 이상한 포스 주문 번호는 무시
+  assert.equal((await ev({ kind: 'lines', posOrderId: 'a/b', orderState: 'OPENED', lines: [] })).status, 200);
+  // 취소 신호도 지움
+  await ev({ kind: 'lines', posOrderId: 'P12', orderState: 'CANCELLED', lines: [] });
+  assert.equal(data.rooms.get('platform6/1').posItems.P12, undefined);
+});
+
+test('344차: 재고 쪽(onPosLines)이 있어도 stock 답은 그대로, 포스 상품 목록을 못 읽으면 번호로', async () => {
+  const stores = createMemoryStores({ platform6: { name: '플랫폼6', account: {}, features: { tossPos: true } } });
+  const data = createMemoryTossData({ menus: { platform6: MENUS }, orders: { platform6: {} } });
+  const live = { mode: 'live', listCatalogItems: async () => { throw new Error('토스 목록 실패'); }, createOrder: async () => ({ id: '1' }) };
+  let got = null;
+  const toss = createTossRoutes({
+    data, stores, live, webhookSecret: 'whsec', now: () => 1_800_000_000_000,
+    httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
+    onPosLines: async (storeId, menuMap, body) => { got = body; return { ok: true }; },
+  });
+  const h = createHandler({ bgg: {}, stores, verifyIdToken: fakeVerify, createToken: async () => 'x', attempts: createMemoryAttempts(), toss, now: () => 1_800_000_000_000 });
+  const call = (method, path, { token, body } = {}) => h({ method, path, query: {}, body, headers: token ? { authorization: `Bearer ${token}` } : {} });
+  await call('POST', '/api/ops/toss/link', { token: 'ops', body: { storeId: 'platform6', mode: 'live', merchantId: '738910' } });
+  await call('POST', '/api/ops/toss/config', { token: 'ops', body: { storeId: 'platform6', via: 'plugin' } });
+  const dev = { merchantId: '738910', serial: 'P', version: '0.5.0' };
+  const token = await linkDev(call, dev);
+  const r = await call('POST', '/api/toss/plugin/event', { body: { ...dev, token, kind: 'lines', posOrderId: 'Q1', orderState: 'OPENED', lines: [{ itemId: '42', quantity: 2, choices: [] }] } });
+  assert.equal(r.body.stock, 'APPLIED');
+  assert.equal(got.lines[0].itemId, '42');
+  assert.deepEqual(data.posOrderLines.get('platform6/Q1'), [{ n: '포스 상품 42', q: 2, o: [] }]);
+});
+
 test('252차: 방 비우기는 포스 계산서 표시도 지우고, 포스에 아직 열려 있으면 다음 계산서 신호에 다시 보임', async () => {
   const { call, data, ev } = await pluginSetup({ orders: {} });
   const bill = [{ tableId: 2, tableTitle: '기본홀02', posOrderId: '20', total: 7500, paid: 0, unpaid: 7500 }];

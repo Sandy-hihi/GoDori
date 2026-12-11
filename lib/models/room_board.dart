@@ -61,6 +61,8 @@ class RoomBoardEntry {
   final ({int paid, int unpaid})? posPayment; // 113차: 포스에서 일부만 결제됨
   final int? movedTo; // 114차: 포스 자리이동·합석으로 손님이 옮겨 간 방 (원래 방이 비었을 때)
   final ({int total, int paid, int unpaid})? posBill; // 117차: 포스 계산서(직원이 포스에서 넣은 메뉴 포함 — 플러그인이 테이블에서 읽음)
+  /// 344차: 포스 계산서 메뉴 이름(직원이 포스에서 친 것 포함 — 플러그인 0.5.0 줄 알림 + 포스 상품 목록, 서버가 roomStatus.posItems에 씀)
+  final List<({String name, int qty, List<String> options})> posItems;
   final ({int id, List<int> rooms, int? color})? group; // 114차 2: 포스 단체손님으로 묶인 방들 (표시만) · 115차 color = 토스 묶음 색(0xAARRGGBB)
 
   const RoomBoardEntry({
@@ -79,6 +81,7 @@ class RoomBoardEntry {
     this.movedTo,
     this.group,
     this.posBill,
+    this.posItems = const [],
   });
 
   /// 117차: 포스 계산서가 고도리 주문 합계보다 많으면 그 차이 = 직원이 포스에서 직접 넣은 메뉴(대략)
@@ -204,6 +207,7 @@ List<RoomBoardEntry> buildRoomBoard({
       movedTo: s?['movedTo'] is num ? (s!['movedTo'] as num).toInt() : null,
       group: roomGroupOf(s),
       posBill: bill,
+      posItems: roomPosItemsOf(s),
     ));
   }
   return out;
@@ -215,6 +219,37 @@ List<RoomBoardEntry> buildRoomBoard({
   if (b is! Map) return null;
   int n(dynamic v) => v is num ? v.toInt() : 0;
   return (total: n(b['total']), paid: n(b['paid']), unpaid: n(b['unpaid']));
+}
+
+/// 344차: roomStatus.posItems {포스 주문 ID: [{n: 이름, q: 수량, o: [선택지 이름]}]} → 한 목록(같은 이름·선택지는 합침)
+List<({String name, int qty, List<String> options})> roomPosItemsOf(Map<String, dynamic>? s) {
+  final m = s?['posItems'];
+  if (m is! Map) return const [];
+  // 지금 이 방에 이어진 포스 주문(posBill.ids)만 — 서버가 여러 대라 옛 기억으로 다른 방에 남은 이름은 뺌 (ids가 없는 예전 값이면 모두)
+  final bill = s?['posBill'];
+  final allow = bill is Map && bill['ids'] is List ? {for (final x in bill['ids'] as List) '$x'} : null;
+  final order = <String>[];
+  final qty = <String, int>{};
+  final info = <String, ({String name, List<String> options})>{};
+  final ids = m.keys.map((k) => '$k').where((k) => allow == null || allow.contains(k)).toList()..sort();
+  for (final id in ids) {
+    final list = m[id];
+    if (list is! List) continue;
+    for (final x in list) {
+      if (x is! Map) continue;
+      final name = '${x['n'] ?? ''}'.trim();
+      final q = x['q'] is num ? (x['q'] as num).toInt() : 0;
+      if (name.isEmpty || q <= 0) continue;
+      final opts = x['o'] is List ? [for (final o in x['o'] as List) if ('$o'.trim().isNotEmpty) '$o'] : <String>[];
+      final key = '$name|${opts.join(',')}';
+      if (!qty.containsKey(key)) {
+        order.add(key);
+        info[key] = (name: name, options: opts);
+      }
+      qty[key] = (qty[key] ?? 0) + q;
+    }
+  }
+  return [for (final k in order) (name: info[k]!.name, qty: qty[k]!, options: info[k]!.options)];
 }
 
 /// 114차 2: roomStatus.group {id, rooms} (서버가 포스 단체손님 묶음에서 씀)

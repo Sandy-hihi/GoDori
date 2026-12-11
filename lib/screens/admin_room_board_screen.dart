@@ -374,6 +374,14 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
                   if (e.posExtra > 0)
                     Text('패드 주문보다 ${_won(e.posExtra)} 많아요 — 직원이 포스에서 직접 넣은 메뉴',
                         style: const TextStyle(color: Colors.black54, fontSize: 13)),
+                  // 344차: 포스 계산서에 든 메뉴 이름(패드 주문 포함 — 포스 플러그인 0.5.0부터)
+                  if (e.posItems.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    for (final it in e.posItems)
+                      Text('• ${it.name}${it.options.isEmpty ? '' : '(${it.options.join(', ')})'} x ${it.qty}',
+                          style: const TextStyle(fontSize: 13)),
+                    const Text('포스 계산서 전체 메뉴예요 (패드 주문 포함)', style: TextStyle(color: Colors.black38, fontSize: 12)),
+                  ],
                 ],
                 title('진행 중 주문'),
                 if (e.orders.isEmpty)
