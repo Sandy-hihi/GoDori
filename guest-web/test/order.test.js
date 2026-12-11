@@ -149,8 +149,15 @@ async function boot(path, handlers) {
   const { render, h } = await import('preact');
   render(h(App, {}), w.document.getElementById('app'));
   const tick = (ms = 60) => new Promise((r) => setTimeout(r, ms));
-  const click = async (el) => { el.click(); await tick(); };
-  return { w, calls, tick, click, close: () => vite.close(), $: (s) => w.document.querySelector(s), $$: (s) => [...w.document.querySelectorAll(s)] };
+  const click = async (el) => { el.click(); await tick(150); };
+  // 느린 PC에서도 되게: 고정 시간 대신 조건이 될 때까지(최대 15초) 기다림
+  const until = async (fn, what = '') => {
+    for (let i = 0; i < 300; i++) { let v = false; try { v = fn(); } catch (_) { /* 아직 */ } if (v) return v; await tick(50); }
+    throw new Error(`기다리다 시간 초과: ${what || fn}`);
+  };
+  // 닫을 때 화면을 내려서 주문 상태 조회 타이머(5초 간격)가 남아 시험이 안 끝나는 일이 없게 함
+  const close = async () => { render(null, w.document.getElementById('app')); await tick(20); await vite.close(); };
+  return { w, calls, tick, click, until, close, $: (s) => w.document.querySelector(s), $$: (s) => [...w.document.querySelectorAll(s)] };
 }
 
 function server(extra = {}) {
@@ -173,7 +180,7 @@ test('화면: QR로 들어오면 입장 → 메뉴 → 담기 → 장바구니(�
   const sv = server();
   const s = await boot('/t/p6/7?k=KEY12345678', sv.handlers);
   try {
-    for (let i = 0; i < 6; i++) await s.tick();
+    await s.until(() => s.$('.menu') && /아메리카노/.test(s.$('.menu').textContent), '메뉴 표시');
     const paths = s.calls.map((c) => c.path);
     assert.ok(paths.includes('/api/guest/enter'));
     assert.deepEqual(s.calls.find((c) => c.path === '/api/guest/enter').body, { storeId: 'p6', table: 7, k: 'KEY12345678' });
@@ -186,29 +193,30 @@ test('화면: QR로 들어오면 입장 → 메뉴 → 담기 → 장바구니(�
 
     // 옵션 없는 메뉴는 + 로 바로 담기
     await s.click(s.$('.plus'));
-    assert.match(s.$('.cartbar').textContent, /1개 · 3,000원/);
+    await s.until(() => s.$('.cartbar') && /1개 · 3,000원/.test(s.$('.cartbar').textContent), '장바구니 바 1개');
     // 옵션 있는 메뉴(라떼) → 시트에서 필수 옵션 확인 후 담기
     const latte = s.$$('.mmain').find((b) => /라떼/.test(b.textContent));
     await s.click(latte);
-    assert.ok(s.$('.sheet'));
+    await s.until(() => s.$('.sheet'), '옵션 시트');
     assert.match(s.$('.sheet').textContent, /사이즈/);
     assert.match(s.$('.sheet').textContent, /필수/);
     assert.match(s.$('.sheet').textContent, /품절/); // XL 품절 옵션
     assert.ok(s.$$('.sheet input').find((i) => i.disabled)); // 품절 옵션은 못 고름
     await s.click(s.$('.sheet .btn.primary'));
-    assert.match(s.$('.cartbar').textContent, /2개 · 7,500원/);
+    await s.until(() => s.$('.cartbar') && /2개 · 7,500원/.test(s.$('.cartbar').textContent), '장바구니 바 2개');
 
     await s.click(s.$('.cartbar'));
+    await s.until(() => s.$('.tablebig'), '장바구니 시트');
     assert.match(s.$('.tablebig').textContent, /7번 테이블로 주문해요/);
     assert.match(s.$('.sheet').textContent, /결제는 나갈 때 계산대에서/);
     // 라떼 줄 빼기: 라떼 줄의 − 버튼
     await s.click(s.$$('.clines li')[1].querySelector('.stepper button'));
-    assert.equal(s.$$('.clines li').length, 1);
+    await s.until(() => s.$$('.clines li').length === 1, '라떼 줄 빠짐');
     s.$('textarea').value = '얼음 적게';
     s.$('textarea').dispatchEvent(new s.w.Event('input', { bubbles: true }));
     await s.tick();
     await s.click(s.$('.foot .btn.primary'));
-    for (let i = 0; i < 3; i++) await s.tick();
+    await s.until(() => s.$('.orders') && /직원이 확인하는 중이에요/.test(s.$('.orders').textContent), '내 주문 표시');
     assert.deepEqual(sv.state.placed[0], { lines: [{ menuId: 'm1', quantity: 1, options: [] }], notes: '얼음 적게' });
     assert.equal(s.calls.find((c) => c.path === '/api/guest/order').auth, 'Bearer g1.p6.sid1');
     assert.match(s.$('.tab.on').textContent, /내 주문/);
@@ -226,11 +234,12 @@ test('화면: 서버가 거절하면 안내 글자(언어별) — 품절이면 �
   sv.handlers['/api/guest/menu'] = async (b, init) => (fresh ? { ...MENU, items: MENU.items.map((i) => (i.id === 'm1' ? { ...i, soldOut: true } : i)) } : MENU);
   const s = await boot('/t/p6/7?k=KEY12345678', sv.handlers);
   try {
-    for (let i = 0; i < 6; i++) await s.tick();
+    await s.until(() => s.$('.plus'), '메뉴 표시');
     await s.click(s.$('.plus'));
+    await s.until(() => s.$('.cartbar'), '장바구니 바');
     await s.click(s.$('.cartbar'));
     await s.click(s.$('.foot .btn.primary'));
-    for (let i = 0; i < 4; i++) await s.tick();
+    await s.until(() => fresh && s.$('.banner.warn') && s.$('.mcard.out') && !s.$('.cartbar'), '품절 처리');
     assert.ok(fresh);
     assert.match(s.$('.banner.warn').textContent, /품절된 메뉴가 있어요|메뉴를 새로 불러왔어요|일부를 장바구니에서 뺐어요/);
     assert.ok(s.$('.mcard.out')); // 아메리카노도 품절로 바뀜
@@ -239,7 +248,7 @@ test('화면: 서버가 거절하면 안내 글자(언어별) — 품절이면 �
 
   const none = await boot('/t/p6/7', sv.handlers); // k 없음
   try {
-    for (let i = 0; i < 5; i++) await none.tick();
+    await none.until(() => none.$('.banner') && none.$$('.card').length === 1, '게임 목록');
     assert.ok(!none.calls.some((c) => c.path === '/api/guest/enter'));
     assert.match(none.$('.banner').textContent, /QR을 찍으면/);
     assert.equal(none.$$('.card').length, 1); // 게임 목록은 보임
@@ -247,7 +256,7 @@ test('화면: 서버가 거절하면 안내 글자(언어별) — 품절이면 �
 
   const bad = await boot('/t/p6/7?k=KEY12345678', { ...sv.handlers, '/api/guest/enter': async () => ({ error: 'ENTER_FAIL', status: 403, message: 'x' }) });
   try {
-    for (let i = 0; i < 5; i++) await bad.tick();
+    await bad.until(() => bad.$('.banner'), '오류 안내');
     assert.match(bad.$('.banner').textContent, /QR 주소가 올바르지 않거나/);
     assert.equal(bad.$$('.tab').length, 0);
   } finally { await bad.close(); }
@@ -257,21 +266,21 @@ test('화면: 저장된 세션이 있으면 다시 입장하지 않음 · 목록
   const sv = server();
   const s = await boot('/t/p6/7?k=KEY12345678', sv.handlers);
   try {
-    for (let i = 0; i < 5; i++) await s.tick();
+    await s.until(() => s.$('.menu'), '메뉴 표시');
     assert.ok(s.w.localStorage.getItem('godori.s.p6.7'));
     assert.equal(s.calls.filter((c) => c.path === '/api/guest/enter').length, 1);
   } finally { await s.close(); }
 
   const list = await boot('/s/p6', sv.handlers);
   try {
-    for (let i = 0; i < 4; i++) await list.tick();
+    await list.until(() => list.$$('.card').length === 1, '게임 목록');
     assert.ok(!list.calls.some((c) => c.path === '/api/guest/enter' || c.path === '/api/guest/menu'));
     assert.equal(list.$$('.tab').length, 0);
   } finally { await list.close(); }
 
   const off = await boot('/t/p6/7?k=KEY12345678', { ...sv.handlers, '/api/guest/meta': async () => ({ ok: true, enabled: true, order: false, name: 'x', v: 'v1', catalog: '/api/guest/catalog?s=p6&v=v1' }) });
   try {
-    for (let i = 0; i < 4; i++) await off.tick();
+    await off.until(() => off.$$('.card').length === 1, '게임 목록');
     assert.ok(!off.calls.some((c) => c.path === '/api/guest/enter'));
     assert.equal(off.$$('.card').length, 1);
   } finally { await off.close(); }
