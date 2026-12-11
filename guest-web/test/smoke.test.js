@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const CATALOG = {
   schema: 1, store: 'p6', name: '플랫폼6', builtAt: 1,
@@ -40,7 +42,7 @@ async function boot(path, metaOverride) {
     }
     return { ok: true, status: 200, json: async () => CATALOG };
   });
-  const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent', optimizeDeps: { noDiscovery: true } });
+  const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent', optimizeDeps: { noDiscovery: true }, cacheDir: join(tmpdir(), `godori-vite-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`) });
   const { App } = await vite.ssrLoadModule('/src/app.jsx');
   const { render, h } = await import('preact');
   render(h(App, {}), w.document.getElementById('app'));

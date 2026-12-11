@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   menuSections, initPicks, togglePick, picksValid, unitPrice, addToCart, setQty, cartCount, cartTotal, orderBody, reconcileCart,
   cartKey, sessionUsable, keyFromSearch, pollDelay, won, menuName, categoryName,
@@ -144,7 +146,7 @@ async function boot(path, handlers) {
     const r = await h(body, init);
     return { ok: !r.error, status: r.status || (r.error ? 400 : 200), json: async () => r };
   });
-  const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent', optimizeDeps: { noDiscovery: true } });
+  const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'silent', optimizeDeps: { noDiscovery: true }, cacheDir: join(tmpdir(), `godori-vite-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`) });
   const { App } = await vite.ssrLoadModule('/src/app.jsx');
   const { render, h } = await import('preact');
   render(h(App, {}), w.document.getElementById('app'));
@@ -223,6 +225,12 @@ test('화면: QR로 들어오면 입장 → 메뉴 → 담기 → 장바구니(�
     assert.match(s.$('.orders').textContent, /직원이 확인하는 중이에요/);
     assert.match(s.$('.orders').textContent, /아메리카노 x 1/);
     assert.equal(s.$('.cartbar'), null);
+  } catch (e) {
+    // 느린 PC·윈도우에서 실패하면 바로 원인이 보이게 화면 상태를 같이 찍음
+    console.error('[첫 화면 시험 실패]', e && e.stack ? e.stack : e);
+    console.error('[호출 기록]', JSON.stringify(s.calls.map((c) => c.path)));
+    console.error('[화면]', s.w.document.body.innerHTML.slice(0, 1500));
+    throw e;
   } finally { await s.close(); }
 });
 
