@@ -27,6 +27,10 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
   final _search = TextEditingController(); // 309차: 게임 이름·BGG 번호 검색
   final _moveStore = TextEditingController(text: 'platform6'); // 93차: 매장 영상 → 공용 옮기기
   bool _moving = false;
+  final _statusStore = TextEditingController(text: 'platform6'); // 349차: 매장별 영상 현황
+  bool _statusLoading = false;
+  String? _statusError;
+  Map<String, dynamic>? _status; // { storeId, total, counts, groups, hiddenSkipped }
   List<Map<String, dynamic>> _videos = [];
   int _page = 0; // 309차: 쪽 넘기기
   static const _pageSize = 10;
@@ -63,8 +67,162 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
     _bggId.dispose();
     _title.dispose();
     _moveStore.dispose();
+    _statusStore.dispose();
     _search.dispose();
     super.dispose();
+  }
+
+  // 349차: 매장별 영상 현황 — 누를 때만 그 매장 게임 문서를 한 번 읽음(게임 수만큼 읽기)
+  Future<void> _checkStatus() async {
+    final storeId = _statusStore.text.trim();
+    if (storeId.isEmpty) return;
+    setState(() {
+      _statusLoading = true;
+      _statusError = null;
+    });
+    try {
+      final r = await OpsService.sharedVideoStoreStatus(storeId);
+      if (!mounted) return;
+      setState(() => _status = r);
+    } catch (e) {
+      if (mounted) setState(() => _statusError = '$e');
+    } finally {
+      if (mounted) setState(() => _statusLoading = false);
+    }
+  }
+
+  List<Map<String, dynamic>> _statusGroup(String k) {
+    final g = (_status?['groups'] as Map?)?[k];
+    return [for (final x in (g as List? ?? const [])) Map<String, dynamic>.from(x as Map)];
+  }
+
+  // 349차: 추천 후보에 연결 (원래 영상 번호 = 후보, 연결할 번호 = 이 게임의 BGG 번호) — 추천만 하고 누를 때만 연결
+  Future<void> _linkSuggestion(Map<String, dynamic> game, Map<String, dynamic> sug) async {
+    final aliasId = '${game['bggId']}';
+    final primary = '${sug['bggId']}';
+    try {
+      await OpsService.addSharedVideoAlias(primary, aliasId);
+      if (!mounted) return;
+      setState(() {
+        final groups = Map<String, dynamic>.from(_status!['groups'] as Map);
+        final none = [for (final x in (groups['none'] as List)) Map<String, dynamic>.from(x as Map)];
+        // 같은 BGG 번호의 다른 게임도 같이 연결됨
+        final moved = none.where((x) => '${x['bggId']}' == aliasId).toList();
+        none.removeWhere((x) => '${x['bggId']}' == aliasId);
+        final alias = [for (final x in (groups['alias'] as List)) Map<String, dynamic>.from(x as Map)];
+        for (final m in moved) {
+          alias.add({'id': m['id'], 'title': m['title'], 'bggId': m['bggId'], 'primary': primary, 'primaryTitle': sug['title']});
+        }
+        groups['none'] = none;
+        groups['alias'] = alias;
+        final counts = Map<String, dynamic>.from(_status!['counts'] as Map);
+        counts['none'] = none.length;
+        counts['alias'] = alias.length;
+        _status = {..._status!, 'groups': groups, 'counts': counts};
+      });
+      _snack("'${game['title']}'(BGG #$aliasId)를 #$primary '${sug['title']}' 영상에 연결했어요. 풀려면 그 영상 줄의 [BGG 연결]에서 풀어 주세요.");
+      await _load();
+    } catch (e) {
+      _snack('연결하지 못했어요: $e', error: true);
+    }
+  }
+
+  /// 349차: 불러온 매장 게임 목록(매장별 영상 현황)에서 이름으로 찾기 — 'BGG 연결' 창용. 같은 BGG 번호는 한 번만, 최대 8개
+  List<Map<String, dynamic>> _findGames(String q, {required String exceptId}) {
+    final n = q.replaceAll(' ', '').toLowerCase();
+    if (n.isEmpty || _status == null) return const [];
+    final seen = <String>{};
+    final out = <Map<String, dynamic>>[];
+    for (final k in const ['none', 'alias', 'own', 'shared']) {
+      for (final g in _statusGroup(k)) {
+        final id = '${g['bggId']}';
+        if (id == exceptId || !'${g['title']}'.replaceAll(' ', '').toLowerCase().contains(n)) continue;
+        if (!seen.add(id)) continue;
+        out.add({...g, 'group': k});
+        if (out.length >= 8) return out;
+      }
+    }
+    return out;
+  }
+
+  // 영상 없는 게임 → 위 '공용 영상 올리기' 칸에 BGG 번호·이름을 넣어 줌
+  void _fillUpload(Map<String, dynamic> game) {
+    _bggId.text = '${game['bggId']}';
+    _title.text = '${game['title']}';
+    _snack('위 "공용 영상 올리기" 칸에 BGG #${game['bggId']}를 넣었어요. 1080p 올리기를 눌러 주세요.');
+  }
+
+  Widget _statusPanel() {
+    final st = _status;
+    final counts = (st?['counts'] as Map?) ?? const {};
+    int c(String k) => (counts[k] as num?)?.toInt() ?? 0;
+    return AdminPanel(
+      icon: Icons.fact_check_outlined,
+      title: '매장별 영상 현황',
+      margin: EdgeInsets.zero,
+      padding: const EdgeInsets.all(16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(spacing: 12, runSpacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          SizedBox(width: 180, child: TextField(controller: _statusStore, decoration: toolInput(label: '매장 아이디'), onSubmitted: (_) => _checkStatus())),
+          _statusLoading
+              ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+              : AdminToolGroup(children: [AdminToolButton(icon: Icons.fact_check_outlined, label: '확인하기', onPressed: _checkStatus)]),
+          const Text('누를 때만 그 매장 게임을 한 번 읽어요(게임 수만큼 읽기).', style: TextStyle(color: Colors.black54, fontSize: 13)),
+        ]),
+        if (_statusError != null) ...[
+          const SizedBox(height: 10),
+          ToolNotice(text: _statusError!, kind: ToolNoticeKind.danger),
+        ],
+        if (st != null) ...[
+          const SizedBox(height: 12),
+          Text(
+              '${st['storeId']} · 손님에게 보이는 게임 ${st['total']}개 — 공용 ${c('shared')} · 연결 ${c('alias')} · 매장 영상 ${c('own')} · 영상 없음 ${c('none')} · BGG 번호 없음 ${c('noBgg')}'
+              '${(st['hiddenSkipped'] as num?) != null && (st['hiddenSkipped'] as num) > 0 ? ' (숨김 게임 ${st['hiddenSkipped']}개 제외)' : ''}',
+              style: const TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          _statusSection('none', '❌ 영상 없음', initiallyOpen: true),
+          _statusSection('alias', '🔗 연결된 번호로 재생'),
+          _statusSection('shared', '✅ 공용 영상으로 재생'),
+          _statusSection('own', '🏪 매장이 직접 올린 영상'),
+          _statusSection('noBgg', '⚠ BGG 번호 없음 (영상을 붙일 수 없어요)'),
+        ],
+      ]),
+    );
+  }
+
+  Widget _statusSection(String key, String label, {bool initiallyOpen = false}) {
+    final items = _statusGroup(key);
+    if (items.isEmpty) return const SizedBox.shrink();
+    return ExpansionTile(
+      key: PageStorageKey('status-$key-${_status?['storeId']}'),
+      initiallyExpanded: initiallyOpen,
+      tilePadding: EdgeInsets.zero,
+      title: Text('$label (${items.length})', style: const TextStyle(fontWeight: FontWeight.w700)),
+      children: [
+        for (final g in items)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text('${g['title']}${g['bggId'] != null ? '  ·  BGG #${g['bggId']}' : ''}'),
+            subtitle: key == 'alias'
+                ? Text("→ #${g['primary']} ${g['primaryTitle'] ?? ''} 영상 사용")
+                : key == 'none' && (g['suggestions'] as List? ?? const []).isEmpty
+                    ? const Text('이름이 비슷한 공용 영상이 없어요.')
+                    : null,
+            trailing: key == 'none'
+                ? ConstrainedBox(constraints: const BoxConstraints(maxWidth: 600), child: Wrap(spacing: 8, runSpacing: 4, alignment: WrapAlignment.end, children: [
+                    for (final s in (g['suggestions'] as List? ?? const []))
+                      AdminToolButton(
+                        icon: Icons.add_link,
+                        label: "추천: #${(s as Map)['bggId']} ${s['title']}에 연결",
+                        onPressed: _busyKey != null ? null : () => _linkSuggestion(g, Map<String, dynamic>.from(s)),
+                      ),
+                    AdminToolButton(icon: Icons.upload, label: '올리기 칸에 넣기', onPressed: () => _fillUpload(g)),
+                  ]))
+                : null,
+          ),
+      ],
+    );
   }
 
   // 93차: 매장이 올린 영상을 공용으로 옮기기 — 미리 보기 → 확인 → 옮기기 (파일은 R2에 그대로, 기록만 옮김)
@@ -284,7 +442,7 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
 
         Future<void> add() => run(() async {
               final id = input.text.trim();
-              if (!RegExp(r'^\d{1,9}$').hasMatch(id)) throw '연결할 BGG 번호(숫자)를 넣어 주세요.';
+              if (!RegExp(r'^\d{1,9}$').hasMatch(id)) throw '번호(숫자)를 넣거나, 게임 이름을 치고 아래 목록에서 골라 주세요.';
               if (id == bggId || aliases.contains(id)) throw '이미 연결돼 있어요.';
               await OpsService.addSharedVideoAlias(bggId, id);
               aliases
@@ -325,7 +483,8 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
                 child: TextField(
                   controller: input,
                   keyboardType: TextInputType.number,
-                  decoration: toolInput(label: '연결할 BGG 번호', hint: '예: 2019판 번호'),
+                  decoration: toolInput(label: 'BGG 번호 또는 게임 이름', hint: '예: 버건디'),
+                  onChanged: (_) => setD(() => err = null),
                   onSubmitted: busy ? null : (_) => add(),
                 ),
               ),
@@ -334,6 +493,65 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
                   ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
                   : AdminToolGroup(children: [AdminToolButton(icon: Icons.add_link, label: '연결', onPressed: add)]),
             ]),
+            // 349차: 게임 이름으로 찾기 — 매장 게임 목록(매장별 영상 현황과 같은 목록)에서
+            if (_status == null) ...[
+              const SizedBox(height: 10),
+              Row(children: [
+                const Expanded(child: Text('게임 이름으로 찾으려면 매장 게임 목록을 한 번 불러와야 해요.', style: TextStyle(color: Colors.black54, fontSize: 13))),
+                AdminToolGroup(children: [
+                  AdminToolButton(
+                    icon: Icons.download_outlined,
+                    label: '${_statusStore.text.trim()} 게임 불러오기',
+                    onPressed: busy || _statusLoading
+                        ? null
+                        : () async {
+                            setD(() => busy = true);
+                            await _checkStatus();
+                            if (ctx.mounted) setD(() => busy = false);
+                          },
+                  ),
+                ]),
+              ]),
+            ] else if (input.text.trim().isNotEmpty && !RegExp(r'^\d+$').hasMatch(input.text.trim())) ...[
+              const SizedBox(height: 10),
+              Builder(builder: (_) {
+                final found = _findGames(input.text, exceptId: bggId);
+                if (found.isEmpty) return const Text('이름이 맞는 게임이 없어요. (BGG 번호가 없는 게임은 안 나와요)', style: TextStyle(color: Colors.black54));
+                String note(String g) => switch (g) {
+                      'none' => '영상 없음',
+                      'alias' => '다른 영상에 연결됨 — 연결하면 이 영상으로 옮겨져요',
+                      'own' => '매장이 올린 영상이 있음',
+                      _ => '따로 올린 공용 영상이 있어 연결할 수 없어요',
+                    };
+                return Column(children: [
+                  for (final g in found)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text("${g['title']}  ·  BGG #${g['bggId']}"),
+                      subtitle: Text(note('${g['group']}')),
+                      enabled: g['group'] != 'shared' && !aliases.contains('${g['bggId']}'),
+                      onTap: g['group'] == 'shared' || aliases.contains('${g['bggId']}')
+                          ? null
+                          : () => setD(() {
+                                input.text = '${g['bggId']}';
+                                err = null;
+                              }),
+                      trailing: aliases.contains('${g['bggId']}') ? const Text('연결됨') : null,
+                    ),
+                ]);
+              }),
+            ] else if (RegExp(r'^\d+$').hasMatch(input.text.trim()) && _status != null) ...[
+              Builder(builder: (_) {
+                final id = input.text.trim();
+                final m = [for (final k in const ['none', 'alias', 'own', 'shared']) ..._statusGroup(k)].where((g) => '${g['bggId']}' == id).firstOrNull;
+                return Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(m == null ? '이 번호의 게임이 ${_status!['storeId']} 매장에는 없어요. (번호가 맞으면 그대로 연결해도 돼요)' : "선택한 게임: ${m['title']}",
+                      style: const TextStyle(color: Colors.black54, fontSize: 13)),
+                );
+              }),
+            ],
             if (err != null) ...[
               const SizedBox(height: 10),
               ToolNotice(text: err!, kind: ToolNoticeKind.danger),
@@ -482,6 +700,8 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
               ],
             ),
         ),
+        const SizedBox(height: 12),
+        _statusPanel(),
         const SizedBox(height: 16),
         if (!_loading && _error == null && _videos.isNotEmpty) ...[
           Align(

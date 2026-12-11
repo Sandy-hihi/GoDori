@@ -748,6 +748,7 @@ function createHandler({
       'POST /api/ops/shared-video/subtitles': 'sharedSubtitles', // 186차: 외국어 자막 { bggId, subs: { en, zh, ja } }
       'POST /api/ops/shared-video/alias': 'sharedAlias', // 348차: BGG 연결 { bggId: 원래 번호, aliasId }
       'POST /api/ops/shared-video/alias-remove': 'sharedAliasRemove', // 348차: 연결 풀기 { aliasId }
+      'POST /api/ops/shared-video/store-status': 'sharedStoreStatus', // 349차: 매장별 영상 현황 { storeId }
     };
     const sharedFn = sharedRoutes[`${req.method} ${path}`];
     if (sharedFn) {

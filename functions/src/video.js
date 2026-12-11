@@ -23,6 +23,8 @@
 //   기록: shared/ruleVideos.videos[연결한 번호] = { ...원래 영상 기록 사본, aliasOf: 원래 번호 } — 서버가 원래 영상이 바뀔 때마다 사본을 다시 만듦
 //   (패드·손님 폰은 번호로 찾기만 하므로 앱 고침 없이 그대로 동작, 파일은 R2에 한 벌, 읽기·쓰기 횟수도 그대로)
 //   연결된 번호는 직접 올리기·목차·자막·지우기를 막음(원래 번호에서 함). 원래 영상을 다 지우면 연결도 같이 사라짐
+// 349차 매장별 영상 현황: POST /api/ops/shared-video/store-status { storeId } (운영자 [확인하기]를 누를 때만 그 매장 게임을 한 번 읽음)
+//   → { counts, groups: { shared, alias, own, none, noBgg }, hiddenSkipped } · none(영상 없음)에는 이름이 비슷한 공용 영상 suggestions(추천만, 연결은 운영자가 직접)
 //
 // 146차 매장 인트로 영상: 운영자가 매장마다 3~10초짜리 짧은 영상을 하나 올리면, 그 매장 패드에서 룰 영상 앞에 먼저 나옴
 //   파일 키 rule-videos/_intro/<매장>/<시각>_intro.mp4   기록 Firestore _ops/introVideos { videos: { <매장>: info } } (서버만)
@@ -162,6 +164,33 @@ function cleanVtt(v, durationSec, lang) {
   }
   if (!t.endsWith('\n')) t += '\n';
   return { text: t, cues };
+}
+
+// 349차: 게임 이름 비교용 — 판·연도·괄호·기호를 떼고 소문자로 ('버건디의 성 (2019)' ≈ '버건디의 성 2판')
+function normTitle(t) {
+  return String(t == null ? '' : t)
+    .toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+    .replace(/(개정판|리메이크|리마스터|한국어판|한글판|영문판|디럭스|에디션|edition|deluxe|\d+\s*판|\d+(th|nd|rd|st)\b|(19|20)\d\d)/g, ' ')
+    .replace(/[^0-9a-z가-힣]/g, '');
+}
+
+// 349차: 영상 없는 게임 하나에 이름이 비슷한 공용 영상(원래 번호만) 후보 — 같거나, 짧은 쪽(4자 이상)이 긴 쪽에 들어 있으면 후보
+function suggestFor(names, primaries) {
+  const mine = names.map(normTitle).filter((n) => n.length >= 2);
+  const out = [];
+  for (const p of primaries) {
+    const t = normTitle(p.title);
+    if (t.length < 2) continue;
+    let score = 0;
+    for (const n of mine) {
+      if (n === t) score = Math.max(score, 2);
+      else if (Math.min(n.length, t.length) >= 4 && (n.includes(t) || t.includes(n))) score = Math.max(score, 1);
+    }
+    if (score) out.push({ bggId: p.bggId, title: p.title, score });
+  }
+  out.sort((a, b) => b.score - a.score || a.title.localeCompare(b.title));
+  return out.slice(0, 3).map(({ bggId, title }) => ({ bggId, title }));
 }
 
 const num = (v, max) => {
@@ -813,9 +842,56 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
     return { ok: true, aliasId };
   }
 
+  // 349차 매장별 영상 현황 (운영자) { storeId } — 매장 게임을 분류: 공용 영상 / 연결된 번호 / 매장 영상 / 영상 없음 / BGG 번호 없음
+  async function sharedStoreStatus(body) {
+    needShared();
+    if (!games.listAll) throw httpError(503, 'NO_LIST', '게임 목록 기능이 연결되지 않았어요.');
+    const storeId = needStore(String(body.storeId == null ? '' : body.storeId).trim());
+    const map = (await shared.list()) || {};
+    const hasVideo = (e) => !!(e && (e.q1080 || e.q720));
+    const primaries = Object.entries(map)
+      .filter(([, e]) => hasVideo(e) && !e.aliasOf)
+      .map(([bggId, e]) => ({ bggId, title: String(e.title || '') }));
+    const list = await games.listAll(storeId); // [{ id, title, bggName, geekId, isAvailable, ruleVideo, ruleVideoUrl }]
+    const groups = { shared: [], alias: [], own: [], none: [], noBgg: [] };
+    let hiddenSkipped = 0;
+    for (const g of list) {
+      if (g && g.isAvailable === false) {
+        hiddenSkipped++;
+        continue;
+      }
+      const bggId = bggIdOf(g);
+      const item = { id: g.id, title: String(g.title || ''), bggId };
+      const rv = g.ruleVideo || {};
+      const own = QUALITIES.some((q) => rv[`q${q}`] && rv[`q${q}`].key) || String(g.ruleVideoUrl || '').startsWith('http');
+      if (own) {
+        groups.own.push(item);
+        continue;
+      }
+      if (!bggId) {
+        groups.noBgg.push(item);
+        continue;
+      }
+      const e = map[bggId];
+      if (hasVideo(e)) {
+        if (e.aliasOf) {
+          const m = map[e.aliasOf];
+          groups.alias.push({ ...item, primary: e.aliasOf, primaryTitle: String((m && m.title) || '') });
+        } else {
+          groups.shared.push(item);
+        }
+        continue;
+      }
+      groups.none.push({ ...item, suggestions: suggestFor([g.title, g.bggName, g.titleEn], primaries) });
+    }
+    for (const k of Object.keys(groups)) groups[k].sort((a, b) => a.title.localeCompare(b.title));
+    const counts = Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length]));
+    return { storeId, total: list.length - hiddenSkipped, counts, groups, hiddenSkipped };
+  }
+
   return { uploadUrl, confirm, remove, playUrl, sharedUploadUrl, sharedConfirm, sharedRemove, sharedList, moveStoreToShared,
     introUploadUrl, introConfirm, introRemove, introList, setChapters, sharedChapters, setSubtitles, sharedSubtitles,
-    sharedAlias, sharedAliasRemove };
+    sharedAlias, sharedAliasRemove, sharedStoreStatus };
 }
 
 // 메모리 인트로 기록 (테스트·로컬 개발용) — Firestore 쪽은 index.js createIntroVideos
@@ -882,4 +958,4 @@ function createMemorySharedVideos() {
   };
 }
 
-module.exports = { createVideoApi, syncAliasCopies, cleanChapters, cleanVtt, SUB_LANGS, MAX_CHAPTERS, createMemorySharedVideos, createMemoryIntroVideos, INTRO_PREFIX, INTRO_MAX_BYTES, MAX_BYTES, PLAY_EXPIRES, UPLOAD_EXPIRES, SHARED_PREFIX };
+module.exports = { createVideoApi, syncAliasCopies, normTitle, suggestFor, cleanChapters, cleanVtt, SUB_LANGS, MAX_CHAPTERS, createMemorySharedVideos, createMemoryIntroVideos, INTRO_PREFIX, INTRO_MAX_BYTES, MAX_BYTES, PLAY_EXPIRES, UPLOAD_EXPIRES, SHARED_PREFIX };

@@ -775,3 +775,35 @@ test('348차 BGG 연결: 같은 영상을 다른 판 BGG 번호가 같이 씀 �
   assert.equal(ctx.shared.map.has('2011'), false);
   assert.equal((await playOf('g2')).status, 404);
 });
+
+test('349차 매장별 영상 현황: 게임을 공용·연결·매장·없음·BGG 번호 없음으로 나누고, 영상 없는 게임엔 이름이 비슷한 공용 영상을 추천', async () => {
+  const { normTitle } = require('../src/video');
+  assert.equal(normTitle('버건디의 성 (2019)'), normTitle('버건디의 성 2판'));
+  assert.equal(normTitle('Castles of Burgundy: Deluxe Edition'), normTitle('castles of burgundy'));
+  const ctx = setupShared();
+  const rows = [
+    ['a', { title: '버건디의 성', geekId: '84876' }], // 공용 영상 있음
+    ['b', { title: '버건디의 성 2판', geekId: '2019' }], // 영상 없음 → 추천
+    ['c', { title: '카탄', geekId: '13' }], // 연결 번호
+    ['d', { title: '스플렌더', geekId: '148228', ruleVideo: { q1080: { key: 'rule-videos/platform6/d/x.mp4' } } }], // 매장 영상
+    ['e', { title: '이름없는게임' }], // BGG 번호 없음
+    ['f', { title: '숨김 게임', geekId: '1', isAvailable: false }],
+    ['g', { title: '완전 다른 게임', geekId: '777' }], // 영상 없음 · 추천 없음
+  ];
+  ctx.games.listAll = async () => rows.map(([id, d]) => ({ id, ...d }));
+  await sharedUpload(ctx, '84876', '1080', 2000, '버건디의 성');
+  await sharedUpload(ctx, '13', '1080', 2000, '카탄 원본');
+  assert.equal((await ctx.h(req('POST', '/api/ops/shared-video/alias', { token: 'ops-token', body: { bggId: '13', aliasId: '9999' } }))).status, 200);
+  rows[2][1].geekId = '9999';
+  const call = (body, token = 'ops-token') => ctx.h(req('POST', '/api/ops/shared-video/store-status', { token, body }));
+  assert.equal((await call({ storeId: 'platform6' }, 'admin-token')).status, 403);
+  const r = await call({ storeId: 'platform6' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.counts, { shared: 1, alias: 1, own: 1, none: 2, noBgg: 1 });
+  assert.equal(r.body.hiddenSkipped, 1);
+  assert.equal(r.body.total, 6);
+  assert.equal(r.body.groups.alias[0].primary, '13');
+  const b = r.body.groups.none.find((x) => x.id === 'b');
+  assert.deepEqual(b.suggestions, [{ bggId: '84876', title: '버건디의 성' }]);
+  assert.deepEqual(r.body.groups.none.find((x) => x.id === 'g').suggestions, []);
+});

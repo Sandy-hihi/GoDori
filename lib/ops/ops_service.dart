@@ -299,6 +299,10 @@ class OpsService {
   static Future<void> addSharedVideoAlias(String bggId, String aliasId) =>
       _call('POST', '/api/ops/shared-video/alias', body: {'bggId': bggId, 'aliasId': aliasId});
 
+  /// 349차: 매장 게임을 공용 영상 기준으로 분류 + 영상 없는 게임의 연결 후보 (누를 때만 그 매장 게임을 한 번 읽음)
+  static Future<Map<String, dynamic>> sharedVideoStoreStatus(String storeId) =>
+      _call('POST', '/api/ops/shared-video/store-status', body: {'storeId': storeId});
+
   static Future<void> removeSharedVideoAlias(String aliasId) =>
       _call('POST', '/api/ops/shared-video/alias-remove', body: {'aliasId': aliasId});
 }

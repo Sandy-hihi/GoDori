@@ -367,6 +367,15 @@ function createGameStore(db) {
         .map((d) => ({ id: d.id, ...d.data() }))
         .filter((g) => g.ruleVideo && (g.ruleVideo.q1080 || g.ruleVideo.q720));
     },
+    // 349차: 매장 게임 전체 (운영자 '매장별 영상 현황' [확인하기]를 누를 때만 — 게임 수만큼 읽기)
+    async listAll(storeId) {
+      const snap = await db.collection('stores').doc(storeId).collection('games').get();
+      return snap.docs.map((d) => {
+        const g = d.data();
+        return { id: d.id, title: g.title, bggName: g.bggName, titleEn: g.titleEn, geekId: g.geekId, isAvailable: g.isAvailable,
+          ruleVideo: g.ruleVideo && (g.ruleVideo.q1080 || g.ruleVideo.q720) ? g.ruleVideo : null, ruleVideoUrl: g.ruleVideoUrl };
+      });
+    },
     async setRuleVideo(storeId, gameId, field, info) {
       // 패드 게임 목록에 바로 반영하려면 관리자 웹의 '손님 앱 새로고침' (영상마다 자동으로 하면 패드 읽기 비용이 커짐)
       await game(storeId, gameId).update(new FieldPath('ruleVideo', field), info == null ? FieldValue.delete() : info);
