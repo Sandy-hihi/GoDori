@@ -176,7 +176,14 @@ const num = (v, max) => {
  *          { get(storeId) -> info|null, set(storeId, info|null), list() -> { <storeId>: info } }
  * translator: 157차 목차 제목 번역 async (texts[], target) => texts[] (translate.js createGoogleTranslator, 없으면 번역 안 함)
  */
-function createVideoApi({ storage, games, shared = null, intros = null, stats = null, translator = null, now = () => Date.now() }) {
+// 337차: 손님 폰에 자막 글자를 직접 보내려고 R2 임시 주소에서 받아 옴 (폰이 R2에서 직접 받으면 CORS 설정이 필요해서)
+async function defaultFetchText(url) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(5000) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.text();
+}
+
+function createVideoApi({ storage, games, shared = null, intros = null, stats = null, translator = null, now = () => Date.now(), fetchText = defaultFetchText }) {
   function needStorage() {
     if (!storage) throw httpError(503, 'R2_NOT_CONNECTED', '영상 저장소(Cloudflare R2)가 아직 연결되지 않았어요.');
   }
@@ -348,7 +355,21 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
     if (ch.length) out.chapters = ch;
     // 186차: 외국어 자막 주소 (영상 기록에 같이 있어서 따로 안 읽음)
     const su = subUrls(rv.subs);
-    if (su) out.subtitles = su;
+    if (su && opts.guest) {
+      // 337차 손님 폰: 자막 글자를 같이 줌(폰이 R2에서 따로 받지 않아도 되게 — R2 CORS 설정 불필요). 하나가 실패해도 나머지는 줌
+      const texts = {};
+      await Promise.all(Object.entries(su).map(async ([l, url]) => {
+        try {
+          const t = String(await fetchText(url));
+          if (t.startsWith('WEBVTT') && Buffer.byteLength(t, 'utf8') <= SUB_MAX_BYTES) texts[l] = t;
+        } catch (e) {
+          console.warn('[영상] 자막 받기 실패', gameId, l, e && e.message);
+        }
+      }));
+      if (Object.keys(texts).length) out.subtitleText = texts;
+    } else if (su) {
+      out.subtitles = su;
+    }
     // 146차: 매장 인트로 영상 (있으면 패드가 룰 영상 앞에 틂). 기록을 못 읽어도 룰 영상은 그대로
     let introBytes = 0;
     if (intros && !opts.guest) {
@@ -392,7 +413,7 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
   }
 
   // 제목 번역 붙이기 — 예전 목차에 같은 제목의 번역이 있으면 그대로 씀(번역 글자 수 아낌)
-  async function withTranslations(list, old) {
+  async function withTranslations(list, old, storeId = undefined) { // 338차: storeId — 매장이 올린 영상의 목차 번역만 크레딧에 셈(공용 영상은 운영자 몫)
     const prev = new Map(chaptersOut(old).filter((c) => c.tr).map((c) => [c.title, c.tr]));
     const need = [...new Set(list.map((c) => c.title).filter((t) => !prev.has(t)))];
     const got = new Map();
@@ -403,7 +424,7 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
       } else {
         try {
           for (const [code, target] of CHAPTER_LANGS) {
-            const res = await translator(need, target);
+            const res = await translator(need, target, { store: storeId });
             need.forEach((t, i) => {
               const m = got.get(t) || {};
               const v = String((res && res[i]) || '').trim().slice(0, 100);
@@ -438,7 +459,7 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
     if (!rv.q1080 && !rv.q720) {
       throw httpError(404, 'NO_VIDEO', '이 게임에 매장이 올린 룰 영상이 없어요. 영상을 먼저 올려 주세요.');
     }
-    const { chapters, translated } = await withTranslations(cleanChapters(body.chapters, durationOf(rv)), rv.chapters);
+    const { chapters, translated } = await withTranslations(cleanChapters(body.chapters, durationOf(rv)), rv.chapters, storeId);
     await games.setRuleVideo(storeId, gameId, 'chapters', chapters.length ? chapters : null);
     await games.setRuleVideo(storeId, gameId, 'chaptersAt', chapters.length ? new Date(now()) : null); // 166차
     return { chapters, translated };

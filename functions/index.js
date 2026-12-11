@@ -120,6 +120,12 @@ function getHandle() {
     httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
   });
   const storesData = createFirestoreStores(db);
+  // 338차: AI 크레딧 계량 — Claude·번역 호출을 한 곳에서 세고, 매장별 스위치(features.aiGameInfo·aiTranslate)·월 한도로 막음 (src/credits.js)
+  const { createCreditMeter, createFirestoreCredits, meterTranslator } = require('./src/credits');
+  const creditMeter = createCreditMeter({
+    data: createFirestoreCredits(db),
+    getFeatures: async (s) => ((await storesData.getAccount(s)) || {}).features || null,
+  });
   // 239·292차: 재고 지금 수량·부족 신고 + 패드 주문 자동 차감(주문 라우트도 같이 씀)
   const stockLiveRoutes = createStockLiveRoutes({
     data: createFirestoreStockLive(db),
@@ -135,16 +141,20 @@ function getHandle() {
     relay: url && secret ? { resolve: async () => ({ url, secret, transport: 'appsscript' }) } : undefined,
   });
   const googleTranslator = () => (TRANSLATE_ENABLED
-    ? createGoogleTranslator({
-        getAccessToken: async () => {
-          const { applicationDefault } = require('firebase-admin/app');
-          return (await applicationDefault().getAccessToken()).access_token;
-        },
+    ? meterTranslator({ // 338차: 구글 번역도 글자 수로 크레딧에 셈
+        meter: creditMeter,
+        feature: 'aiTranslate',
+        translate: createGoogleTranslator({
+          getAccessToken: async () => {
+            const { applicationDefault } = require('firebase-admin/app');
+            return (await applicationDefault().getAccessToken()).access_token;
+          },
+        }),
       })
     : null);
   // 162차: Claude 번역(실패하면 구글). 키가 없으면 구글만
   const { createClaudeTranslator } = require('./src/translate');
-  const trLlm = CLAUDE_TRANSLATE ? makeLlm({ model: TRANSLATE_MODEL, maxTokens: 4000, timeoutMs: 45000 }) : null;
+  const trLlm = CLAUDE_TRANSLATE ? makeLlm({ model: TRANSLATE_MODEL, maxTokens: 4000, timeoutMs: 45000, meter: creditMeter, feature: 'aiTranslate' }) : null;
   const bestTranslator = () => (trLlm ? createClaudeTranslator({ llm: trLlm, fallback: googleTranslator() }) : googleTranslator());
 
   // 167차: 정액권 앱 연동(p6sync)도 같이 쓰려고 밖으로 꺼냄
@@ -223,7 +233,7 @@ function getHandle() {
     gameInfo: createGameInfoRoutes({
       data: createFirestoreGameInfoData(db),
       bgg: bggClient,
-      llm: SUMMARY_AI_ENABLED ? makeLlm({ model: GAME_INFO_MODEL, maxTokens: 3000, timeoutMs: 50000 }) : null,
+      llm: SUMMARY_AI_ENABLED ? makeLlm({ model: GAME_INFO_MODEL, maxTokens: 3000, timeoutMs: 50000, meter: creditMeter, feature: 'aiGameInfo' }) : null,
       translator: bestTranslator(),
       httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
     }),
@@ -336,6 +346,7 @@ function getHandle() {
     createToken: (uid, claims) => getAdminAuth().createCustomToken(uid, claims),
     attempts: createFirestoreAttempts(db),
     video: videoApi, // 336차: 위에서 만든 것을 손님 폰 주문(guestOrderApi)도 같이 씀
+    credits: creditMeter, // 338차: 운영자 페이지 AI 크레딧(월 한도·사용량)
   });
   return handle;
 }
@@ -524,16 +535,20 @@ exports.api = onRequest(
 // ── AI 게임 추천 ──
 
 // 162차: opts { model, maxTokens, timeoutMs } — 게임 설명(Opus)·번역(Sonnet)은 모델·길이를 따로
+// 338차: opts.meter·opts.feature가 있으면 호출 직전 스위치·월 한도를 확인하고 직후 토큰을 크레딧으로 셈 (호출에 store를 넘긴 경우만 — src/credits.js meterLlm)
 function makeLlm(opts = {}) {
   const { callClaude, DEFAULT_MODEL } = require('./src/ai');
   const apiKey = (ANTHROPIC_API_KEY.value() || '').trim();
   if (!apiKey) return null; // 키가 없으면 규칙 추천만
   const model = (opts.model || process.env.AI_MODEL || DEFAULT_MODEL).trim();
-  return ({ system, user }) => callClaude({
-    apiKey, model, system, user,
+  const call = ({ system, user, onUsage }) => callClaude({
+    apiKey, model, system, user, onUsage,
     ...(opts.maxTokens ? { maxTokens: opts.maxTokens } : {}),
     ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
   });
+  if (!opts.meter) return ({ system, user }) => call({ system, user });
+  const { meterLlm } = require('./src/credits');
+  return meterLlm({ meter: opts.meter, feature: opts.feature, model, call });
 }
 
 async function loadAvailableGames() {

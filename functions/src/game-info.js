@@ -113,6 +113,7 @@ function translateNeed(game) {
 
 // 163차: AI 실패 이유를 관리자 웹에 짧게 (모두 실패했을 때 원인을 바로 알게)
 function aiReason(e) {
+  if (e && e.creditBlock) return String(e.message); // 338차: 스위치 꺼짐·월 크레딧 끝 (credits.js)
   const st = e && e.status;
   if (st === 401 || st === 403) return 'AI 키가 틀렸거나 권한이 없어요 (ANTHROPIC_API_KEY 다시 등록)';
   if (st === 404) return 'AI 모델 이름을 못 찾았어요';
@@ -124,7 +125,7 @@ function aiReason(e) {
   return `AI 오류: ${String((e && e.message) || e).slice(0, 80)}`;
 }
 // 215차: 크레딧이 없거나 키가 막힘 — 다시 불러도 계속 실패하므로 그 자리에서 AI를 멈춤 (result.aiBlocked)
-const aiBlocked = (e) => !!e && (e.status === 401 || e.status === 403 || (e.status === 400 && /credit|billing/i.test(String(e.message))));
+const aiBlocked = (e) => !!e && (e.creditBlock === true || e.status === 401 || e.status === 403 || (e.status === 400 && /credit|billing/i.test(String(e.message))));
 const retryable = (e) => e && (e.status === 429 || e.status === 529 || (e.status >= 500 && e.status < 600));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -251,7 +252,7 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
           weight: x.g.weight ?? d.weight ?? null,
           alternateNames: altNames,
         };
-        const ask = () => llm({ system: SUMMARY_SYSTEM, user: `게임 정보: ${JSON.stringify(info)}\n\nBGG 설명:\n${desc.slice(0, 3500)}` });
+        const ask = () => llm({ system: SUMMARY_SYSTEM, user: `게임 정보: ${JSON.stringify(info)}\n\nBGG 설명:\n${desc.slice(0, 3500)}`, store: storeId }); // 338차: store — 크레딧 계량
         let text;
         // 163차: 요청 한도(429)·서버 바쁨(5xx·529)은 조금 기다렸다 다시 (최대 2번)
         for (let a = 0; ; a++) {
@@ -313,7 +314,7 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
         for (const t of toTr) for (const f of FIELDS) if (t.ko[f]) slots.push({ t, f, text: t.ko[f] });
         const texts = slots.map((s2) => s2.text);
         await Promise.all(LANGS.map(async ([code, target]) => {
-          const out = texts.length ? await translator(texts, target) : [];
+          const out = texts.length ? await translator(texts, target, { store: storeId }) : [];
           chars += texts.reduce((n, t) => n + t.length, 0);
           slots.forEach((s2, i) => { s2.t.x.patch[`translations.${code}.${s2.f}`] = str(out[i]) || null; });
           for (const t of toTr) for (const f of FIELDS) if (!t.ko[f]) t.x.patch[`translations.${code}.${f}`] = null;

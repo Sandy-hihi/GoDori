@@ -125,6 +125,18 @@ class OpsService {
     return Map<String, dynamic>.from((r['features'] as Map?) ?? const {});
   }
 
+  /// 338차: AI 크레딧 — 한 매장의 이번 달 사용량·월 한도·기능 스위치 (서버 /api/ops/credits?storeId=)
+  static Future<Map<String, dynamic>> credits(String storeId) async {
+    final r = await _call('GET', '/api/ops/credits', query: {'storeId': storeId});
+    final list = (r['stores'] as List? ?? const []);
+    if (list.isEmpty) throw OpsException('이 매장의 크레딧 정보를 못 찾았어요. (서버 배포 확인)');
+    return Map<String, dynamic>.from(list.first as Map);
+  }
+
+  /// 338차: 매장별 AI 월 한도(크레딧) — null이면 무제한
+  static Future<void> setCreditLimit(String storeId, int? monthlyLimit) =>
+      _call('POST', '/api/ops/store-credits', body: {'storeId': storeId, 'monthlyLimit': monthlyLimit});
+
   // ── 토스 POS 연결 (64차) ──
   static Future<Map<String, dynamic>> tossOverview() => _call('GET', '/api/ops/toss/overview');
 

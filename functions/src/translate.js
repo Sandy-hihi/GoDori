@@ -303,20 +303,21 @@ function parseArray(text, n) {
 }
 
 function createClaudeTranslator({ llm, fallback = null, chunk = 40 }) {
-  return async (texts, target) => {
+  return async (texts, target, ctx = {}) => { // 338차: ctx { store } — 크레딧 계량·한도(credits.js)에 매장을 알림
     const lang = LANG_NAMES[target] || target;
     const parts = [];
     for (let i = 0; i < texts.length; i += chunk) parts.push(texts.slice(i, i + chunk));
     const outs = await Promise.all(parts.map(async (part) => {
       try {
-        const text = await llm({ system: CLAUDE_TR_SYSTEM(lang), user: JSON.stringify(part) });
+        const text = await llm({ system: CLAUDE_TR_SYSTEM(lang), user: JSON.stringify(part), store: ctx && ctx.store });
         const arr = parseArray(text, part.length);
         if (arr && arr.every((x, i) => x.trim() || !part[i].trim())) return arr;
         throw new Error('Claude 번역 결과 모양이 이상해요');
       } catch (e) {
+        if (e && e.creditBlock) throw e; // 338차: 스위치 꺼짐·한도 끝 — 구글로 돌려 몰래 쓰지 않음
         if (!fallback) throw e;
         console.warn('[번역] Claude 실패 → 구글', e && e.message);
-        return fallback(part, target);
+        return fallback(part, target, ctx);
       }
     }));
     return outs.flat();
@@ -326,7 +327,7 @@ function createClaudeTranslator({ llm, fallback = null, chunk = 40 }) {
 // translator: async (texts[], target) => texts[] (없으면 503)
 function createTranslateRoutes({ data, translator = null, httpError, engine = '' }) {
   // 120차: 고정 번역(고침표·GLOSSARY)이 있는 언어는 구글에 안 보냄 → { cache, chars }
-  async function translateAll(texts, fx = glossaryOf) {
+  async function translateAll(texts, fx = glossaryOf, store = undefined) {
     const all = [...new Set(texts)];
     const cache = new Map(all.map((t) => [t, { ...(fx(t) || {}) }]));
     let chars = 0;
@@ -334,7 +335,7 @@ function createTranslateRoutes({ data, translator = null, httpError, engine = ''
     await Promise.all(LANGS.map(async ([code, target]) => {
       const need = all.filter((t) => !cache.get(t)[code]);
       if (!need.length) return;
-      const out = await translator(need, target);
+      const out = await translator(need, target, { store });
       need.forEach((t, i) => { cache.get(t)[code] = out[i]; });
       chars += need.reduce((n, t) => n + t.length, 0);
     }));
@@ -371,7 +372,7 @@ function createTranslateRoutes({ data, translator = null, httpError, engine = ''
     if (genrePlan) texts.push(...genrePlan.need);
     for (const m of menus) texts.push(...textsOf(planMenu(m, fx).units));
     for (const id of Object.keys(docs)) if (docs[id]) texts.push(...textsOf(planItems(docs[id], fx).units));
-    const { cache, chars } = await translateAll(texts, fx);
+    const { cache, chars } = await translateAll(texts, fx, storeId);
 
     let categories = 0;
     if (catPlan && catPlan.changed) {

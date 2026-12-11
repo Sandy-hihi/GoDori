@@ -163,6 +163,7 @@ function createHandler({
   stockLive = null, // 239차: 재고 지금 수량·부족 신고
   guestOrder = null, // 329차: 손님 폰 주문(src/guest.js) — 입장·주문·수락·QR 키
   guest = null, // 327차: 손님 폰 게임 목록(src/guest-catalog.js) — 없으면 /api/guest/* 는 503
+  credits = null, // 338차: AI 크레딧 계량(src/credits.js) — 운영자 페이지 월 한도·사용량. 없으면 /api/ops/credits 는 빈 값
 }) {
   const limit = createLimiter(now);
 
@@ -630,6 +631,7 @@ function createHandler({
       const storeId = cleanStoreId(body.storeId);
       const fields = cleanFeatures(body);
       const features = await stores.setFeatures(storeId, fields);
+      if (credits) credits.invalidate(storeId); // 338차: AI 스위치(aiGameInfo·aiTranslate)를 이 인스턴스가 바로 알게
       // 329차: 손님 폰(QR) 목록 스위치는 운영자만 — 설정 문서(listEnabled)에도 같이 적어 meta·catalog가 읽게 함
       if (Object.prototype.hasOwnProperty.call(fields, 'guestWeb') && guest && guest.setListEnabled) {
         await guest.setListEnabled(storeId, fields.guestWeb);
@@ -679,6 +681,28 @@ function createHandler({
         out.push({ id: s.id, name: s.name, status: s.status, r2Bytes: s.r2Bytes, r2Files: s.r2Files, totals, days: rows.sort((a, b) => String(a.date).localeCompare(String(b.date))) });
       }
       return { from, days, stores: out };
+    }
+    // 338차: AI 크레딧 — 이번 달 사용량·월 한도·기능 스위치. ?storeId=가 있으면 그 매장만, 없으면 전체(매장마다 문서 2개 읽음)
+    if (path === '/api/ops/credits' && req.method === 'GET') {
+      if (!credits) return { month: null, stores: [] };
+      const onlyRaw = String((req.query || {}).storeId || '').trim();
+      const only = onlyRaw ? cleanStoreId(onlyRaw) : '';
+      // 한 매장만 볼 땐 매장 목록을 통째로 읽지 않음(문서 2개)
+      const one = only ? await stores.getAccount(only) : null;
+      const list = only ? (one ? [{ id: only, name: one.name, status: one.status, features: one.features }] : []) : await stores.listStores();
+      const rows = [];
+      for (const s of list) rows.push({ id: s.id, name: s.name, status: s.status, ...(await credits.summary(s.id, s.features)) });
+      return { month: rows.length ? rows[0].month : null, stores: rows };
+    }
+    // 338차: 매장별 월 한도 { storeId, monthlyLimit: 숫자(크레딧) | null(무제한) } — 0이면 이 매장은 AI를 못 씀
+    if (path === '/api/ops/store-credits' && req.method === 'POST') {
+      if (!credits) throw httpError(503, 'NO_CREDITS', '크레딧 기능이 연결되지 않았어요.');
+      const storeId = cleanStoreId(body.storeId);
+      if (!(await stores.exists(storeId))) throw httpError(404, 'NO_STORE', '없는 매장이에요.');
+      if (!Object.prototype.hasOwnProperty.call(body, 'monthlyLimit')) throw httpError(400, 'NOTHING', '월 한도를 보내 주세요(무제한이면 null).');
+      const monthlyLimit = await credits.setLimit(storeId, body.monthlyLimit);
+      console.log(`[운영] ${storeId} AI 월 한도: ${monthlyLimit == null ? '무제한' : monthlyLimit}`);
+      return { ok: true, store: storeId, monthlyLimit };
     }
     if (path === '/api/ops/project-usage' && req.method === 'GET') {
       const days = Math.min(90, Math.max(1, Math.trunc(Number((req.query || {}).days)) || 30));

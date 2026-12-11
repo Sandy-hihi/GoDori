@@ -172,7 +172,8 @@ const SYSTEM_PROMPT =
   '답은 JSON 하나만 출력해: {"picks":[{"gameId":"...","reason":"..."}]}';
 
 // 162차: maxTokens(기본 700) — 게임 설명 4개 언어(Opus)·번역은 더 길게
-async function callClaude({ apiKey, model, system, user, fetchImpl = fetch, timeoutMs = 20000, maxTokens = 700 }) {
+// 338차: onUsage(usage) — 응답의 usage({input_tokens, output_tokens})를 크레딧 계량(credits.js)에 넘김. 안 주면 예전과 같음
+async function callClaude({ apiKey, model, system, user, fetchImpl = fetch, timeoutMs = 20000, maxTokens = 700, onUsage = null }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -202,6 +203,7 @@ async function callClaude({ apiKey, model, system, user, fetchImpl = fetch, time
       throw Object.assign(new Error(`AI 응답 오류 ${res.status}${type ? ` ${type}` : ''}`), { status: res.status, type });
     }
     const data = await res.json();
+    if (typeof onUsage === 'function' && data && data.usage) onUsage(data.usage);
     const text = (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
     return text;
   } finally {

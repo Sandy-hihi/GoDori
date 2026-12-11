@@ -80,6 +80,8 @@ const FEATURE_DEFAULTS = {
   guestOrder: false, // 329차: 손님 폰 주문(2단계) — 운영자만, settings/guestWeb.orderEnabled도 같이 씀
   qrOnly: false, // 330차: QR 전용(패드 없는) 매장 — 운영자만. 관리자 웹에서 패드용 탭(이벤트·공지·홈 꾸미기·패드 공지·방 현황판)을 숨김
   guestWeb: false, // 329차: 손님 폰(QR) 게임 목록 — 운영자 페이지에서만 켬(settings/guestWeb.listEnabled도 같이 씀)
+  aiGameInfo: true, // 338차: 게임 설명 AI(Claude Opus) — 운영자만. 기본 켜짐(예전 매장 그대로), 끄면 그 매장은 AI 호출 안 함 (credits.js)
+  aiTranslate: true, // 338차: 자동 번역(Claude→구글) — 운영자만. 기본 켜짐
 };
 const OWNER_FEATURES = ['adminDashboard', 'useTasks', 'useStock', 'useParking', 'autoUpdate']; // 사장님(관리자)이 직접 바꿀 수 있는 것
 const OPS_ONLY_MESSAGES = {
@@ -91,6 +93,8 @@ const OPS_ONLY_MESSAGES = {
   guestWeb: '손님 폰(QR)은 운영자에게 신청해 주세요.',
   guestOrder: '손님 폰 주문은 운영자에게 신청해 주세요.',
   qrOnly: 'QR 전용 매장 설정은 운영자에게 요청해 주세요.',
+  aiGameInfo: '게임 설명 AI는 운영자에게 요청해 주세요.',
+  aiTranslate: '자동 번역은 운영자에게 요청해 주세요.',
 };
 // 232차: 허용 && 사용 (재고 앱 로그인 등 서버 검사용)
 function featureOn(features, key) {
