@@ -133,6 +133,9 @@ class OpsService {
     return Map<String, dynamic>.from(list.first as Map);
   }
 
+  /// 338차: '크레딧' 탭 — 모든 매장의 이번 달 사용량·월 한도·기능 스위치 { month, stores: [...] } (서버 /api/ops/credits)
+  static Future<Map<String, dynamic>> allCredits() => _call('GET', '/api/ops/credits');
+
   /// 338차: 매장별 AI 월 한도(크레딧) — null이면 무제한
   static Future<void> setCreditLimit(String storeId, int? monthlyLimit) =>
       _call('POST', '/api/ops/store-credits', body: {'storeId': storeId, 'monthlyLimit': monthlyLimit});

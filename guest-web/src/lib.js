@@ -354,9 +354,10 @@ export function sizeMb(bytes) {
 // 영상에는 한국어 자막이 박혀 있고, 외국어 자막(en·zh·ja)은 따로 파일. 손님 언어와 같은 자막을 기본으로 켬
 export function subtitleTracks(res, lang) {
   const out = [];
-  const subs = res && res.subtitles && typeof res.subtitles === 'object' ? res.subtitles : {};
+  // 338차: 자막 글자는 서버가 영상 주소와 같이 줌(res.subtitleText) — R2에서 직접 받지 않아 CORS가 필요 없음
+  const subs = res && res.subtitleText && typeof res.subtitleText === 'object' ? res.subtitleText : {};
   for (const l of ['en', 'zh', 'ja']) {
-    if (typeof subs[l] === 'string' && subs[l].startsWith('https://')) out.push({ lang: l, url: subs[l], on: l === lang });
+    if (typeof subs[l] === 'string' && subs[l].startsWith('WEBVTT')) out.push({ lang: l, text: subs[l], on: l === lang });
   }
   return out;
 }
@@ -370,4 +371,16 @@ export function clockText(sec) {
 }
 export function isPopular(popular, id) {
   return Array.isArray(popular) && popular.includes(String(id));
+}
+
+// 339차: 주문 시각 — 손님 언어에 맞는 12시간제(오후 6:49 / 6:49 PM / 下午6:49 / 午後6:49). 매장은 한국이라 시간대는 서울 기준
+const CLOCK_LOCALE = { ko: 'ko-KR', en: 'en-US', zh: 'zh-CN', ja: 'ja-JP' };
+export function orderClock(at, lang) {
+  const n = Number(at);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  try {
+    return new Intl.DateTimeFormat(CLOCK_LOCALE[lang] || 'ko-KR', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Seoul' }).format(new Date(n));
+  } catch (_) {
+    return '';
+  }
 }

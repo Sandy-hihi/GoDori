@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import {
   menuSections, initPicks, togglePick, picksValid, unitPrice, addToCart, setQty, cartCount, cartTotal, orderBody, reconcileCart,
   cartKey, sessionUsable, keyFromSearch, pollDelay, won, menuName, categoryName,
-  videoQualities, sizeMb, subtitleTracks, chapterText, clockText, isPopular,
+  videoQualities, sizeMb, subtitleTracks, chapterText, clockText, isPopular, orderClock,
 } from '../src/lib.js';
 import { T } from '../src/i18n.js';
 
@@ -303,12 +303,16 @@ test('룰 영상 도우미(336차): 화질은 보통(720p) 먼저 · https만 ·
   assert.equal(sizeMb(1000), 1); // 작아도 1MB로
   assert.deepEqual(videoQualities({ q720: { url: 'http://insecure/x.mp4' } }), []);
   assert.deepEqual(videoQualities(null), []);
-  const tr = subtitleTracks({ subtitles: { en: 'https://r2/en.vtt', zh: 'https://r2/zh.vtt', ja: 'http://bad/ja.vtt' } }, 'en');
+  const tr = subtitleTracks({ subtitleText: { en: 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.000\nHi', zh: 'WEBVTT\n', ja: 'not vtt' } }, 'en');
   assert.deepEqual(tr.map((x) => [x.lang, x.on]), [['en', true], ['zh', false]]);
-  assert.deepEqual(subtitleTracks({ subtitles: { en: 'https://r2/en.vtt' } }, 'ko').map((x) => x.on), [false]); // 한국어는 영상에 박혀 있음
+  assert.deepEqual(subtitleTracks({ subtitleText: { en: 'WEBVTT\n' } }, 'ko').map((x) => x.on), [false]); // 한국어는 영상에 박혀 있음
   assert.equal(chapterText({ title: '준비', tr: { en: 'Setup' } }, 'en'), 'Setup');
   assert.equal(chapterText({ title: '준비', tr: { en: 'Setup' } }, 'ja'), '준비');
   assert.equal(clockText(65), '1:05');
+  const at = Date.UTC(2026, 11, 11, 9, 49); // 서울 18:49
+  assert.match(orderClock(at, 'ko'), /오후\s*6:49/);
+  assert.match(orderClock(at, 'en'), /6:49\s*PM/);
+  assert.equal(orderClock(0, 'ko'), '');
   assert.equal(clockText(-3), '0:00');
   assert.ok(isPopular(['a', 'b'], 'a'));
   assert.ok(!isPopular(undefined, 'a'));
@@ -316,7 +320,7 @@ test('룰 영상 도우미(336차): 화질은 보통(720p) 먼저 · https만 ·
 
 test('화면: 게임 상세에 룰 영상(누를 때만 주소 받음·화질 고르기·목차) · 인기 배지 · 목록 주소(/s/)에는 영상 칸 없음', async () => {
   const VID = { ok: true, q720: { url: 'https://r2/720.mp4', sizeBytes: 20 * 1048576 }, q1080: { url: 'https://r2/1080.mp4', sizeBytes: 60 * 1048576 },
-    chapters: [{ t: 0, title: '준비' }, { t: 75, title: '진행', tr: { en: 'Play' } }], subtitles: { en: 'https://r2/en.vtt', zh: 'https://r2/zh.vtt' } };
+    chapters: [{ t: 0, title: '준비' }, { t: 75, title: '진행', tr: { en: 'Play' } }], subtitleText: { en: 'WEBVTT\n', zh: 'WEBVTT\n' } };
   const cat = { ...CATALOG, games: [{ ...CATALOG.games[0], video: true }] };
   const sv = server({
     '/api/guest/catalog': async () => cat,

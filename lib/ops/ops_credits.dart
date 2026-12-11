@@ -53,7 +53,7 @@ class _OpsCreditsRowState extends State<OpsCreditsRow> {
     if (d == null) return;
     final res = await showDialog<Map<String, Object?>>(
       context: context,
-      builder: (ctx) => _LimitDialog(storeId: widget.storeId, current: d['monthlyLimit'] as num?, used: d['used'] as num?),
+      builder: (ctx) => OpsCreditLimitDialog(storeId: widget.storeId, current: d['monthlyLimit'] as num?, used: d['used'] as num?),
     );
     if (res == null || !mounted) return;
     setState(() => _busy = true);
@@ -126,17 +126,18 @@ class _OpsCreditsRowState extends State<OpsCreditsRow> {
   }
 }
 
-class _LimitDialog extends StatefulWidget {
-  const _LimitDialog({required this.storeId, required this.current, required this.used});
+/// 한도 바꾸기 창 — 매장 [설정] 줄과 '크레딧' 탭이 같이 씀 (338차)
+class OpsCreditLimitDialog extends StatefulWidget {
+  const OpsCreditLimitDialog({required this.storeId, required this.current, required this.used});
   final String storeId;
   final num? current;
   final num? used;
 
   @override
-  State<_LimitDialog> createState() => _LimitDialogState();
+  State<OpsCreditLimitDialog> createState() => _OpsCreditLimitDialogState();
 }
 
-class _LimitDialogState extends State<_LimitDialog> {
+class _OpsCreditLimitDialogState extends State<OpsCreditLimitDialog> {
   late final TextEditingController _c = TextEditingController(text: widget.current == null ? '' : widget.current!.toInt().toString());
 
   @override

@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { GuestApi } from './ctx.js';
 import {
-  menuName, groupName, optionName, categoryName, won, menuSections, initPicks, togglePick, picksValid, unitPrice, optionsText,
+  orderClock, menuName, groupName, optionName, categoryName, won, menuSections, initPicks, togglePick, picksValid, unitPrice, optionsText,
   addToCart, setQty, cartCount, cartTotal, orderBody, reconcileCart, sessionKey, sessionUsable, keyFromSearch, pollDelay, ACTIVE_STATUSES,
 } from './lib.js';
 
@@ -280,14 +280,14 @@ function MenuSheet({ t, lang, item, onClose, onAdd }) {
         <p class="subname">{won(item.price, lang)}</p>
         {(item.groups || []).map((g, gi) => (
           <fieldset class="grp">
-            <legend>{groupName(g, lang)} <small>{g.required ? t.required : ''} · {t.chooseUpTo(g.max)}</small></legend>
+            <legend><span>{groupName(g, lang)}</span>{g.required ? <em class="req">{t.required}</em> : null}<small>{t.chooseUpTo(g.max)}</small></legend>
             {g.options.map((o) => {
               const on = (picks[gi] || []).includes(o.name);
               return (
-                <label class={`opt ${o.soldOut ? 'out' : ''}`}>
+                <label class={`opt ${on ? 'on' : ''} ${o.soldOut ? 'out' : ''}`}>
                   <input type={g.max === 1 ? 'radio' : 'checkbox'} name={`g${gi}`} checked={on} disabled={!!o.soldOut}
                     onChange={() => setPicks((p) => togglePick(item, p, gi, o.name))} />
-                  <span>{optionName(o, lang)}{o.soldOut ? ` (${t.soldOut})` : ''}</span>
+                  <span class="oname">{optionName(o, lang)}{o.soldOut ? ` (${t.soldOut})` : ''}</span>
                   <i>{o.price ? `+${won(o.price, lang)}` : ''}</i>
                 </label>
               );
@@ -367,7 +367,7 @@ function OrdersView({ t, lang, orders, onRefresh }) {
               {o.status === 'awaiting' && mins > 0 && <p class="note">{t.waitLeft(mins)}</p>}
               <ul class="oitems">{o.items.map((x) => <li>{x}</li>)}</ul>
               {o.notes ? <p class="note">“{o.notes}”</p> : null}
-              <p class="ofoot"><span>{o.time ? t.placedAt(o.time) : ''}</span><b>{won(o.price, lang)}</b></p>
+              <p class="ofoot"><span>{o.at ? t.placedAt(orderClock(o.at, lang)) : o.time ? t.placedAt(o.time) : ''}</span><b>{won(o.price, lang)}</b></p>
             </li>
           );
         })}

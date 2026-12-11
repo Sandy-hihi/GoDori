@@ -61,7 +61,8 @@ function setup({ connected = true } = {}) {
   const games = fakeGames();
   const plays = [];
   let t = 1793700000000;
-  const video = createVideoApi({ storage, games, stats: { recordPlay: async (store, id, title) => plays.push([store, id, title]) }, now: () => t++ });
+  const video = createVideoApi({ storage, games, stats: { recordPlay: async (store, id, title) => plays.push([store, id, title]) }, now: () => t++,
+    fetchText: async (url) => { const k = decodeURIComponent(new URL(url).pathname.replace(/^\/GET\//, '')); if (!storage.texts.has(k)) throw new Error('HTTP 404'); return storage.texts.get(k).body; } });
   const h = createHandler({
     bgg: {},
     stores: createMemoryStores({ platform6: { name: '플랫폼6' }, 'other-store': { name: '다른 매장' } }),
@@ -70,7 +71,7 @@ function setup({ connected = true } = {}) {
     attempts: createMemoryAttempts(),
     video,
   });
-  return { h, storage, games, plays };
+  return { h, storage, games, plays, video };
 }
 
 const req = (method, path, { query = {}, body, token = 'admin-token' } = {}) => ({
@@ -683,3 +684,26 @@ test('186차 R2 저장소: put은 content-type을 서명하고 같이 보냄', a
   assert.match(calls[0][0], /X-Amz-SignedHeaders=content-type%3Bhost/);
 });
 
+
+test('338차 자막: 손님 폰 요청(guest)이면 자막 글자를 서버가 받아 같이 줌(CORS 불필요) — 패드 응답은 예전 그대로', async () => {
+  const ctx = setup();
+  await upload(ctx, 'g1', '1080', 1000, { durationSec: 60 });
+  const save = (subs) => ctx.h(req('POST', '/api/video/subtitles', { token: 'admin-token', body: { gameId: 'g1', subs } }));
+  assert.equal((await save({ en: VTT('en'), zh: VTT('zh') })).status, 200);
+  const g = await ctx.video.playUrl({ gameId: 'g1', count: '0' }, 'platform6', { guest: true });
+  assert.deepEqual(Object.keys(g.subtitleText).sort(), ['en', 'zh']);
+  assert.ok(g.subtitleText.en.startsWith('WEBVTT'));
+  assert.equal(g.subtitles, undefined);
+  // 패드(guest 아님)는 주소만
+  const pad = await ctx.video.playUrl({ gameId: 'g1', count: '0' }, 'platform6');
+  assert.deepEqual(Object.keys(pad.subtitles).sort(), ['en', 'zh']);
+  assert.equal(pad.subtitleText, undefined);
+  // 한 파일을 못 받아도 나머지는 줌, 다 못 받으면 필드 없음
+  const zhKey = [...ctx.storage.texts.keys()].find((k) => k.endsWith('_sub_zh.vtt'));
+  ctx.storage.texts.delete(zhKey);
+  const g2 = await ctx.video.playUrl({ gameId: 'g1', count: '0' }, 'platform6', { guest: true });
+  assert.deepEqual(Object.keys(g2.subtitleText), ['en']);
+  ctx.storage.texts.clear();
+  const g3 = await ctx.video.playUrl({ gameId: 'g1', count: '0' }, 'platform6', { guest: true });
+  assert.equal(g3.subtitleText, undefined);
+});

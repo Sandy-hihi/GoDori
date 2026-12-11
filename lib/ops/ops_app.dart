@@ -5,6 +5,7 @@ import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 
 import 'ops_credits.dart';
+import 'ops_credits_tab.dart';
 import 'ops_insights.dart';
 import 'ops_intro_videos.dart';
 import 'ops_pager.dart';
@@ -234,6 +235,7 @@ class _OpsHomeState extends State<_OpsHome> {
     AdminTab(Icons.insights_outlined, '매장 통계'),
     AdminTab(Icons.play_circle_outline, '룰 영상 통계'),
     AdminTab(Icons.payments_outlined, '이용 통계'),
+    AdminTab(Icons.toll_outlined, '크레딧'),
     AdminTab(Icons.video_library_outlined, '공용 룰 영상'),
     AdminTab(Icons.movie_creation_outlined, '매장 인트로 영상'),
     AdminTab(Icons.inbox_outlined, '건의함'),
@@ -252,10 +254,12 @@ class _OpsHomeState extends State<_OpsHome> {
       case 3:
         return const _UsageTab();
       case 4:
-        return const OpsSharedVideosTab();
+        return const OpsCreditsTab(); // 338차
       case 5:
-        return const OpsIntroVideosTab();
+        return const OpsSharedVideosTab();
       case 6:
+        return const OpsIntroVideosTab();
+      case 7:
         return const OpsSuggestionsTab();
       default:
         return const _SettingsTab();
