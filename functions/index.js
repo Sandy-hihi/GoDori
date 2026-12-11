@@ -120,7 +120,7 @@ function getHandle() {
     httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
   });
   const storesData = createFirestoreStores(db);
-  // 338차: AI 크레딧 계량 — Claude·번역 호출을 한 곳에서 세고, 매장별 스위치(features.aiGameInfo·aiTranslate)·월 한도로 막음 (src/credits.js)
+  // 338차: AI 크레딧 계량 — Claude·번역 호출을 한 곳에서 세고, 매장별 스위치(features.aiGameInfo·aiTranslate·googleTranslate)·월 한도로 막음 (src/credits.js)
   const { createCreditMeter, createFirestoreCredits, meterTranslator } = require('./src/credits');
   const creditMeter = createCreditMeter({
     data: createFirestoreCredits(db),
@@ -143,7 +143,7 @@ function getHandle() {
   const googleTranslator = () => (TRANSLATE_ENABLED
     ? meterTranslator({ // 338차: 구글 번역도 글자 수로 크레딧에 셈
         meter: creditMeter,
-        feature: 'aiTranslate',
+        feature: 'googleTranslate', // 341차: Claude 번역(aiTranslate)과 따로 셈·막음
         translate: createGoogleTranslator({
           getAccessToken: async () => {
             const { applicationDefault } = require('firebase-admin/app');

@@ -314,9 +314,9 @@ function createClaudeTranslator({ llm, fallback = null, chunk = 40 }) {
         if (arr && arr.every((x, i) => x.trim() || !part[i].trim())) return arr;
         throw new Error('Claude 번역 결과 모양이 이상해요');
       } catch (e) {
-        if (e && e.creditBlock) throw e; // 338차: 스위치 꺼짐·한도 끝 — 구글로 돌려 몰래 쓰지 않음
         if (!fallback) throw e;
-        console.warn('[번역] Claude 실패 → 구글', e && e.message);
+        // 341차: Claude가 꺼졌거나 한도가 끝나도(creditBlock) 구글 번역으로 — 구글은 스위치·한도가 따로라서 거기서 막히면 그 에러가 그대로 나감
+        console.warn(e && e.creditBlock ? '[번역] Claude 막힘 → 구글' : '[번역] Claude 실패 → 구글', e && e.message);
         return fallback(part, target, ctx);
       }
     }));

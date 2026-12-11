@@ -194,8 +194,11 @@ test('화면: QR로 들어오면 입장 → 메뉴 → 담기 → 장바구니(�
     assert.match(s.$('.menu').textContent, /피자/);
     assert.ok(s.$('.mcard.out')); // 품절 표시
 
-    // 옵션 없는 메뉴는 + 로 바로 담기
-    await s.click(s.$('.plus'));
+    // 옵션 없는 메뉴도 줄을 누르면 시트에서 담음(341차: + 버튼 없앰)
+    assert.equal(s.$('.plus'), null);
+    await s.click(s.$$('.mmain')[0]);
+    await s.until(() => s.$('.sheet'), '시트');
+    await s.click(s.$('.sheet .btn.primary'));
     await s.until(() => s.$('.cartbar') && /1개 · 3,000원/.test(s.$('.cartbar').textContent), '장바구니 바 1개');
     // 옵션 있는 메뉴(라떼) → 시트에서 필수 옵션 확인 후 담기
     const latte = s.$$('.mmain').find((b) => /라떼/.test(b.textContent));
@@ -243,8 +246,10 @@ test('화면: 서버가 거절하면 안내 글자(언어별) — 품절이면 �
   sv.handlers['/api/guest/menu'] = async (b, init) => (fresh ? { ...MENU, items: MENU.items.map((i) => (i.id === 'm1' ? { ...i, soldOut: true } : i)) } : MENU);
   const s = await boot('/t/p6/7?k=KEY12345678', sv.handlers);
   try {
-    await s.until(() => s.$('.plus'), '메뉴 표시');
-    await s.click(s.$('.plus'));
+    await s.until(() => s.$('.mmain'), '메뉴 표시');
+    await s.click(s.$$('.mmain')[0]);
+    await s.until(() => s.$('.sheet'), '시트');
+    await s.click(s.$('.sheet .btn.primary'));
     await s.until(() => s.$('.cartbar'), '장바구니 바');
     await s.click(s.$('.cartbar'));
     await s.click(s.$('.foot .btn.primary'));

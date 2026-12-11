@@ -10,7 +10,8 @@ import 'ops_service.dart';
 /// 새 AI 기능을 더하면 서버 AI_FEATURES·이 목록 한 줄씩. (340차: 매장 [설정] 줄·'크레딧' 탭·한도 창이 같이 씀)
 const kOpsCreditFeatures = [
   ('aiGameInfo', '게임 설명 AI', 'Claude Opus 5.5'),
-  ('aiTranslate', '자동 번역', 'Claude Sonnet 5.5 · 실패 시 구글 번역'),
+  ('aiTranslate', '자동 번역(Claude)', 'Claude Sonnet 5.5'),
+  ('googleTranslate', '구글 번역', 'Google Cloud Translation · Claude가 막히거나 실패했을 때도 이쪽'),
 ];
 
 String _fmtNum(num? v) {

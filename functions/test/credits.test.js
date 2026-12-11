@@ -14,7 +14,7 @@ const { callClaude } = require('../src/ai');
 
 const httpError = (status, code, message) => Object.assign(new Error(message), { status, code });
 
-function meterOf({ features = { aiGameInfo: true, aiTranslate: true }, clock = { t: Date.UTC(2026, 11, 11, 3) } } = {}) {
+function meterOf({ features = { aiGameInfo: true, aiTranslate: true, googleTranslate: true }, clock = { t: Date.UTC(2026, 11, 11, 3) } } = {}) {
   const data = createMemoryCredits();
   const meter = createCreditMeter({ data, getFeatures: async () => features, now: () => clock.t, ttlMs: 0, httpError });
   return { data, meter, features, clock };
@@ -169,19 +169,45 @@ test('meterTranslator: 글자 수를 크레딧으로 셈, 한도가 끝나면 �
   assert.equal(calls, 2);
 });
 
-test('Claude 번역기: 스위치·한도로 막히면 구글로 돌리지 않음', async () => {
-  const blockedErr = Object.assign(new Error('이번 달 AI 크레딧을 모두 썼어요.'), { status: 402, code: 'CREDITS_EXHAUSTED', creditBlock: true });
+test('Claude 번역기: Claude가 막히면(꺼짐·한도) 구글로, 구글도 막히면 그 에러가 그대로 나감', async () => {
+  const blockedErr = Object.assign(new Error('이번 달 자동 번역(Claude) 크레딧을 모두 썼어요.'), { status: 402, code: 'FEATURE_CREDITS_EXHAUSTED', creditBlock: true });
   let fallbackCalls = 0;
-  const fallback = async (texts) => { fallbackCalls++; return texts.map((t) => `[g]${t}`); };
+  const seenCtx = [];
+  const fallback = async (texts, target, ctx) => { fallbackCalls++; seenCtx.push(ctx && ctx.store); return texts.map((t) => `[g]${t}`); };
   const seen = [];
   const blocked = createClaudeTranslator({ llm: async (a) => { seen.push(a.store); throw blockedErr; }, fallback });
-  await assert.rejects(blocked(['안녕'], 'en', { store: 's1' }), (e) => e.creditBlock === true);
-  assert.equal(fallbackCalls, 0);
+  assert.deepEqual(await blocked(['안녕'], 'en', { store: 's1' }), ['[g]안녕']); // 341차: 구글로 이어 번역
+  assert.equal(fallbackCalls, 1);
   assert.deepEqual(seen, ['s1']); // 매장을 llm까지 넘김
+  assert.deepEqual(seenCtx, ['s1']); // 구글에도 매장을 넘겨 거기서 따로 셈·막음
+  // 구글도 막히면(스위치·한도) 그 에러가 그대로
+  const googleBlocked = Object.assign(new Error('구글 번역이 꺼져 있어요.'), { status: 403, code: 'FEATURE_OFF', creditBlock: true });
+  const both = createClaudeTranslator({ llm: async () => { throw blockedErr; }, fallback: async () => { throw googleBlocked; } });
+  await assert.rejects(both(['안녕'], 'en', { store: 's1' }), (e) => e.code === 'FEATURE_OFF' && e.creditBlock === true);
   // 다른 이유로 실패하면 예전처럼 구글로
   const flaky = createClaudeTranslator({ llm: async () => { throw new Error('AI 응답 오류 500'); }, fallback });
   assert.deepEqual(await flaky(['안녕'], 'en', { store: 's1' }), ['[g]안녕']);
-  assert.equal(fallbackCalls, 1);
+  assert.equal(fallbackCalls, 2);
+});
+
+test('번역 두 가지는 따로: 구글 번역 스위치·한도가 Claude 번역과 별개', async () => {
+  const { meter } = meterOf();
+  await meter.setLimits('s1', { featureLimits: { googleTranslate: 3 } });
+  const tr = meterTranslator({ meter, feature: 'googleTranslate', translate: async (texts) => texts.map((t) => `[g]${t}`) });
+  await tr(['12345678'], 'en', { store: 's1' }); // 8자 = 0.16크레딧 — 한도 3 전
+  const big = 'x'.repeat(200); // 4크레딧 → 합 4.16 ≥ 3
+  await tr([big], 'en', { store: 's1' });
+  await assert.rejects(tr(['안녕'], 'en', { store: 's1' }), (e) => e.code === 'FEATURE_CREDITS_EXHAUSTED' && /구글 번역/.test(e.message));
+  await meter.check('s1', 'aiTranslate'); // Claude 번역은 그대로
+  await meter.check('s1', 'aiGameInfo');
+  const sum = await meter.summary('s1');
+  assert.equal(sum.byFeature.googleTranslate.credits, 4.2);
+  assert.equal(sum.byFeature.aiTranslate.credits, 0);
+  assert.equal(sum.byFeature.googleTranslate.exhausted, true);
+  // 구글 번역 스위치만 끄기
+  const off = meterOf({ features: { aiGameInfo: true, aiTranslate: true, googleTranslate: false } });
+  await assert.rejects(off.meter.check('s1', 'googleTranslate'), (e) => e.code === 'FEATURE_OFF' && /구글 번역/.test(e.message));
+  await off.meter.check('s1', 'aiTranslate');
 });
 
 test('게임 설명 AI: 크레딧 끝/기능 꺼짐이면 그 자리에서 AI를 멈추고 이유를 보여 줌', () => {
@@ -235,7 +261,7 @@ test('운영자 API: 매장별 월 한도·사용량·스위치', async () => {
   const p6 = r.body.stores.find((s) => s.id === 'platform6');
   assert.equal(p6.used, 36);
   assert.equal(p6.monthlyLimit, null);
-  assert.deepEqual(p6.features, { aiGameInfo: true, aiTranslate: true }); // 기본 켜짐 — 예전 매장 그대로
+  assert.deepEqual(p6.features, { aiGameInfo: true, aiTranslate: true, googleTranslate: true }); // 기본 켜짐 — 예전 매장 그대로
   assert.equal(r.body.stores.length, 2);
   r = await call(h, 'GET', '/api/ops/credits', { query: { storeId: 'cafe2' } });
   assert.deepEqual(r.body.stores.map((s) => s.id), ['cafe2']);
@@ -271,7 +297,7 @@ test('크레딧 연결이 없으면(예전 배포) 운영자 API는 빈 값', as
 // ── 340차: 기능(API)별 한도 ──
 
 test('기능별 한도 검사: 모르는 기능·이상한 값은 에러, null은 지움', () => {
-  assert.deepEqual(cleanFeatureLimits({ aiGameInfo: 100, aiTranslate: null }, httpError), { aiGameInfo: 100, aiTranslate: null });
+  assert.deepEqual(cleanFeatureLimits({ aiGameInfo: 100, aiTranslate: null, googleTranslate: 5 }, httpError), { aiGameInfo: 100, aiTranslate: null, googleTranslate: 5 });
   assert.deepEqual(cleanFeatureLimits({ aiGameInfo: '40' }, httpError), { aiGameInfo: 40 });
   assert.throws(() => cleanFeatureLimits({ nope: 5 }, httpError), (e) => e.code === 'INVALID_FEATURE');
   assert.throws(() => cleanFeatureLimits({ aiGameInfo: -1 }, httpError), (e) => e.code === 'INVALID_LIMIT');
@@ -289,7 +315,7 @@ test('기능별 한도: 그 기능만 막히고 다른 기능·다른 매장은 
   await meter.check('s2', 'aiGameInfo'); // 다른 매장은 그대로
   const sum = await meter.summary('s1');
   assert.equal(sum.exhausted, false); // 전체 한도는 안 정함
-  assert.deepEqual(sum.featureLimits, { aiGameInfo: 40, aiTranslate: null });
+  assert.deepEqual(sum.featureLimits, { aiGameInfo: 40, aiTranslate: null, googleTranslate: null });
   assert.deepEqual([sum.byFeature.aiGameInfo.limit, sum.byFeature.aiGameInfo.exhausted, sum.byFeature.aiGameInfo.remaining], [40, true, 0]);
   assert.deepEqual([sum.byFeature.aiTranslate.limit, sum.byFeature.aiTranslate.exhausted, sum.byFeature.aiTranslate.remaining], [null, false, null]);
 });
@@ -336,7 +362,7 @@ test('운영자 API: 기능별 한도 저장·조회·검사', async () => {
   r = await call(h, 'GET', '/api/ops/credits', { query: { storeId: 'cafe2' } });
   const s = r.body.stores[0];
   assert.equal(s.monthlyLimit, 300);
-  assert.deepEqual(s.featureLimits, { aiGameInfo: 120, aiTranslate: null });
+  assert.deepEqual(s.featureLimits, { aiGameInfo: 120, aiTranslate: null, googleTranslate: null });
   assert.equal(s.byFeature.aiGameInfo.limit, 120);
   assert.equal(s.byFeature.aiTranslate.limit, null);
   // 기능별만 보내도 전체 한도는 그대로

@@ -208,8 +208,7 @@ export function TableOrder({ t, lang, route, menuUrl, children }) {
       {msg && <p class="banner warn" role="alert">{msg}</p>}
       {tab === 'games' && children}
       {tab === 'menu' && (
-        <MenuView t={t} lang={lang} menu={menu} err={menuErr} onRetry={() => loadMenu(menuUrl)} onPick={(m) => setItem(m)}
-          onQuick={(m) => setCart((c) => addToCart(c, m, [], 1))} />
+        <MenuView t={t} lang={lang} menu={menu} err={menuErr} onRetry={() => loadMenu(menuUrl)} onPick={(m) => setItem(m)} />
       )}
       {tab === 'orders' && <OrdersView t={t} lang={lang} orders={orders} onRefresh={() => setPollKey((k) => k + 1)} />}
 
@@ -227,7 +226,7 @@ export function TableOrder({ t, lang, route, menuUrl, children }) {
   );
 }
 
-function MenuView({ t, lang, menu, err, onRetry, onPick, onQuick }) {
+function MenuView({ t, lang, menu, err, onRetry, onPick }) {
   if (err && !menu) return <div class="notice"><p class="notice-t">{t.error}</p><button class="btn" onClick={onRetry}>{t.retry}</button></div>;
   if (!menu) return <p class="note center">{t.loading}</p>;
   const sections = menuSections(menu);
@@ -255,7 +254,6 @@ function MenuView({ t, lang, menu, err, onRetry, onPick, onQuick }) {
                       <div class="sub">{won(m.price, lang)}</div>
                     </div>
                   </button>
-                  {!m.soldOut && !(m.groups || []).length && <button class="plus" aria-label={t.add} onClick={() => onQuick(m)}>+</button>}
                 </div>
               </li>
             ))}

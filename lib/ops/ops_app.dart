@@ -549,7 +549,7 @@ class _StoresTabState extends State<_StoresTab> {
     try {
       final f = await OpsService.setFeatures(id, {key: on});
       s['features'] = f;
-      const labels = {'tossPos': '토스 POS 연동', 'adminDashboard': '패드 관리자 대시보드', 'stock': '재고관리', 'p6Sync': '월 정액권 앱 게임 연동', 'tasks': '업무 분배', 'parking': '주차 관리', 'guestWeb': '손님 폰(QR) 게임 목록', 'guestOrder': '손님 폰 주문(QR)', 'qrOnly': 'QR 전용 매장', 'aiGameInfo': '게임 설명 AI', 'aiTranslate': '자동 번역'}; // 148차 재고관리 · 149차 정액권 연동 · 232차 업무·주차
+      const labels = {'tossPos': '토스 POS 연동', 'adminDashboard': '패드 관리자 대시보드', 'stock': '재고관리', 'p6Sync': '월 정액권 앱 게임 연동', 'tasks': '업무 분배', 'parking': '주차 관리', 'guestWeb': '손님 폰(QR) 게임 목록', 'guestOrder': '손님 폰 주문(QR)', 'qrOnly': 'QR 전용 매장', 'aiGameInfo': '게임 설명 AI', 'aiTranslate': '자동 번역(Claude)', 'googleTranslate': '구글 번역'}; // 148차 재고관리 · 149차 정액권 연동 · 232차 업무·주차
       if (mounted) _toast(context, '$id: ${labels[key] ?? key} ${on ? '켬' : '끔'}');
     } on OpsException catch (e) {
       if (mounted) _toast(context, e.message);
@@ -569,7 +569,8 @@ class _StoresTabState extends State<_StoresTab> {
     ('guestWeb', '손님 폰(QR) 게임 목록', '손님이 테이블 QR로 자기 폰에서 게임 목록을 봐요(주소 godori-qrorder.web.app/s/매장아이디). 켜면 사장님 매장 설정에 QR·주소가 보여요. 끈 뒤 폰에는 최대 10분 더 보일 수 있어요. 서버 읽기가 늘어요(하루 약 100~200).', false), // 329차
     ('guestOrder', '손님 폰 주문(QR)', '손님이 테이블 QR로 자기 폰에서 주문해요(직원이 수락해야 접수 — 주문 화면은 3~4단계에서 열려요). 먼저 위 \'손님 폰(QR) 게임 목록\'과 test1에서 시험해 주세요. 서버 읽기가 더 늘어요(주문 1건당 약 40).', false), // 329차
     ('aiGameInfo', '게임 설명 AI(Claude)', '게임 정보 채우기의 AI 요약·4개 언어 설명을 켜요. 끄면 이 매장은 AI를 안 불러요(BGG 영어 이름 채우기는 그대로). 쓴 만큼 아래 AI 크레딧에서 빠져요.', true), // 338차
-    ('aiTranslate', '자동 번역(Claude·구글)', '메뉴·공지·이벤트·장르·룰 영상 목차 등을 영어·중국어·일본어로 자동 번역해요. 끄면 새 글이 번역되지 않아 외국어 패드에는 한국어로 보여요. 쓴 만큼 아래 AI 크레딧에서 빠져요.', true), // 338차
+    ('aiTranslate', '자동 번역(Claude)', '메뉴·공지·이벤트·장르·룰 영상 목차 등을 Claude(Sonnet)가 영어·중국어·일본어로 번역해요. 끄면 Claude는 안 부르고 아래 \'구글 번역\'으로만 번역해요(구글도 끄면 새 글이 번역되지 않아 외국어 패드에는 한국어로 보여요). 쓴 만큼 아래 AI 크레딧에서 빠져요.', true), // 338차
+    ('googleTranslate', '구글 번역', '번역을 구글 번역으로 해요. Claude 번역이 꺼졌거나 한도가 끝났거나 실패했을 때의 대체이기도 해요. 월 50만 자까지는 구글에서 무료(프로젝트 전체)이고 그 위는 100만 자에 \$20이에요. 쓴 글자는 아래 AI 크레딧에서 1글자 0.02크레딧으로 세요.', true), // 341차
     ('qrOnly', 'QR 전용 매장(패드 없음)', '패드 없이 QR만 쓰는 새 매장이에요. 켜면 관리자 웹에서 이벤트 관리·공지 관리·홈 화면 꾸미기·패드 공지 보내기·방 현황판 탭이 숨겨져요(음식 메뉴·보드게임·번역·주문 기록 등은 그대로). 끄면 바로 다시 보여요. 기존 패드 매장은 켜지 마세요.', false), // 330차
   ];
 

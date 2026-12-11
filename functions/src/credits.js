@@ -11,7 +11,7 @@
 //    stores/{매장}/private/credits          { monthlyLimit: 숫자(크레딧) | null(무제한), featureLimits: { aiGameInfo?: 숫자, aiTranslate?: 숫자 }, updatedAt }   ← 한도. 문서가 없으면 무제한
 //                                           (340차) featureLimits = 기능(API)별 월 한도. 없는 기능은 그 기능만의 한도 없음 — 전체 한도(monthlyLimit)와 따로 둘 다 걸림
 //    stores/{매장}/usageMonthly/{YYYY-MM}   { month, milli, calls, inTok, outTok, chars, f_<기능>_milli, f_<기능>_calls }   ← 달마다 새로(서울 시각)
-//    기능 스위치는 stores/{매장}.features.aiGameInfo · aiTranslate (stores.js FEATURE_DEFAULTS — 기본 켜짐)
+//    기능 스위치는 stores/{매장}.features.aiGameInfo · aiTranslate · googleTranslate (stores.js FEATURE_DEFAULTS — 기본 켜짐)
 //
 //  ■ 막는 규칙
 //    호출 직전 check(): 기능이 꺼졌으면 FEATURE_OFF(403), 이번 달 전체 사용량 ≥ 전체 한도면 CREDITS_EXHAUSTED(402),
@@ -37,7 +37,8 @@ const GOOGLE_MILLI_PER_CHAR = 20; // 백만 자 $20
 // 스위치로 켜고 끄는 AI 기능 (stores.js FEATURE_DEFAULTS와 같은 이름)
 const AI_FEATURES = {
   aiGameInfo: '게임 설명 AI',
-  aiTranslate: '자동 번역',
+  aiTranslate: '자동 번역(Claude)',
+  googleTranslate: '구글 번역', // 341차: Claude 번역과 따로 — 스위치·한도·사용량이 각각. 구글만 쓰는 매장·Claude가 실패했을 때의 대체
 };
 
 const MAX_LIMIT = 100_000_000; // 크레딧 (입력 실수 막기)

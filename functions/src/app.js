@@ -631,7 +631,7 @@ function createHandler({
       const storeId = cleanStoreId(body.storeId);
       const fields = cleanFeatures(body);
       const features = await stores.setFeatures(storeId, fields);
-      if (credits) credits.invalidate(storeId); // 338차: AI 스위치(aiGameInfo·aiTranslate)를 이 인스턴스가 바로 알게
+      if (credits) credits.invalidate(storeId); // 338차: AI 스위치(aiGameInfo·aiTranslate·googleTranslate)를 이 인스턴스가 바로 알게
       // 329차: 손님 폰(QR) 목록 스위치는 운영자만 — 설정 문서(listEnabled)에도 같이 적어 meta·catalog가 읽게 함
       if (Object.prototype.hasOwnProperty.call(fields, 'guestWeb') && guest && guest.setListEnabled) {
         await guest.setListEnabled(storeId, fields.guestWeb);
@@ -699,7 +699,7 @@ function createHandler({
       if (!credits) throw httpError(503, 'NO_CREDITS', '크레딧 기능이 연결되지 않았어요.');
       const storeId = cleanStoreId(body.storeId);
       if (!(await stores.exists(storeId))) throw httpError(404, 'NO_STORE', '없는 매장이에요.');
-      // 340차: 전체 한도(monthlyLimit)와 기능별 한도(featureLimits: { aiGameInfo: 숫자|null, aiTranslate: 숫자|null })를 같이 또는 따로 — 안 보낸 쪽은 그대로
+      // 340차: 전체 한도(monthlyLimit)와 기능별 한도(featureLimits: { aiGameInfo·aiTranslate·googleTranslate: 숫자|null })를 같이 또는 따로 — 안 보낸 쪽은 그대로
       const hasMonthly = Object.prototype.hasOwnProperty.call(body, 'monthlyLimit');
       const hasFeature = body.featureLimits !== undefined;
       if (!hasMonthly && !hasFeature) throw httpError(400, 'NOTHING', '월 한도를 보내 주세요(무제한이면 null).');
