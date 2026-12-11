@@ -1,17 +1,28 @@
 // 손님 폰 룰 설명 영상 (336차) — 주문 QR로 들어온 폰(세션 있음)에서만. 누를 때만 서버에서 재생 주소를 받음(자동 재생·미리 받기 없음).
-//   화질: 보통(720p) 기본, 높은 화질(1080p)이 있으면 고르기. 목차를 누르면 그 시간으로. 외국어 자막(en·zh·ja)은 손님 언어로 기본 켜짐.
+//   화질: 보통(720p) 기본, 높은 화질(1080p)이 있으면 고르기. 목차를 누르면 그 시간으로. 외국어 자막(en·zh·ja)은 어떤 언어 설정이든 [자막] 버튼으로 고름(손님 언어와 같은 자막이 있으면 처음부터 켜짐, 한국어면 꺼짐).
 //   자막 파일은 다른 주소(R2)라 CORS가 막히면 자막 없이 다시 틂 — 영상은 그대로 나옴.
-import { useContext, useRef, useState } from 'preact/hooks';
+import { useContext, useEffect, useRef, useState } from 'preact/hooks';
 import { GuestApi } from './ctx.js';
 import { videoQualities, sizeMb, subtitleTracks, chapterText, clockText } from './lib.js';
+
+const SUB_NAME = { en: 'English', zh: '中文', ja: '日本語' }; // 자막 이름은 어느 화면 언어에서든 그 나라 글자로
 
 export function RuleVideo({ gameId, t, lang }) {
   const api = useContext(GuestApi);
   const [st, setSt] = useState({ phase: 'idle' }); // idle | loading | ready | none | error
   const [q, setQ] = useState('720');
   const [cors, setCors] = useState(true); // 자막을 쓰려면 crossorigin이 필요 — 막히면 false로 다시
+  const [sub, setSub] = useState('off'); // 켠 자막 언어: off | en | zh | ja
   const vref = useRef(null);
   const resume = useRef(0);
+  // 고른 자막만 보이게 — 영상 칸이 새로 만들어질 때(화질 바꿈)·자막 파일이 늦게 올 때마다 다시 맞춤
+  const applySub = () => {
+    const v = vref.current;
+    const list = v && v.textTracks;
+    if (!list) return;
+    for (let i = 0; i < list.length; i++) list[i].mode = list[i].language === sub ? 'showing' : 'disabled';
+  };
+  useEffect(applySub, [sub, st.phase, q, cors]);
   if (!api) return null;
 
   const load = async () => {
@@ -22,6 +33,8 @@ export function RuleVideo({ gameId, t, lang }) {
       if (!qs.length) { setSt({ phase: 'none' }); return; }
       setQ(qs[0].q);
       setCors(true);
+      const first = subtitleTracks(res, lang).find((x) => x.on);
+      setSub(first ? first.lang : 'off'); // 손님 언어와 같은 자막이 있으면 처음부터 켬, 한국어면 꺼짐
       setSt({ phase: 'ready', res, qs });
     } catch (e) {
       setSt({ phase: e && (e.code === 'NO_VIDEO' || e.status === 404) ? 'none' : 'error' });
@@ -66,10 +79,10 @@ export function RuleVideo({ gameId, t, lang }) {
           playsInline
           preload="metadata"
           crossOrigin={tracks.length ? 'anonymous' : undefined}
-          onLoadedMetadata={() => { if (resume.current > 0 && vref.current) { vref.current.currentTime = resume.current; resume.current = 0; } }}
+          onLoadedMetadata={() => { applySub(); if (resume.current > 0 && vref.current) { vref.current.currentTime = resume.current; resume.current = 0; } }}
           onError={() => { if (tracks.length) setCors(false); else setSt({ phase: 'error' }); }}
         >
-          {tracks.map((x) => <track kind="subtitles" srclang={x.lang} label={x.lang === 'en' ? 'English' : x.lang === 'zh' ? '中文' : '日本語'} src={x.url} default={x.on} />)}
+          {tracks.map((x) => <track kind="subtitles" srclang={x.lang} label={SUB_NAME[x.lang]} src={x.url} />)}
         </video>
         {qs.length > 1 && (
           <div class="chips wrap vq" role="group" aria-label={t.video}>
@@ -90,7 +103,17 @@ export function RuleVideo({ gameId, t, lang }) {
             </ol>
           </div>
         )}
-        {lang !== 'ko' && tracks.length > 0 && <p class="vnote">{t.videoSubs}</p>}
+        {tracks.length > 0 && (
+          <div class="vsub">
+            <b>{t.videoSub}</b>
+            <div class="chips wrap" role="group" aria-label={t.videoSub}>
+              <button class={`chip ${sub === 'off' ? 'on' : ''}`} aria-pressed={sub === 'off'} onClick={() => setSub('off')}>{t.videoSubOff}</button>
+              {tracks.map((x) => (
+                <button class={`chip ${sub === x.lang ? 'on' : ''}`} aria-pressed={sub === x.lang} onClick={() => setSub(x.lang)}>{SUB_NAME[x.lang]}</button>
+              ))}
+            </div>
+          </div>
+        )}
       </>
     );
   }

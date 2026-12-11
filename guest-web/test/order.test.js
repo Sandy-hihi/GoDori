@@ -346,6 +346,14 @@ test('화면: 게임 상세에 룰 영상(누를 때만 주소 받음·화질 �
     assert.match(s.$$('.vchaps li')[1].textContent, /1:15진행/);
     await s.click(s.$$('.vq .chip')[1]);
     await s.until(() => s.$('video').getAttribute('src') === 'https://r2/1080.mp4', '높은 화질');
+    // 자막: 화면 언어(한국어)와 상관없이 고를 수 있음 — 처음엔 꺼짐
+    assert.equal(s.$$('.vsub .chip').length, 3); // 끄기 · English · 中文 (일본어 파일은 시험 데이터에 없음)
+    assert.equal(s.$('.vsub .chip.on').textContent, '끄기');
+    assert.equal(s.$$('video track').length, 2);
+    await s.click(s.$$('.vsub .chip')[1]);
+    assert.equal(s.$('.vsub .chip.on').textContent, 'English');
+    await s.click(s.$$('.vsub .chip')[0]);
+    assert.equal(s.$('.vsub .chip.on').textContent, '끄기');
   } finally { await s.close(); }
 
   const list = await boot('/s/p6', { ...sv.handlers });
