@@ -9,6 +9,7 @@ import 'admin_store_settings_screen.dart';
 import 'admin_home_layout_screen.dart';
 
 import 'package:boardpad/services/bgg_service.dart';
+import 'package:boardpad/services/guest_catalog_service.dart';
 import 'package:boardpad/services/rule_video_service.dart';
 import 'package:boardpad/widgets/rule_video_chapters_editor.dart';
 import 'package:boardpad/utils/mp4_info.dart';
@@ -1686,19 +1687,48 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                       ),
                       AdminPrimaryButton(icon: Icons.add, label: '게임 추가', onPressed: () => _openPanel(() => _buildAddCard(_registeredIds))),
                       // 92차: 패드는 게임 목록을 하루 1번만 받음(game_catalog.dart) — 게임을 추가·수정·삭제·숨김한 뒤 누르면 모든 패드가 다시 받음
-                      Tooltip(
-                        message: '패드는 게임 목록을 하루 1번만 받아요.\n게임을 추가·수정·삭제·숨김한 뒤 누르면 모든 패드가 바로 다시 받아요.',
-                        child: AdminPrimaryButton(
-                          icon: Icons.sync,
-                          label: '손님 앱 새로고침',
-                          color: kAdminNavy,
-                          onPressed: () async {
-                            await StoreScope.col('settings')
-                                .doc('appRefresh')
-                                .set({'gamesUpdatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
-                            _toast('패드들이 게임 목록을 다시 받아요. (패드는 평소 하루 1번만 받아요)');
-                          },
-                        ),
+                      // 346차: 매장 종류에 따라 새로고침 대상이 다름 — 패드만(기존) / 손님 폰(QR)만(QR 전용 매장) / 둘 다(패드+폰 켠 매장)
+                      StreamBuilder<StoreFeatures>(
+                        stream: _features,
+                        initialData: StoreFeaturesService.last,
+                        builder: (context, snap) {
+                          final f = snap.data;
+                          final phoneOn = f != null && (f.guestWeb || f.guestOrder);
+                          final padOn = f == null || !f.qrOnly;
+                          final String label = !padOn ? '손님 폰 새로고침' : (phoneOn ? '패드·손님 폰 새로고침' : '손님 앱 새로고침');
+                          final String tip = !padOn
+                              ? '손님 폰(QR) 게임 목록·메뉴를 새로 만들어요.\n게임을 추가·수정·삭제·숨김한 뒤 누르면 손님 폰에 바로 보여요.'
+                              : (phoneOn
+                                  ? '패드는 게임 목록을 하루 1번만 받고, 손님 폰도 목록을 따로 만들어 둬요.\n게임을 바꾼 뒤 누르면 패드와 손님 폰 둘 다 바로 새로 받아요.'
+                                  : '패드는 게임 목록을 하루 1번만 받아요.\n게임을 추가·수정·삭제·숨김한 뒤 누르면 모든 패드가 바로 새로 받아요.');
+                          return Tooltip(
+                            message: tip,
+                            child: AdminPrimaryButton(
+                              icon: Icons.sync,
+                              label: label,
+                              color: kAdminNavy,
+                              onPressed: () async {
+                                if (padOn) {
+                                  await StoreScope.col('settings')
+                                      .doc('appRefresh')
+                                      .set({'gamesUpdatedAt': FieldValue.serverTimestamp()}, SetOptions(merge: true));
+                                }
+                                if (!phoneOn) {
+                                  _toast('패드들이 게임 목록을 다시 받아요. (패드는 평소 하루 1번만 받아요)');
+                                  return;
+                                }
+                                try {
+                                  final n = await rebuildGuestPhoneCatalog();
+                                  _toast(padOn
+                                      ? '패드와 손님 폰이 게임 목록을 다시 받아요${n == null ? '' : ' (손님 폰 게임 $n개)'}.'
+                                      : '손님 폰 목록을 새로 만들었어요${n == null ? '' : ' (게임 $n개)'}.');
+                                } catch (e) {
+                                  _toast('${padOn ? '패드는 새로고침했지만 ' : ''}손님 폰 목록은 새로 만들지 못했어요: ${e.toString().replaceFirst('Exception: ', '')}', error: true);
+                                }
+                              },
+                            ),
+                          );
+                        },
                       ),
                     ],
                   ),

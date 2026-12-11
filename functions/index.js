@@ -379,6 +379,7 @@ function createGameStore(db) {
 // 재생 때마다 읽지 않게 1분 기억 (운영자가 바꾸면 그 인스턴스는 바로 비움)
 function createSharedVideos(db) {
   const { FieldValue } = require('firebase-admin/firestore');
+  const { syncAliasCopies } = require('./src/video');
   const ref = db.collection('shared').doc('ruleVideos');
   let cache = null;
   let cacheAt = 0;
@@ -404,6 +405,26 @@ function createSharedVideos(db) {
         else e[field] = info;
         if (!e.q1080 && !e.q720) delete videos[bggId];
         else videos[bggId] = { ...e, updatedAt: new Date() };
+        syncAliasCopies(videos); // 348차: 연결된 BGG 번호의 사본도 같이 (같은 문서·같은 쓰기 1번)
+        tx.set(ref, { videos, updatedAt: FieldValue.serverTimestamp() });
+      });
+      cache = null;
+    },
+    // 348차: aliasId(다른 판 BGG 번호)가 primaryId의 영상을 같이 쓰게 함. primaryId가 null이면 연결 풀기
+    async setAlias(aliasId, primaryId) {
+      await db.runTransaction(async (tx) => {
+        const doc = await tx.get(ref);
+        const videos = { ...((doc.exists && doc.get('videos')) || {}) };
+        if (primaryId == null) {
+          if (!(videos[aliasId] && videos[aliasId].aliasOf)) return;
+          delete videos[aliasId];
+        } else {
+          const m = videos[primaryId];
+          if (!m || m.aliasOf || (!m.q1080 && !m.q720)) throw new Error('원래 영상이 없어요');
+          const cur = videos[aliasId];
+          if (cur && !cur.aliasOf) throw new Error('이미 따로 올린 영상이 있어요');
+          videos[aliasId] = { ...m, aliasOf: primaryId };
+        }
         tx.set(ref, { videos, updatedAt: FieldValue.serverTimestamp() });
       });
       cache = null;

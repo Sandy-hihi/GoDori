@@ -18,6 +18,11 @@
 //   재생: 매장 영상(games.ruleVideo)이 있으면 그것, 없으면 그 게임 geekId의 공용 영상
 //   POST /api/ops/shared-video/upload-url { bggId, quality, size, contentType } · confirm { bggId, quality, key, meta, title } · delete { bggId, quality }
 //   GET  /api/ops/shared-video/list  (운영자, app.js opsRoute)
+// 348차 BGG 연결: 룰이 같은 다른 판(예: 버건디의 성 2011·2019판)은 BGG 번호만 더 연결해서 영상 하나를 같이 씀
+//   POST /api/ops/shared-video/alias { bggId: 원래 영상 번호, aliasId: 연결할 번호 } · /alias-remove { aliasId }
+//   기록: shared/ruleVideos.videos[연결한 번호] = { ...원래 영상 기록 사본, aliasOf: 원래 번호 } — 서버가 원래 영상이 바뀔 때마다 사본을 다시 만듦
+//   (패드·손님 폰은 번호로 찾기만 하므로 앱 고침 없이 그대로 동작, 파일은 R2에 한 벌, 읽기·쓰기 횟수도 그대로)
+//   연결된 번호는 직접 올리기·목차·자막·지우기를 막음(원래 번호에서 함). 원래 영상을 다 지우면 연결도 같이 사라짐
 //
 // 146차 매장 인트로 영상: 운영자가 매장마다 3~10초짜리 짧은 영상을 하나 올리면, 그 매장 패드에서 룰 영상 앞에 먼저 나옴
 //   파일 키 rule-videos/_intro/<매장>/<시각>_intro.mp4   기록 Firestore _ops/introVideos { videos: { <매장>: info } } (서버만)
@@ -203,6 +208,14 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
 
   function needShared() {
     if (!shared) throw httpError(503, 'NO_SHARED', '공용 영상 기능이 연결되지 않았어요.');
+  }
+
+  // 348차: 연결된 BGG 번호(aliasOf 사본)는 직접 고치지 않음 — 원래 번호에서 고침
+  function notAlias(entry, bggId) {
+    if (entry && entry.aliasOf) {
+      throw httpError(409, 'IS_ALIAS', `BGG #${bggId}는 BGG #${entry.aliasOf}의 영상에 연결돼 있어요. 영상·목차·자막은 #${entry.aliasOf}에서 고치거나, 연결을 푼 뒤 다시 해 주세요.`);
+    }
+    return entry;
   }
 
   function needIntros() {
@@ -469,7 +482,7 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
   async function sharedChapters(body) {
     needShared();
     const bggId = cleanBggId(body.bggId);
-    const entry = await shared.get(bggId);
+    const entry = notAlias(await shared.get(bggId), bggId); // 348차
     if (!entry || (!entry.q1080 && !entry.q720)) throw httpError(404, 'NO_VIDEO', '이 BGG 번호의 공용 영상이 없어요.');
     const { chapters, translated } = await withTranslations(cleanChapters(body.chapters, durationOf(entry)), entry.chapters);
     await shared.set(bggId, 'chapters', chapters.length ? chapters : null);
@@ -494,6 +507,7 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
     needStorage();
     needShared();
     const bggId = cleanBggId(body.bggId);
+    notAlias(await shared.get(bggId), bggId); // 348차
     const { quality, contentType } = checkUpload(body);
     const key = `${SHARED_PREFIX}${bggId}/${now()}_${quality}.mp4`;
     return { uploadUrl: storage.uploadUrl(key, contentType, UPLOAD_EXPIRES), key, contentType, expiresIn: UPLOAD_EXPIRES };
@@ -507,7 +521,7 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
     const title = String(body.title == null ? '' : body.title).replace(/\s+/g, ' ').trim().slice(0, 100);
     const info = await checkUploaded(String(body.key || ''), `${SHARED_PREFIX}${bggId}/`, quality, body.meta);
     const field = `q${quality}`;
-    const entry = await shared.get(bggId);
+    const entry = notAlias(await shared.get(bggId), bggId); // 348차
     const old = entry && entry[field] && entry[field].key;
     await shared.set(bggId, field, info, title || (entry && entry.title) || '');
     if (old && old !== info.key) {
@@ -521,7 +535,7 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
     needShared();
     const bggId = cleanBggId(body.bggId);
     const quality = cleanQuality(body.quality || 'all', { allowAll: true });
-    const entry = (await shared.get(bggId)) || {};
+    const entry = notAlias((await shared.get(bggId)) || {}, bggId); // 348차
     const fields = quality === 'all' ? QUALITIES.map((q) => `q${q}`) : [`q${quality}`];
     for (const f of fields) {
       const key = entry[f] && entry[f].key;
@@ -539,8 +553,14 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
     const iso = (d) => (d && typeof d.toDate === 'function' ? d.toDate() : d instanceof Date ? d : null);
     const out = [];
     let bytes = 0;
+    const aliases = {}; // 348차: 원래 번호 → 연결된 번호들 (연결된 번호는 따로 줄을 만들지 않고 용량도 다시 세지 않음)
     for (const [bggId, e] of Object.entries(map)) {
+      if (e && e.aliasOf) (aliases[e.aliasOf] = aliases[e.aliasOf] || []).push(bggId);
+    }
+    for (const [bggId, e] of Object.entries(map)) {
+      if (e && e.aliasOf) continue;
       const item = { bggId, title: (e && e.title) || '' };
+      if (aliases[bggId]) item.aliases = aliases[bggId].sort((a, b) => Number(a) - Number(b));
       for (const q of QUALITIES) {
         const v = e && e[`q${q}`];
         if (v && v.key) {
@@ -757,7 +777,7 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
   async function sharedSubtitles(body) {
     needShared();
     const bggId = cleanBggId(body.bggId);
-    const entry = await shared.get(bggId);
+    const entry = notAlias(await shared.get(bggId), bggId); // 348차
     if (!entry || (!entry.q1080 && !entry.q720)) throw httpError(404, 'NO_VIDEO', '이 BGG 번호의 공용 영상이 없어요.');
     const subs = await putSubs(`${SHARED_PREFIX}${bggId}/`, body, durationOf(entry));
     await shared.set(bggId, 'subs', subs);
@@ -765,8 +785,37 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
     return { subtitles: subsInfo(subs) };
   }
 
+  // 348차 BGG 연결 (운영자) { bggId: 원래 영상 번호, aliasId: 같은 영상을 쓸 다른 번호 }
+  async function sharedAlias(body) {
+    needShared();
+    if (!shared.setAlias) throw httpError(503, 'NO_ALIAS', 'BGG 연결 기능이 연결되지 않았어요.');
+    const bggId = cleanBggId(body.bggId);
+    const aliasId = cleanBggId(body.aliasId);
+    if (aliasId === bggId) throw httpError(400, 'SAME_BGG', '같은 번호는 연결할 수 없어요.');
+    const main = await shared.get(bggId);
+    if (!main || (!main.q1080 && !main.q720)) throw httpError(404, 'NO_VIDEO', `BGG #${bggId}의 공용 영상이 없어요. 영상부터 올려 주세요.`);
+    if (main.aliasOf) throw httpError(409, 'IS_ALIAS', `BGG #${bggId}는 이미 #${main.aliasOf}에 연결된 번호예요. 원래 영상 번호로 연결해 주세요.`);
+    const cur = await shared.get(aliasId);
+    if (cur && !cur.aliasOf) {
+      throw httpError(409, 'ALIAS_HAS_VIDEO', `BGG #${aliasId}에는 이미 따로 올린 공용 영상이 있어요. 그 영상을 먼저 지운 뒤 연결해 주세요.`);
+    }
+    await shared.setAlias(aliasId, bggId);
+    return { ok: true, bggId, aliasId };
+  }
+
+  async function sharedAliasRemove(body) {
+    needShared();
+    if (!shared.setAlias) throw httpError(503, 'NO_ALIAS', 'BGG 연결 기능이 연결되지 않았어요.');
+    const aliasId = cleanBggId(body.aliasId);
+    const cur = await shared.get(aliasId);
+    if (!cur || !cur.aliasOf) throw httpError(404, 'NOT_ALIAS', `BGG #${aliasId}는 연결된 번호가 아니에요.`);
+    await shared.setAlias(aliasId, null);
+    return { ok: true, aliasId };
+  }
+
   return { uploadUrl, confirm, remove, playUrl, sharedUploadUrl, sharedConfirm, sharedRemove, sharedList, moveStoreToShared,
-    introUploadUrl, introConfirm, introRemove, introList, setChapters, sharedChapters, setSubtitles, sharedSubtitles };
+    introUploadUrl, introConfirm, introRemove, introList, setChapters, sharedChapters, setSubtitles, sharedSubtitles,
+    sharedAlias, sharedAliasRemove };
 }
 
 // 메모리 인트로 기록 (테스트·로컬 개발용) — Firestore 쪽은 index.js createIntroVideos
@@ -780,12 +829,37 @@ function createMemoryIntroVideos() {
   };
 }
 
+// 348차: 연결된 BGG 번호(aliasOf) 사본을 원래 영상 기록에서 다시 만듦 — videos 객체를 직접 고침.
+// 원래 영상이 없어졌거나 원래 번호 자신이 연결 번호면 사본을 지움. 반환: 바뀐 게 있으면 true
+function syncAliasCopies(videos) {
+  let changed = false;
+  for (const k of Object.keys(videos)) {
+    const a = videos[k];
+    if (!a || !a.aliasOf) continue;
+    const m = videos[a.aliasOf];
+    if (!m || m.aliasOf || (!m.q1080 && !m.q720)) {
+      delete videos[k];
+      changed = true;
+    } else {
+      videos[k] = { ...m, aliasOf: a.aliasOf };
+    }
+  }
+  return changed;
+}
+
 // 메모리 공용 영상 기록 (테스트·로컬 개발용) — Firestore 쪽은 index.js createSharedVideos
 function createMemorySharedVideos() {
   const map = new Map();
+  const clone = (v) => JSON.parse(JSON.stringify(v));
+  function sync() {
+    const obj = Object.fromEntries(map);
+    syncAliasCopies(obj);
+    map.clear();
+    for (const [k, v] of Object.entries(obj)) map.set(k, v);
+  }
   return {
     map,
-    async get(bggId) { return map.has(bggId) ? JSON.parse(JSON.stringify(map.get(bggId))) : null; },
+    async get(bggId) { return map.has(bggId) ? clone(map.get(bggId)) : null; },
     async set(bggId, field, info, title) {
       const e = map.get(bggId) || { title: '' };
       if (title) e.title = title;
@@ -793,9 +867,19 @@ function createMemorySharedVideos() {
       else e[field] = info;
       if (!e.q1080 && !e.q720) map.delete(bggId);
       else map.set(bggId, e);
+      sync();
+    },
+    async setAlias(aliasId, primaryId) {
+      if (primaryId == null) {
+        if (map.get(aliasId) && map.get(aliasId).aliasOf) map.delete(aliasId);
+        return;
+      }
+      const m = map.get(primaryId);
+      if (!m || m.aliasOf) throw new Error('원래 영상이 없어요');
+      map.set(aliasId, { ...clone(m), aliasOf: primaryId });
     },
     async list() { return Object.fromEntries(map); },
   };
 }
 
-module.exports = { createVideoApi, cleanChapters, cleanVtt, SUB_LANGS, MAX_CHAPTERS, createMemorySharedVideos, createMemoryIntroVideos, INTRO_PREFIX, INTRO_MAX_BYTES, MAX_BYTES, PLAY_EXPIRES, UPLOAD_EXPIRES, SHARED_PREFIX };
+module.exports = { createVideoApi, syncAliasCopies, cleanChapters, cleanVtt, SUB_LANGS, MAX_CHAPTERS, createMemorySharedVideos, createMemoryIntroVideos, INTRO_PREFIX, INTRO_MAX_BYTES, MAX_BYTES, PLAY_EXPIRES, UPLOAD_EXPIRES, SHARED_PREFIX };

@@ -48,9 +48,15 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
     if (q.isEmpty) return _videos;
     return [
       for (final v in _videos)
-        if ('${v['title'] ?? ''}'.replaceAll(' ', '').toLowerCase().contains(q) || '${v['bggId']}'.contains(q)) v,
+        if ('${v['title'] ?? ''}'.replaceAll(' ', '').toLowerCase().contains(q) ||
+            '${v['bggId']}'.contains(q) ||
+            _aliasesOf(v).any((a) => a.contains(q)))
+          v,
     ];
   }
+
+  /// 348차: 이 영상에 연결된 다른 판 BGG 번호들
+  List<String> _aliasesOf(Map<String, dynamic> v) => [for (final a in (v['aliases'] as List? ?? const [])) a.toString()];
 
   @override
   void dispose() {
@@ -230,7 +236,8 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
           ToolNotice(
             kind: ToolNoticeKind.danger,
             text: "'${v['title'] ?? ''}' (BGG #$bggId) 공용 영상(1080p·720p)을 지울까요?\n"
-                '이 영상을 쓰던 모든 매장 패드에서 안 나와요.',
+                '이 영상을 쓰던 모든 매장 패드에서 안 나와요.'
+                '${_aliasesOf(v).isEmpty ? '' : '\n연결된 BGG ${_aliasesOf(v).map((a) => '#$a').join(', ')}도 같이 안 나오고, 연결도 사라져요.'}',
           ),
         ],
         actions: [
@@ -247,6 +254,97 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
     } catch (e) {
       _snack('지우지 못했어요: $e', error: true);
     }
+  }
+
+  // 348차: BGG 연결 — 룰이 같은 다른 판(예: 2011판·2019판)의 BGG 번호를 이 영상에 연결.
+  // 연결한 번호의 게임도 같은 영상(파일은 한 벌)을 틀고, 영상·목차·자막은 원래 번호에서만 고침
+  Future<void> _editAliases(Map<String, dynamic> v) async {
+    final bggId = v['bggId'].toString();
+    final aliases = _aliasesOf(v);
+    final input = TextEditingController();
+    var busy = false;
+    var changed = false;
+    String? err;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
+        Future<void> run(Future<void> Function() job) async {
+          setD(() {
+            busy = true;
+            err = null;
+          });
+          try {
+            await job();
+            changed = true;
+          } catch (e) {
+            err = '$e';
+          }
+          if (ctx.mounted) setD(() => busy = false);
+        }
+
+        Future<void> add() => run(() async {
+              final id = input.text.trim();
+              if (!RegExp(r'^\d{1,9}$').hasMatch(id)) throw '연결할 BGG 번호(숫자)를 넣어 주세요.';
+              if (id == bggId || aliases.contains(id)) throw '이미 연결돼 있어요.';
+              await OpsService.addSharedVideoAlias(bggId, id);
+              aliases
+                ..add(id)
+                ..sort((a, b) => int.parse(a).compareTo(int.parse(b)));
+              input.clear();
+            });
+
+        return ToolDialogShell(
+          icon: Icons.link,
+          title: "BGG 연결 — ${(v['title'] ?? '').toString().isEmpty ? '' : '${v['title']} '}#$bggId",
+          width: 500,
+          children: [
+            const ToolNotice(
+                text: '룰이 같은 다른 판(예: 2011년판·2019년판)의 BGG 번호를 연결하면, 그 번호의 게임도 이 영상을 같이 써요. '
+                    '영상 파일은 한 벌이라 저장비가 늘지 않아요. 패드에는 다음 날(또는 매장이 "손님 앱 새로고침"을 누르면) 보여요.'),
+            const SizedBox(height: 12),
+            const ToolHeading('연결된 BGG 번호'),
+            const SizedBox(height: 6),
+            if (aliases.isEmpty) const Text('아직 없어요.', style: TextStyle(color: Colors.black54)),
+            for (final a in aliases)
+              Row(children: [
+                Expanded(child: Text('• BGG #$a')),
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => run(() async {
+                            await OpsService.removeSharedVideoAlias(a);
+                            aliases.remove(a);
+                          }),
+                  child: const Text('연결 풀기', style: TextStyle(color: kAdminDanger)),
+                ),
+              ]),
+            const SizedBox(height: 12),
+            Row(children: [
+              SizedBox(
+                width: 180,
+                child: TextField(
+                  controller: input,
+                  keyboardType: TextInputType.number,
+                  decoration: toolInput(label: '연결할 BGG 번호', hint: '예: 2019판 번호'),
+                  onSubmitted: busy ? null : (_) => add(),
+                ),
+              ),
+              const SizedBox(width: 12),
+              busy
+                  ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+                  : AdminToolGroup(children: [AdminToolButton(icon: Icons.add_link, label: '연결', onPressed: add)]),
+            ]),
+            if (err != null) ...[
+              const SizedBox(height: 10),
+              ToolNotice(text: err!, kind: ToolNoticeKind.danger),
+            ],
+          ],
+          actions: [ToolDialogButton(label: '닫기', primary: true, onPressed: () => Navigator.pop(ctx))],
+        );
+      }),
+    );
+    input.dispose();
+    if (changed) await _load();
   }
 
   // 157차: 목차 (손님 패드 재생바 구간 표시)
@@ -312,6 +410,7 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
           icon: Icons.video_library_outlined,
           title: '공용 룰 영상',
           subtitle: 'BGG 번호 기준으로 한 번만 올리면, 그 게임이 있는 모든 매장 패드에서 재생돼요. 매장이 직접 올린 영상이 있으면 그게 먼저예요.\n'
+              '룰이 같은 다른 판(예: 2011·2019판)은 목록의 "BGG 연결"로 번호만 더 이어 붙이면 영상 하나를 같이 써요.\n'
               '패드는 게임 목록을 하루 1번만 받아서, 새 영상은 다음 날부터(또는 매장이 "손님 앱 새로고침"을 누르면 바로) 보여요.',
         ),
         const SizedBox(height: 12),
@@ -431,7 +530,8 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
                   title: Text("${(v['title'] ?? '').toString().isEmpty ? '(이름 없음)' : v['title']}  ·  BGG #${v['bggId']}"),
                   subtitle: Text('${_qualityText(v, '1080')}   /   ${_qualityText(v, '720')}'
                       '${v['chapters'] is List && (v['chapters'] as List).isNotEmpty ? '   /   목차 ${(v['chapters'] as List).length}개' : '   /   목차 없음'}'
-                      '${_chaptersStale(v) ? '  ⚠ 목차가 예전 영상 기준일 수 있음' : ''}'),
+                      '${_chaptersStale(v) ? '  ⚠ 목차가 예전 영상 기준일 수 있음' : ''}'
+                      '${_aliasesOf(v).isEmpty ? '' : '   /   연결 BGG ${_aliasesOf(v).map((a) => '#$a').join(', ')}'}'),
                   trailing: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 640),
                     child: FittedBox(
@@ -445,6 +545,11 @@ class _OpsSharedVideosTabState extends State<OpsSharedVideosTab> {
                           icon: Icons.format_list_numbered,
                           label: v['chapters'] is List && (v['chapters'] as List).isNotEmpty ? '목차 고치기' : '목차 넣기',
                           onPressed: _busyKey != null ? null : () => _editChapters(v),
+                        ),
+                        AdminToolButton(
+                          icon: Icons.link,
+                          label: _aliasesOf(v).isEmpty ? 'BGG 연결' : 'BGG 연결 ${_aliasesOf(v).length}',
+                          onPressed: _busyKey != null ? null : () => _editAliases(v),
                         ),
                         AdminToolButton(
                           icon: Icons.delete_outline,

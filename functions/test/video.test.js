@@ -707,3 +707,71 @@ test('338차 자막: 손님 폰 요청(guest)이면 자막 글자를 서버가 �
   const g3 = await ctx.video.playUrl({ gameId: 'g1', count: '0' }, 'platform6', { guest: true });
   assert.equal(g3.subtitleText, undefined);
 });
+
+test('348차 BGG 연결: 같은 영상을 다른 판 BGG 번호가 같이 씀 — 재생·목록·막는 것들·원래 영상이 바뀌면 따라감·지우면 연결도 사라짐', async () => {
+  const ctx = setupShared();
+  ctx.games.docs.get('g2').geekId = '2011'; // 판이 다른 게임(예: 2011판)
+  ctx.games.docs.get('g1').geekId = '13';
+  const alias = (body, token = 'ops-token') => ctx.h(req('POST', '/api/ops/shared-video/alias', { token, body }));
+  const unalias = (body) => ctx.h(req('POST', '/api/ops/shared-video/alias-remove', { token: 'ops-token', body }));
+  const playOf = (gameId) => ctx.h(req('GET', '/api/video/play-url', { token: 'guest-token', query: { gameId } }));
+
+  // 영상이 없는 번호로는 연결 못 함 · 운영자만 · 같은 번호 거절 · 숫자 아님 거절
+  assert.equal((await alias({ bggId: '13', aliasId: '2011' })).status, 404);
+  await sharedUpload(ctx, '13', '1080', 2000, '카탄');
+  assert.equal((await alias({ bggId: '13', aliasId: '2011' }, 'admin-token')).status, 403);
+  assert.equal((await alias({ bggId: '13', aliasId: '13' })).status, 400);
+  assert.equal((await alias({ bggId: '13', aliasId: 'x' })).status, 400);
+  assert.equal((await playOf('g2')).status, 404); // 연결 전엔 g2에 영상 없음
+
+  // 연결 → g2(2011판)도 같은 영상(같은 파일)으로 재생
+  const ok = await alias({ bggId: '13', aliasId: '2011' });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(ctx.shared.map.get('2011').aliasOf, '13');
+  const play = await playOf('g2');
+  assert.equal(play.status, 200, JSON.stringify(play.body));
+  assert.equal(play.body.shared, true);
+  assert.ok(play.body.q1080.url.includes('rule-videos/_shared/13/'));
+
+  // 목록: 원래 번호 한 줄에 aliases, 용량은 한 번만
+  const list = await ctx.h(req('GET', '/api/ops/shared-video/list', { token: 'ops-token' }));
+  assert.equal(list.body.videos.length, 1);
+  assert.deepEqual(list.body.videos[0].aliases, ['2011']);
+  assert.equal(list.body.totalBytes, 2000);
+
+  // 연결된 번호는 직접 올리기·목차·자막·지우기·다른 번호의 연결 대상이 될 수 없음
+  const blocked = [
+    await ctx.h(req('POST', '/api/ops/shared-video/upload-url', { token: 'ops-token', body: { bggId: '2011', quality: '1080', size: 10, contentType: 'video/mp4' } })),
+    await ctx.h(req('POST', '/api/ops/shared-video/chapters', { token: 'ops-token', body: { bggId: '2011', chapters: [{ t: 0, title: '규칙' }] } })),
+    await ctx.h(req('POST', '/api/ops/shared-video/delete', { token: 'ops-token', body: { bggId: '2011', quality: 'all' } })),
+    await alias({ bggId: '2011', aliasId: '2019' }),
+  ];
+  for (const r of blocked) assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.ok(ctx.shared.map.has('13'));
+
+  // 따로 올린 영상이 있는 번호에는 연결 못 함
+  await sharedUpload(ctx, '2019', '1080', 500, '다른 영상');
+  const dup = await alias({ bggId: '13', aliasId: '2019' });
+  assert.equal(dup.status, 409);
+  assert.equal(ctx.shared.map.get('2019').aliasOf, undefined);
+
+  // 원래 영상에 목차를 넣으면 연결된 번호 사본도 따라감
+  const ch = await ctx.h(req('POST', '/api/ops/shared-video/chapters', { token: 'ops-token', body: { bggId: '13', chapters: [{ t: 0, title: '준비' }] } }));
+  assert.equal(ch.status, 200, JSON.stringify(ch.body));
+  assert.equal(ctx.shared.map.get('2011').chapters[0].title, '준비');
+  assert.equal((await playOf('g2')).body.chapters[0].title, '준비');
+
+  // 연결 풀기 → 다시 영상 없음. 원래 영상은 그대로
+  assert.equal((await unalias({ aliasId: '2011' })).status, 200);
+  assert.equal(ctx.shared.map.has('2011'), false);
+  assert.equal((await playOf('g2')).status, 404);
+  assert.equal((await unalias({ aliasId: '2011' })).status, 404); // 이미 풀림
+  assert.equal((await unalias({ aliasId: '13' })).status, 404); // 연결 번호가 아님
+  assert.equal((await playOf('g1')).status, 200);
+
+  // 다시 연결한 뒤 원래 영상을 다 지우면 연결도 같이 사라짐 (남은 연결이 영상 있는 것처럼 보이지 않게)
+  await alias({ bggId: '13', aliasId: '2011' });
+  assert.equal((await ctx.h(req('POST', '/api/ops/shared-video/delete', { token: 'ops-token', body: { bggId: '13', quality: 'all' } }))).status, 200);
+  assert.equal(ctx.shared.map.has('2011'), false);
+  assert.equal((await playOf('g2')).status, 404);
+});

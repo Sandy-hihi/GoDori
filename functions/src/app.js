@@ -746,6 +746,8 @@ function createHandler({
       'POST /api/ops/shared-video/move-store': 'moveStoreToShared', // 93차: 매장 영상 → 공용 { storeId, dryRun }
       'POST /api/ops/shared-video/chapters': 'sharedChapters', // 157차: 목차 { bggId, chapters }
       'POST /api/ops/shared-video/subtitles': 'sharedSubtitles', // 186차: 외국어 자막 { bggId, subs: { en, zh, ja } }
+      'POST /api/ops/shared-video/alias': 'sharedAlias', // 348차: BGG 연결 { bggId: 원래 번호, aliasId }
+      'POST /api/ops/shared-video/alias-remove': 'sharedAliasRemove', // 348차: 연결 풀기 { aliasId }
     };
     const sharedFn = sharedRoutes[`${req.method} ${path}`];
     if (sharedFn) {

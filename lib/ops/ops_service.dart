@@ -294,4 +294,11 @@ class OpsService {
 
   static Future<void> deleteSharedVideo(String bggId, {String quality = 'all'}) =>
       _call('POST', '/api/ops/shared-video/delete', body: {'bggId': bggId, 'quality': quality});
+
+  /// 348차: 룰이 같은 다른 판의 BGG 번호를 공용 영상에 연결 (bggId = 원래 영상 번호, aliasId = 연결할 번호)
+  static Future<void> addSharedVideoAlias(String bggId, String aliasId) =>
+      _call('POST', '/api/ops/shared-video/alias', body: {'bggId': bggId, 'aliasId': aliasId});
+
+  static Future<void> removeSharedVideoAlias(String aliasId) =>
+      _call('POST', '/api/ops/shared-video/alias-remove', body: {'aliasId': aliasId});
 }
