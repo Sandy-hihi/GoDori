@@ -63,6 +63,10 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
   final _loginKey = GlobalKey();
   final _viewportKey = GlobalKey();
   final _scroll = ScrollController();
+  // 329차: 손님 폰(QR) 카드·요약·칩은 운영자가 켠 매장에서만 (꺼진 매장은 화면에도, 읽기에도 없음)
+  bool _guestOn = (StoreFeaturesService.last?.guestWeb ?? false) || (StoreFeaturesService.last?.guestOrder ?? false);
+  StreamSubscription<StoreFeatures>? _guestSub;
+  List<_Section> get _visibleSections => [for (final s in _sections) if (s.id != 'guestWeb' || _guestOn) s];
   late final Stream<OrderFlow> _flowStream = OrderFlowService.watch();
   late final Stream<StoreFeatures> _featureStream = StoreFeaturesService.watch();
   late final Stream<StoreFeatures> _helpFeatureStream = StoreFeaturesService.watch(); // 도움말 칸용(구독 따로)
@@ -100,12 +104,13 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
     if (_jumping || !_scroll.hasClients) return;
     final viewport = _viewportKey.currentContext?.findRenderObject() as RenderBox?;
     if (viewport == null) return;
-    var next = _sections.first.id;
+    final secs = _visibleSections;
+    var next = secs.first.id;
     final pos = _scroll.position;
     if (pos.pixels >= pos.maxScrollExtent - 4 && pos.maxScrollExtent > 0) {
-      next = _sections.last.id;
+      next = secs.last.id;
     } else {
-      for (final s in _sections) {
+      for (final s in secs) {
         final box = s.key.currentContext?.findRenderObject() as RenderBox?;
         if (box == null || !box.attached) continue;
         if (box.localToGlobal(Offset.zero, ancestor: viewport).dy <= 120) next = s.id;
@@ -116,6 +121,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
 
   @override
   void dispose() {
+    _guestSub?.cancel();
     _scroll.dispose();
     super.dispose();
   }
@@ -124,6 +130,10 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    _guestSub = StoreFeaturesService.watch().listen((f) {
+      final on = f.guestWeb || f.guestOrder;
+      if (on != _guestOn && mounted) setState(() => _guestOn = on);
+    }, onError: (_) {});
     // 302차: 탭을 옮겼다 돌아올 때 빈 화면 없이 마지막 값으로 바로 그림 (읽기 횟수는 그대로)
     if (_lastCount != null) {
       _saved = _lastCount;
@@ -321,8 +331,10 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
           const SizedBox(height: 24),
           AlertSoundsCard(key: _soundsKey), // 312차: 관리자 패드 알림음 3종 파일·크기
           const SizedBox(height: 24),
-          GuestWebCard(key: _guestWebKey), // 327차: 손님 폰(QR)으로 게임 목록 보기
-          const SizedBox(height: 24),
+          if (_guestOn) ...[
+            GuestWebCard(key: _guestWebKey), // 327차: 손님 폰(QR) — 329차: 운영자가 켠 매장만
+            const SizedBox(height: 24),
+          ],
           _LoginCard(key: _loginKey),
         ],
       ),
@@ -395,7 +407,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
       spacing: 8,
       runSpacing: 8,
       children: [
-        for (final s in _sections)
+        for (final s in _visibleSections)
           ActionChip(
             avatar: Icon(s.icon, size: 18, color: s.id == _active ? Colors.white : _navy),
             label: Text(s.label,
@@ -544,7 +556,8 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
               Text(v ?? '…', style: v == null || v == '모두 기본음' ? const TextStyle(color: Colors.black45) : _valueStyle),
             ),
           ),
-          // 327차: 손님 폰(QR) — 카드가 읽은 값(따로 안 읽음)
+          // 327차: 손님 폰(QR) — 카드가 읽은 값(따로 안 읽음). 329차: 운영자가 켠 매장만
+          if (_guestOn)
           ValueListenableBuilder<String?>(
             valueListenable: GuestWebCard.summary,
             builder: (context, v, _) => _summaryRow(
@@ -645,7 +658,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
                 child: Text('바로가기', style: TextStyle(fontSize: 13, color: Colors.black54)),
               ),
               link(Icons.restaurant_menu, '음식 메뉴 관리', () => _navigate('menu')),
-              link(Icons.dashboard_customize_outlined, '홈 화면 꾸미기', () => _navigate('home')),
+              if (f?.qrOnly != true) link(Icons.dashboard_customize_outlined, '홈 화면 꾸미기', () => _navigate('home')),
               if (f?.tossPos == true)
                 link(
                   Icons.point_of_sale_outlined,

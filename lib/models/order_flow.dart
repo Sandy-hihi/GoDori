@@ -115,6 +115,13 @@ enum OrderFlow {
         return payAtPickup ? '결제 대기' : '수령 대기';
       case 'completed':
         return isPickup ? (payAtPickup ? '결제·전달 끝' : '전달 끝') : '서빙 끝';
+      // 330차: 손님 폰 주문(QR) 상태 — 주문 기록 등에서 글자로 보이게
+      case 'awaiting':
+        return '확인 대기';
+      case 'rejected':
+        return '거절함';
+      case 'expired':
+        return '시간 초과';
     }
     return status;
   }

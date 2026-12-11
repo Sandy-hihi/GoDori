@@ -190,3 +190,150 @@ export function parsePath(pathname) {
   if (!m[3]) return null;
   return { kind: 'table', store: m[2].toLowerCase(), table: Number(m[3]) };
 }
+
+// ── 334차: 주문 (메뉴·장바구니·세션·주문 상태) — 모두 순수 함수(시험하기 쉬움) ──
+const trOf = (o, lang, field = 'name') => (lang !== 'ko' && o && o.tr && o.tr[lang]) || o[field] || '';
+export const menuName = (m, lang) => trOf(m, lang);
+export const groupName = (g, lang) => trOf(g, lang);
+export const optionName = (o, lang) => trOf(o, lang);
+export function categoryName(c, lang) {
+  return (lang !== 'ko' && c.tr && c.tr[lang]) || c.name;
+}
+
+// 가격 글자: 한국어는 12,000원, 그 밖에는 ₩12,000
+export function won(n, lang) {
+  const s = Math.max(0, Math.trunc(Number(n) || 0)).toLocaleString('en-US');
+  return lang === 'ko' ? `${s}원` : `₩${s}`;
+}
+
+// 메뉴를 카테고리별로 — 품절은 카테고리 안에서 맨 뒤로(손님 패드와 같게). 메뉴가 없는 카테고리는 뺌
+export function menuSections(menu) {
+  const by = new Map();
+  for (const it of menu.items || []) {
+    if (!by.has(it.category)) by.set(it.category, []);
+    by.get(it.category).push(it);
+  }
+  const out = [];
+  for (const c of menu.categories || []) {
+    const items = by.get(c.name) || [];
+    if (!items.length) continue;
+    out.push({ cat: c, items: [...items.filter((i) => !i.soldOut), ...items.filter((i) => i.soldOut)] });
+  }
+  return out;
+}
+
+// 옵션 고르기: picks[그룹 번호] = 고른 선택지 이름들
+export function initPicks(item) {
+  return (item.groups || []).map((g) => g.options.filter((o) => o.isDefault && !o.soldOut).slice(0, g.max).map((o) => o.name));
+}
+export function togglePick(item, picks, gi, name) {
+  const g = item.groups[gi];
+  const cur = picks[gi] || [];
+  let next;
+  if (cur.includes(name)) next = cur.filter((n) => n !== name);
+  else if (g.max === 1) next = [name];
+  else if (cur.length >= g.max) return picks;
+  else next = [...cur, name];
+  return picks.map((p, i) => (i === gi ? next : p));
+}
+export function picksValid(item, picks) {
+  return (item.groups || []).every((g, i) => !g.required || (picks[i] || []).length >= 1);
+}
+export function unitPrice(item, picks) {
+  let sum = item.price || 0;
+  (item.groups || []).forEach((g, gi) => {
+    for (const n of picks[gi] || []) {
+      const o = g.options.find((x) => x.name === n);
+      if (o) sum += o.price || 0;
+    }
+  });
+  return sum;
+}
+export function optionsText(item, picks, lang) {
+  const out = [];
+  (item.groups || []).forEach((g, gi) => {
+    for (const n of picks[gi] || []) {
+      const o = g.options.find((x) => x.name === n);
+      if (o) out.push(optionName(o, lang));
+    }
+  });
+  return out.join(', ');
+}
+
+// 장바구니 줄: { key, item, picks, qty } — 같은 메뉴·같은 옵션이면 개수만 늘림
+export const cartKey = (item, picks) => `${item.id}|${(picks || []).map((p) => [...p].sort().join('\u0001')).join('\u0002')}`;
+export const MAX_QTY = 99;
+export function addToCart(cart, item, picks, qty) {
+  const key = cartKey(item, picks);
+  const at = cart.findIndex((l) => l.key === key);
+  if (at < 0) return [...cart, { key, item, picks, qty: Math.min(MAX_QTY, qty) }];
+  return cart.map((l, i) => (i === at ? { ...l, qty: Math.min(MAX_QTY, l.qty + qty) } : l));
+}
+export function setQty(cart, key, qty) {
+  if (qty < 1) return cart.filter((l) => l.key !== key);
+  return cart.map((l) => (l.key === key ? { ...l, qty: Math.min(MAX_QTY, qty) } : l));
+}
+export const cartCount = (cart) => cart.reduce((s, l) => s + l.qty, 0);
+export const cartTotal = (cart) => cart.reduce((s, l) => s + unitPrice(l.item, l.picks) * l.qty, 0);
+
+// 서버로 보낼 주문 — 이름·그룹은 원래(한국어) 글자 그대로. 가격은 안 보냄(서버가 메뉴 문서로 다시 계산)
+export function orderBody(cart, notes) {
+  return {
+    lines: cart.map((l) => ({
+      menuId: l.item.id,
+      quantity: l.qty,
+      options: (l.item.groups || []).flatMap((g, gi) => (l.picks[gi] || []).map((name) => ({ group: g.name, name }))),
+    })),
+    notes: String(notes || '').trim().slice(0, 300),
+  };
+}
+
+// 메뉴가 새로 바뀐 뒤: 없어졌거나 품절이거나 옵션이 달라진 줄은 빼고 나머지는 새 메뉴로 맞춤 → { cart, removed }
+export function reconcileCart(cart, menu) {
+  const byId = new Map((menu.items || []).map((i) => [i.id, i]));
+  const out = [];
+  let removed = 0;
+  for (const l of cart) {
+    const fresh = byId.get(l.item.id);
+    let ok = !!fresh && !fresh.soldOut;
+    let picks = l.picks;
+    if (ok) {
+      picks = (fresh.groups || []).map((g) => []);
+      const old = l.item.groups || [];
+      outer: for (let gi = 0; gi < old.length; gi++) {
+        for (const n of l.picks[gi] || []) {
+          const fgi = (fresh.groups || []).findIndex((g) => g.name === old[gi].name && g.options.some((o) => o.name === n));
+          const o = fgi < 0 ? null : fresh.groups[fgi].options.find((x) => x.name === n);
+          if (!o || o.soldOut) { ok = false; break outer; }
+          picks[fgi] = [...picks[fgi], n];
+        }
+      }
+      if (ok && !(picksValid(fresh, picks) && (fresh.groups || []).every((g, i) => picks[i].length <= g.max))) ok = false;
+    }
+    if (ok) out.push({ key: cartKey(fresh, picks), item: fresh, picks, qty: l.qty });
+    else removed += 1;
+  }
+  return { cart: out, removed };
+}
+
+// ── 세션(폰에 저장) ──
+export const sessionKey = (store, table) => `godori.s.${store}.${table}`;
+export function sessionUsable(s, nowMs) {
+  return !!s && typeof s.token === 'string' && /^g1\./.test(s.token) && Number(s.expiresAt) > nowMs + 60 * 1000;
+}
+export function keyFromSearch(search) {
+  const k = new URLSearchParams(search || '').get('k');
+  return k && /^[A-Za-z0-9_-]{8,64}$/.test(k) ? k : null;
+}
+
+// 주문 상태 조회 주기(서버 읽기를 아끼려고): 확인 대기는 5초(2분 뒤 8초) — 수락 소식이 빨리 와야 해서, 접수·준비 중은 30초,
+// 끝난 주문(준비 완료·거절·시간 초과·전달)만 있으면 멈춤 → null. 한 번 켜진 조회는 15분 뒤 멈춤(화면을 다시 켜거나 [새로고침]을 누르면 다시)
+export const ACTIVE_STATUSES = ['awaiting', 'pending', 'preparing'];
+export const POLL_MAX_MS = 15 * 60 * 1000;
+export function pollDelay(orders, sinceMs) {
+  if (sinceMs > POLL_MAX_MS) return null;
+  const act = (orders || []).filter((o) => ACTIVE_STATUSES.includes(o.status));
+  if (!act.length) return null;
+  if (act.some((o) => o.status === 'awaiting')) return sinceMs > 2 * 60 * 1000 ? 8000 : 5000;
+  return 30000;
+}

@@ -176,7 +176,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         console.error('[토스] 정산 뒤 주문 완료 실패', storeId, room, e);
       }
       // 329차: 정산된 방의 손님 폰 세션을 닫음(QR 재사용 방지) — 실패해도 정산은 그대로
-      if (onSettled) Promise.resolve().then(() => onSettled(storeId, room)).catch((e) => console.warn('[토스] 손님 폰 세션 닫기 실패', storeId, room, e && e.message));
+      if (onSettled) Promise.resolve().then(() => onSettled(storeId, room, order)).catch((e) => console.warn('[토스] 손님 폰 세션 닫기 실패', storeId, room, e && e.message));
     }
     return r;
   }

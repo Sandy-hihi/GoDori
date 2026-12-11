@@ -18,6 +18,7 @@ import 'package:boardpad/screens/admin_suggestion_screen.dart';
 import 'package:boardpad/screens/admin_parking_screen.dart';
 import 'package:boardpad/screens/admin_tasks_screen.dart';
 import 'package:boardpad/screens/admin_staff_screen.dart';
+import 'package:boardpad/screens/admin_guest_orders_screen.dart'; // 330차
 
 /// currentScreen: 'menu' | 'game' | 'event' | 'notice' | 'home' | 'store' | 'rooms' | 'translate'(120차 번역 관리)
 /// 112차: 'rooms'(방 현황판)는 사이드바가 직접 엶(AdminSidebar.go) — (룰 영상 통계는 운영자 페이지로 옮김)
@@ -32,7 +33,7 @@ class AdminSidebar extends StatelessWidget {
 
   const AdminSidebar({super.key, required this.currentScreen, required this.onNavigate});
 
-  static const _selfOpened = {'staff', 'tasks', 'parking', 'rooms', 'translate', 'stock', 'orderLog', 'padNotice', 'suggest'}; // suggest = 건의함(221차) // padNotice = 패드 공지 보내기(220차 — 창 → 탭) // orderLog = 주문 기록(159차)
+  static const _selfOpened = {'guestOrders', 'staff', 'tasks', 'parking', 'rooms', 'translate', 'stock', 'orderLog', 'padNotice', 'suggest'}; // suggest = 건의함(221차) // padNotice = 패드 공지 보내기(220차 — 창 → 탭) // orderLog = 주문 기록(159차)
 
   /// 관리자 웹 화면 바꾸기 (애니메이션 없이 바꿔 끼움)
   static void go(BuildContext context, String screen) {
@@ -52,6 +53,7 @@ class AdminSidebar extends StatelessWidget {
       'parking' => const AdminParkingScreen(),
       'tasks' => const AdminTasksScreen(),
       'staff' => const AdminStaffScreen(), // 256차
+      'guestOrders' => const AdminGuestOrdersScreen(), // 330차 주문 받기
       _ => null,
     };
     if (target == null) return;
@@ -110,14 +112,15 @@ class AdminSidebar extends StatelessWidget {
               children: [
               _buildItem(Icons.restaurant_menu, '음식 메뉴 관리', 'menu'),
               _buildItem(Icons.casino, '보드게임 관리', 'game'),
-              _buildItem(Icons.campaign, '이벤트 관리', 'event'),
-              _buildItem(Icons.info_outline, '공지 관리', 'notice'),
-              _buildItem(Icons.dashboard_customize_outlined, '홈 화면 꾸미기', 'home'),
+              _StockGate(test: _eventNoticeOn, showWhileLoading: true, child: _buildItem(Icons.campaign, '이벤트 관리', 'event')),
+              _StockGate(test: _eventNoticeOn, showWhileLoading: true, child: _buildItem(Icons.info_outline, '공지 관리', 'notice')),
+              _StockGate(test: _padOn, showWhileLoading: true, child: _buildItem(Icons.dashboard_customize_outlined, '홈 화면 꾸미기', 'home')),
               _buildItem(Icons.storefront_outlined, '매장 설정', 'store'),
               _buildItem(Icons.translate_rounded, '번역 관리', 'translate'),
               const Divider(color: Colors.white24),
-              _buildItem(Icons.campaign_rounded, '패드 공지 보내기', 'padNotice'), // 206차
-              _buildItem(Icons.meeting_room_outlined, '방 현황판', 'rooms'),
+              _StockGate(test: _padOn, showWhileLoading: true, child: _buildItem(Icons.campaign_rounded, '패드 공지 보내기', 'padNotice')), // 206차
+              _StockGate(test: _padOn, showWhileLoading: true, child: _buildItem(Icons.meeting_room_outlined, '방 현황판', 'rooms')),
+              _StockGate(test: _guestOrderOn, child: _buildItem(Icons.notifications_active_outlined, '주문 받기', 'guestOrders')), // 330차
               _buildItem(Icons.receipt_long_outlined, '주문 기록', 'orderLog'), // 159차
               _StockGate(child: _buildItem(Icons.inventory_2_outlined, '재고관리', 'stock')),
               _StockGate(test: _tasksOn, child: _buildItem(Icons.checklist_rounded, '업무 분배', 'tasks')), // 237차
@@ -191,14 +194,15 @@ class AdminSidebar extends StatelessWidget {
                   children: [
                   item(Icons.restaurant_menu, '음식 메뉴 관리', 'menu'),
                   item(Icons.casino, '보드게임 관리', 'game'),
-                  item(Icons.campaign, '이벤트 관리', 'event'),
-                  item(Icons.info_outline, '공지 관리', 'notice'),
-                  item(Icons.dashboard_customize_outlined, '홈 화면 꾸미기', 'home'),
+                  _StockGate(test: _eventNoticeOn, showWhileLoading: true, child: item(Icons.campaign, '이벤트 관리', 'event')),
+                  _StockGate(test: _eventNoticeOn, showWhileLoading: true, child: item(Icons.info_outline, '공지 관리', 'notice')),
+                  _StockGate(test: _padOn, showWhileLoading: true, child: item(Icons.dashboard_customize_outlined, '홈 화면 꾸미기', 'home')),
                   item(Icons.storefront_outlined, '매장 설정', 'store'),
                   item(Icons.translate_rounded, '번역 관리', 'translate'),
                   const Divider(color: Colors.white24, height: 1),
-                  item(Icons.campaign_rounded, '패드 공지 보내기', 'padNotice'), // 206차
-                  item(Icons.meeting_room_outlined, '방 현황판', 'rooms'),
+                  _StockGate(test: _padOn, showWhileLoading: true, child: item(Icons.campaign_rounded, '패드 공지 보내기', 'padNotice')), // 206차
+                  _StockGate(test: _padOn, showWhileLoading: true, child: item(Icons.meeting_room_outlined, '방 현황판', 'rooms')),
+                  _StockGate(test: _guestOrderOn, child: item(Icons.notifications_active_outlined, '주문 받기', 'guestOrders')), // 330차
                   item(Icons.receipt_long_outlined, '주문 기록', 'orderLog'), // 159차
                   _StockGate(child: item(Icons.inventory_2_outlined, '재고관리', 'stock')),
                   _StockGate(test: _tasksOn, child: item(Icons.checklist_rounded, '업무 분배', 'tasks')), // 237차
@@ -244,12 +248,17 @@ class AdminSidebar extends StatelessWidget {
 bool _stockOn(StoreFeatures f) => f.stockOn;
 bool _parkingOn(StoreFeatures f) => f.parkingOn; // 233차
 bool _tasksOn(StoreFeatures f) => f.tasksOn; // 237차
+bool _guestOrderOn(StoreFeatures f) => f.guestOrder; // 330차: 운영자가 '손님 폰 주문(QR)'을 켠 매장만 '주문 받기' 탭
+/// 330차: QR 전용(패드 없는) 매장(features.qrOnly, 운영자만 켬)에선 패드용 탭을 숨김. 이벤트·공지는 QR 페이지에 그 기능이 생기면 _eventNoticeOn만 true로 바꾸면 다시 보임
+bool _padOn(StoreFeatures f) => !f.qrOnly;
+bool _eventNoticeOn(StoreFeatures f) => !f.qrOnly;
 bool _staffOn(StoreFeatures f) => f.stockOn || f.tasksOn; // 256차: 직원 명단은 재고 앱 로그인·업무 완료 이름에 씀
 
 class _StockGate extends StatefulWidget {
   final Widget child;
   final bool Function(StoreFeatures f) test; // 233차: 어떤 기능이 켜졌을 때 보일지 (기본 재고관리)
-  const _StockGate({required this.child, this.test = _stockOn});
+  final bool showWhileLoading; // 330차: 아직 값을 못 받았을 때 보일지 — 원래 보이던 탭(이벤트·공지·홈 등)은 true라 기존 매장 화면이 깜빡이지 않음
+  const _StockGate({required this.child, this.test = _stockOn, this.showWhileLoading = false});
 
   @override
   State<_StockGate> createState() => _StockGateState();
@@ -263,6 +272,6 @@ class _StockGateState extends State<_StockGate> {
         stream: _features,
         initialData: StoreFeaturesService.last,
         builder: (context, snap) =>
-            (snap.data != null && widget.test(snap.data!)) ? widget.child : const SizedBox.shrink(), // 232차: 허용 && 사용
+            (snap.data == null ? widget.showWhileLoading : widget.test(snap.data!)) ? widget.child : const SizedBox.shrink(), // 232차: 허용 && 사용
       );
 }

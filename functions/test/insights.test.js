@@ -65,7 +65,7 @@ function make() {
   const h = createHandler({ bgg: {}, stores, verifyIdToken: fakeVerify, createToken: async () => 'x', attempts: createMemoryAttempts(), insights, now });
   const call = (method, path, { token, body, query } = {}) =>
     h({ method, path, query: query || {}, body, headers: token ? { authorization: `Bearer ${token}` } : {} });
-  return { call, data };
+  return { call, data, insights };
 }
 
 test('패드 주문 세기: 자기 방만, 한 번만', async () => {
@@ -266,4 +266,14 @@ test('통계 수량 조절 (307차): 원본은 두고 빼는 수량만큼 보이
   assert.equal((await adj({ kind: 'menu', key: 'a.b', amount: 1 })).status, 400);
   assert.equal((await adj({ kind: 'gameViews', key: 'g 1', amount: 1 })).status, 400);
   assert.equal((await adj({ kind: 'menu', key: 'm1', amount: 1, storeId: 'nope' })).status, 404);
+});
+
+test('서버가 직접 세기(손님 폰 주문, 332차): 방 검사 없이 한 번만, 없는 주문은 missing', async () => {
+  const { insights, data } = make();
+  assert.equal(await insights.countServerOrder('platform6', 'o2'), 'counted'); // 방 #4 — 패드 방 검사 없이
+  assert.equal(await insights.countServerOrder('platform6', 'o2'), 'already');
+  assert.equal(await insights.countServerOrder('platform6', 'nope'), 'missing');
+  const day = data.daily.get('platform6/2026-11-06'); // 한국 11-06 14시에 셈
+  assert.equal(day.orders, 1); // 두 번 불렀어도 한 번만
+  assert.ok(day.revenue > 0);
 });

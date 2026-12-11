@@ -6,9 +6,13 @@
 //   POST /api/order/respond      { orderId, action: 'accept'|'reject' }  → 관리자만. awaiting → pending | rejected
 //   POST /api/guest/keys         { rotate?: 테이블 번호 | 'all' }  → { tables: [{ table, key }] }                  (관리자 — QR 인쇄용)
 //   POST /api/guest/close-table  { table }                → 그 테이블의 활성 세션을 모두 닫음                     (관리자)
+//   POST /api/guest/settings     { paused?, mode?, sessionHours?, awaitMinutes?, maxAmount?, dailyLimit? } → { settings }  (관리자 — 값 없이 부르면 지금 설정, 332차)
 //
-// 손님 토큰은 { guest: true, gstore, table, sid } — ★`store`를 넣지 않는다. 그래서 `requireStoreUser`(store 필수)를 쓰는
-//   기존 모든 API(룰 영상·AI·BGG·재고…)와 firestore.rules의 member()가 손님 토큰을 자동으로 거절한다.
+// 손님 토큰: 334차부터 Firebase 로그인 없이 세션 번호 하나 — `g1.{매장}.{세션ID}` (세션 ID는 Firestore 자동 ID, 추측 불가).
+//   서버가 매번 세션 문서(활성·만료 전·테이블)를 확인한다. Firebase ID 토큰(관리자·패드)과 모양이 달라 서로 안 통함 —
+//   관리자·패드 토큰으로 손님 API를 부르면 401, 손님 토큰으로 기존 API를 부르면 verifyIdToken에서 거절. (예전 329차: 커스텀 토큰 {guest,gstore,table,sid} — 폰에 Firebase SDK가 필요해 그만둠)
+//   POST /api/guest/orders   {}  → { orders: [{orderId,status,price,items,time,expireAt?}], expiresAt }   (손님 — 내 주문 상태 조회)
+//   POST /api/guest/menu-refresh {} → { menu, menuV }                                                      (손님 — 품절·메뉴 바뀜 오류 때 메뉴 새로 받기, 3분에 한 번만 실제로 새로 만듦)
 // 켜기: 운영자 페이지 features.guestOrder → settings/guestWeb.orderEnabled (app.js store-features가 같이 씀). 기본 꺼짐.
 // 사장님 설정: settings/guestOrder { paused, mode: 'approveAll'|'approveFirst', sessionHours, awaitMinutes, maxAmount, dailyLimit } — 서버가 범위로 자름.
 // 주문 상태: 'awaiting'(확인 대기) → 'pending'(접수 — 이때 포스 전송·재고 차감) | 'rejected' | 'expired'. 'awaiting'은 기존 화면에 안 뜸(상태 pending만 봄).
@@ -79,7 +83,7 @@ function seoulDay(ms) {
 // data: createFirestoreGuestOrder / createMemoryGuestOrder
 // orderData: orders.js의 createFirestoreOrders (getMenus·getRoomCount·getFlow)
 // afterCreate(user, orderId) · onCreated(storeId, orderId, doc, menus): orders.js 와 같은 것 — 수락(또는 자동 접수) 때 실행
-function createGuestOrderRoutes({ data, orderData, createToken, afterCreate = null, onCreated = null, now = () => Date.now(), httpError }) {
+function createGuestOrderRoutes({ data, orderData, createToken = null, afterCreate = null, onCreated = null, onAccepted = null, menuApi = null, now = () => Date.now(), httpError }) {
   const err = httpError;
 
   function storeParam(v) {
@@ -99,15 +103,17 @@ function createGuestOrderRoutes({ data, orderData, createToken, afterCreate = nu
   }
 
   async function finalize(storeId, orderId, doc, menus) {
-    const [toss, stock] = await Promise.allSettled([
+    const [toss, stock, stats] = await Promise.allSettled([
       afterCreate ? afterCreate({ store: storeId }, orderId) : Promise.resolve(null),
       onCreated ? onCreated(storeId, orderId, doc, menus) : Promise.resolve(null),
+      onAccepted ? onAccepted(storeId, orderId) : Promise.resolve(null), // 332차: 매출 통계에 셈(접수된 주문만)
     ]);
     if (toss.status === 'rejected') {
       const code = toss.reason && toss.reason.code;
       if (code !== 'TOSS_OFF' && code !== 'TOSS_NOT_LINKED') console.error('[손님 폰] 접수 뒤 포스 보내기 실패', storeId, orderId, toss.reason);
     }
     if (stock.status === 'rejected') console.error('[손님 폰] 접수 뒤 재고 차감 실패', storeId, orderId, stock.reason);
+    if (stats.status === 'rejected') console.error('[손님 폰] 접수 뒤 통계 집계 실패', storeId, orderId, stats.reason);
   }
 
   // ── 입장 ──
@@ -134,23 +140,40 @@ function createGuestOrderRoutes({ data, orderData, createToken, afterCreate = nu
     if (active >= MAX_SESSIONS_PER_TABLE) throw err(429, 'TOO_MANY', MSG.tooMany);
     const expiresAt = nowMs + cfg.sessionHours * 60 * MIN;
     const sid = await data.createSession(storeId, { table, status: 'active', approved: false, createdAt: nowMs, expiresAt, ipHash: ipHash(ctx.ip, storeId), orderCount: 0 });
-    const token = await createToken(`guest.${storeId}.${sid}`, { guest: true, gstore: storeId, table, sid });
+    const token = `g1.${storeId}.${sid}`;
     return { ok: true, token, sid, table, mode: cfg.mode, expiresAt, awaitMinutes: cfg.awaitMinutes, maxAmount: cfg.maxAmount };
   }
 
-  async function activeSession(user) {
-    const s = await data.getSession(user.gstore, user.sid);
-    if (!s || s.status !== 'active' || Number(s.expiresAt) <= now() || Number(s.table) !== Number(user.table)) throw err(401, 'SESSION', MSG.session);
-    return s;
+  // 손님 토큰 확인 — 세션 문서 1번 읽기. 돌려주는 값: { gstore, sid, table, session }
+  const sessionCache = new Map(); // 주문 상태 조회용 — 세션 문서를 20초 동안 기억(몇 초마다 부르는 조회가 읽기를 안 늘리게). 주문 보내기는 안 씀
+  async function requireGuest(req, ctx, { cacheMs = 0 } = {}) {
+    const m = /^Bearer\s+g1\.([a-z0-9][a-z0-9_-]{0,40})\.([A-Za-z0-9]{1,64})$/.exec(str(req.headers && req.headers.authorization).trim());
+    if (!m) throw err(401, 'SESSION', MSG.session);
+    const status = await ctx.storeStatus(m[1]);
+    if (status !== 'active') throw err(403, 'CLOSED', '지금은 주문할 수 없는 매장이에요.');
+    const ck = `${m[1]}.${m[2]}`;
+    const hit = cacheMs > 0 ? sessionCache.get(ck) : null;
+    let s;
+    if (hit && now() - hit.at < cacheMs) s = hit.s;
+    else {
+      s = await data.getSession(m[1], m[2]);
+      if (cacheMs > 0 && s) {
+        if (sessionCache.size > 500) sessionCache.clear();
+        sessionCache.set(ck, { s, at: now() });
+      }
+    }
+    if (!s || s.status !== 'active' || Number(s.expiresAt) <= now()) throw err(401, 'SESSION', MSG.session);
+    return { gstore: m[1], sid: m[2], table: Number(s.table), session: s };
   }
 
   // ── 주문 ──
   async function order(req, ctx) {
-    const user = await ctx.requireGuest(req);
+    ctx.rate(`gorder-ip:${ctx.ip}`, 40, MIN, '손님 폰 주문');
+    const user = await requireGuest(req, ctx);
     const storeId = user.gstore;
     ctx.rate(`gorder:${user.sid}`, 8, MIN, '손님 폰 주문');
     ctx.rate(`gorder-s:${storeId}`, 120, MIN, '손님 폰 주문(매장)');
-    const session = await activeSession(user);
+    const session = user.session;
     const { web, order: orderCfg } = await data.getConfig(storeId);
     if (web.orderEnabled !== true) throw err(403, 'PAUSED', MSG.paused);
     const cfg = normalizeConfig(orderCfg);
@@ -183,6 +206,43 @@ function createGuestOrderRoutes({ data, orderData, createToken, afterCreate = nu
     return { ok: true, orderId, status: stored.status, price: Number(doc.price), ...(auto ? {} : { expireAt: stored.expireAt }) };
   }
 
+  // ── 내 주문 상태 (손님 폰이 5~30초마다 부름) — 읽기: 내 주문 수(보통 1~3) + 세션 문서(20초 기억) ──
+  async function myOrders(req, ctx) {
+    ctx.rate(`gorders-ip:${ctx.ip}`, 60, MIN, '손님 폰 주문 상태');
+    const user = await requireGuest(req, ctx, { cacheMs: 20 * 1000 });
+    ctx.rate(`gorders:${user.sid}`, 30, MIN, '손님 폰 주문 상태');
+    const nowMs = now();
+    const list = await data.listSessionOrders(user.gstore, user.sid);
+    const orders = list
+      .map((o) => {
+        const waiting = o.status === 'awaiting';
+        const lapsed = waiting && Number(o.expireAt) <= nowMs; // 시간이 지난 확인 대기는 만료로 보임
+        return {
+          orderId: o.id,
+          status: lapsed ? 'expired' : str(o.status),
+          price: Number(o.price) || 0,
+          items: Array.isArray(o.items) ? o.items.map(str) : [],
+          notes: str(o.notes) === '추가사항 없음' ? '' : str(o.notes),
+          time: str(o.time),
+          at: Number(o.createdAt) || 0,
+          ...(waiting && !lapsed ? { expireAt: Number(o.expireAt) } : {}),
+        };
+      })
+      .sort((a, b) => b.at - a.at)
+      .slice(0, 10);
+    return { ok: true, orders, expiresAt: Number(user.session.expiresAt), table: user.table };
+  }
+
+  async function menuRefresh(req, ctx) {
+    ctx.rate(`gmenu-ip:${ctx.ip}`, 20, MIN, '손님 폰 메뉴 새로 받기');
+    const user = await requireGuest(req, ctx);
+    ctx.rate(`gmenu-s:${user.gstore}`, 10, MIN, '손님 폰 메뉴 새로 받기(매장)');
+    if (!menuApi) throw err(503, 'NO_MENU', '메뉴를 새로 받을 수 없어요.');
+    const r = await menuApi.refreshMenu(user.gstore);
+    if (!r) throw err(403, 'OFF', '손님 폰 주문이 꺼져 있어요.');
+    return { ok: true, menuV: r.v, menu: menuApi.menuUrl(user.gstore, r.v) };
+  }
+
   // ── 직원 수락·거절 ──
   async function respond(req, ctx) {
     const user = await ctx.requireAdmin(req);
@@ -212,10 +272,17 @@ function createGuestOrderRoutes({ data, orderData, createToken, afterCreate = nu
     return { ok: true, status: action === 'accept' ? 'pending' : 'rejected' };
   }
 
+  const OFF_MSG = '손님 폰 주문이 꺼져 있어요. 운영자에게 요청해 주세요.';
+  async function requireOn(storeId) { // 운영자 스위치(features.guestOrder → settings/guestWeb.orderEnabled)가 꺼진 매장은 QR 키·세션 API도 안 씀
+    const { web } = await data.getConfig(storeId);
+    if (web.orderEnabled !== true) throw err(403, 'OFF', OFF_MSG);
+  }
+
   // ── QR 키 (관리자) ──
   async function keys(req, ctx) {
     const user = await ctx.requireAdmin(req);
     ctx.rate(`gkeys:${user.store}`, 30, 60 * MIN, '손님 폰 QR 키');
+    await requireOn(user.store);
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const count = await roomCount(user.store);
     const cur = await data.getKeys(user.store);
@@ -240,9 +307,43 @@ function createGuestOrderRoutes({ data, orderData, createToken, afterCreate = nu
     return { ok: true, tables: Object.keys(next).map(Number).sort((a, b) => a - b).map((t) => ({ table: t, key: next[String(t)].key })) };
   }
 
+  // ── 주문 설정 (관리자) — 332차. 값 없이 부르면 지금 설정만 돌려줌. 서버가 범위를 검사해 저장(보안 규칙 변경 없음)
+  const SETTING_RANGES = [
+    ['sessionHours', 1, 12, '주문 가능 시간(시간)'],
+    ['awaitMinutes', 3, 30, '확인 대기 시간(분)'],
+    ['maxAmount', 1000, 1000000, '한 번에 주문할 수 있는 최대 금액(원)'],
+    ['dailyLimit', 1, 2000, '하루 주문 수 한도'],
+  ];
+  async function settingsApi(req, ctx) {
+    const user = await ctx.requireAdmin(req);
+    ctx.rate(`gsettings:${user.store}`, 60, MIN, '손님 폰 주문 설정');
+    await requireOn(user.store);
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const { order } = await data.getConfig(user.store);
+    const cur = normalizeConfig(order);
+    const patch = {};
+    if (body.paused !== undefined) {
+      if (typeof body.paused !== 'boolean') throw err(400, 'INVALID_SETTING', '일시 중지는 켜기·끄기로만 바꿀 수 있어요.');
+      patch.paused = body.paused;
+    }
+    if (body.mode !== undefined) {
+      if (body.mode !== 'approveAll' && body.mode !== 'approveFirst') throw err(400, 'INVALID_SETTING', '수락 방식은 모두 수락 또는 첫 주문만 수락이에요.');
+      patch.mode = body.mode;
+    }
+    for (const [key, lo, hi, label] of SETTING_RANGES) {
+      if (body[key] === undefined) continue;
+      const v = body[key];
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < lo || v > hi) throw err(400, 'INVALID_SETTING', `${label}은 ${lo}~${hi} 사이 정수여야 해요.`);
+      patch[key] = v;
+    }
+    if (Object.keys(patch).length) await data.patchOrderSettings(user.store, patch, now());
+    return { ok: true, settings: normalizeConfig({ ...cur, ...patch }) };
+  }
+
   async function closeTableApi(req, ctx) {
     const user = await ctx.requireAdmin(req);
     ctx.rate(`gclose:${user.store}`, 60, MIN, '테이블 비우기');
+    await requireOn(user.store);
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const table = tableParam(body.table, 'INVALID_TABLE', MSG.table);
     return { ok: true, closed: await data.closeTableSessions(user.store, table) };
@@ -255,13 +356,16 @@ function createGuestOrderRoutes({ data, orderData, createToken, afterCreate = nu
     return data.closeTableSessions(storeId, t);
   }
 
-  const PATHS = ['/api/guest/enter', '/api/guest/order', '/api/guest/keys', '/api/guest/close-table', '/api/order/respond'];
+  const PATHS = ['/api/guest/enter', '/api/guest/order', '/api/guest/orders', '/api/guest/menu-refresh', '/api/guest/keys', '/api/guest/close-table', '/api/guest/settings', '/api/order/respond'];
   async function route(req, path, ctx) {
     if (req.method === 'POST') {
       if (path === '/api/guest/enter') return { status: 200, body: await enter(req, ctx), cache: 'no-store' };
       if (path === '/api/guest/order') return { status: 200, body: await order(req, ctx), cache: 'no-store' };
+      if (path === '/api/guest/orders') return { status: 200, body: await myOrders(req, ctx), cache: 'no-store' };
+      if (path === '/api/guest/menu-refresh') return { status: 200, body: await menuRefresh(req, ctx), cache: 'no-store' };
       if (path === '/api/guest/keys') return { status: 200, body: await keys(req, ctx), cache: 'no-store' };
       if (path === '/api/guest/close-table') return { status: 200, body: await closeTableApi(req, ctx), cache: 'no-store' };
+      if (path === '/api/guest/settings') return { status: 200, body: await settingsApi(req, ctx), cache: 'no-store' };
       if (path === '/api/order/respond') return { status: 200, body: await respond(req, ctx), cache: 'no-store' };
     }
     throw err(404, 'NOT_FOUND', '없는 주소예요.');
@@ -292,6 +396,9 @@ function createFirestoreGuestOrder(db) {
     },
     async patchGuestSettings(storeId, fields) {
       await settings(storeId).doc('guestWeb').set({ ...fields, serverAt: FieldValue.serverTimestamp() }, { merge: true });
+    },
+    async patchOrderSettings(storeId, fields, nowMs) { // 332차: settings/guestOrder (관리자 설정 — 서버가 범위를 검사해서만 씀)
+      await settings(storeId).doc('guestOrder').set({ ...fields, updatedAt: nowMs, serverAt: FieldValue.serverTimestamp() }, { merge: true });
     },
     async getHours(storeId) {
       const d = await settings(storeId).doc('storeInfo').get();
@@ -351,6 +458,14 @@ function createFirestoreGuestOrder(db) {
       const live = (snap) => snap.docs.filter((d) => Number(d.get('expireAt')) > nowMs).length; // 만료된 건 세지 않음
       return { session: live(bySid), table: live(byRoom) };
     },
+    async listSessionOrders(storeId, sid) {
+      const snap = await store(storeId).collection('orders').where('sid', '==', sid).limit(20).get();
+      return snap.docs.map((d) => {
+        const x = d.data();
+        const ts = x.timestamp && typeof x.timestamp.toMillis === 'function' ? x.timestamp.toMillis() : 0;
+        return { id: d.id, ...x, createdAt: ts };
+      });
+    },
     async getDailyCount(storeId, day) {
       const d = await store(storeId).collection('guestDaily').doc(day).get();
       return d.exists ? Number(d.get('orders')) || 0 : 0;
@@ -395,6 +510,7 @@ function createMemoryGuestOrder({ settings = {}, keys = {}, hours = {}, orders =
     settings,
     async getConfig(s) { return { web: get(settings, s).web || {}, order: get(settings, s).order || {} }; },
     async patchGuestSettings(s, f) { settings[s] = { ...get(settings, s), web: { ...(get(settings, s).web || {}), ...f } }; },
+    async patchOrderSettings(s, f) { settings[s] = { ...get(settings, s), order: { ...(get(settings, s).order || {}), ...f } }; },
     async getHours(s) { return hours[s] === undefined ? null : hours[s]; },
     async getKeys(s) { return keys[s] || {}; },
     async setKeys(s, t) { keys[s] = t; },
@@ -413,6 +529,9 @@ function createMemoryGuestOrder({ settings = {}, keys = {}, hours = {}, orders =
     async awaitingCounts(s, { sid, table, nowMs }) {
       const live = [...orders.values()].filter((o) => o.storeId === s && o.status === 'awaiting' && o.expireAt > nowMs);
       return { session: live.filter((o) => o.sid === sid).length, table: live.filter((o) => o.room === `#${table}`).length };
+    },
+    async listSessionOrders(s, sid) {
+      return [...orders.entries()].filter(([, o]) => o.storeId === s && o.sid === sid).map(([id, o], i) => ({ id, ...o, createdAt: o.createdAt || i + 1 }));
     },
     async getDailyCount(s, day) { return daily.get(`${s}:${day}`) || 0; },
     async bumpDaily(s, day) { daily.set(`${s}:${day}`, (daily.get(`${s}:${day}`) || 0) + 1); },

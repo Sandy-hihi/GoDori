@@ -20,6 +20,7 @@ import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/screens/admin_pad_tabs.dart';
 import 'package:boardpad/widgets/parking_pad.dart';
 import 'package:boardpad/widgets/pad_idle_home.dart';
+import 'package:boardpad/widgets/guest_awaiting_panel.dart'; // 330차
 
 class AdminOrderScreen extends StatefulWidget {
   const AdminOrderScreen({super.key});
@@ -583,6 +584,13 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
             },
           ),
 
+          // 330차: 손님 폰 주문 확인 대기(수락·거절) — 운영자가 '손님 폰 주문(QR)'을 켠 매장만, 없으면 아무것도 안 그림
+          GuestAwaitingPanel(compact: true, onNew: () {
+            AlertSounds.instance.play(AlertSoundKind.order, _audioPlayer);
+            PadIdleHome.bump();
+            _markAway();
+          }),
+
           // 113차: 포스로 못 넘어간 주문 알림 (토스 POS 연동 매장 — 실패 또는 2분 넘게 '포스 대기')
           const TossStuckBanner(),
 
@@ -605,7 +613,13 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
                 final orders = [
                   ...snapshot.data!.docs,
                   ...?activeSnap.data?.docs.where((d) => !todayIds.contains(d.id)),
-                ].where((d) => (d.data() as Map<String, dynamic>?)?['padHiddenAt'] == null).toList();
+                ].where((d) {
+                  final m = d.data() as Map<String, dynamic>?;
+                  if (m?['padHiddenAt'] != null) return false;
+                  // 330차: 손님 폰 주문 중 확인 대기·거절·시간 초과는 목록에 안 섞음(확인 대기는 위쪽 구역에서 수락해야 접수됨)
+                  final st = m?['status'];
+                  return st != 'awaiting' && st != 'rejected' && st != 'expired';
+                }).toList();
                 if (orders.isEmpty) {
                   return const Center(child: Text('대기 중인 주문이 없습니다.', style: TextStyle(color: Colors.white, fontSize: 18)));
                 }

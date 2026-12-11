@@ -17,7 +17,7 @@ const MENUS = {
 };
 const T0 = Date.UTC(2026, 11, 11, 5); // 한국 14시
 
-function make({ web = { orderEnabled: true }, order = {}, hours = undefined, status = 'active' } = {}) {
+function make({ web = { orderEnabled: true }, order = {}, hours = undefined, status = 'active', menuApi = null } = {}) {
   let t = T0;
   const stores = createMemoryStores({ platform6: { name: '플랫폼6', status, account: {}, features: {} } });
   const mem = createMemoryGuestOrder({
@@ -26,14 +26,15 @@ function make({ web = { orderEnabled: true }, order = {}, hours = undefined, sta
     hours: { platform6: hours },
   });
   const orderData = createMemoryOrders({ menus: MENUS, rooms: 11 });
-  const calls = { toss: [], stock: [] };
+  const calls = { toss: [], stock: [], stats: [] };
   const tokens = [];
   const guestOrder = createGuestOrderRoutes({
     data: mem,
     orderData,
-    createToken: async (uid, claims) => { tokens.push([uid, claims]); return `guest:${JSON.stringify(claims)}`; },
+    menuApi,
     afterCreate: async (user, orderId) => { calls.toss.push([user, orderId]); return null; },
     onCreated: async (s, orderId) => { calls.stock.push([s, orderId]); return null; },
+    onAccepted: async (s, orderId) => { calls.stats.push([s, orderId]); return null; }, // 332차: 통계는 접수된 주문만
     now: () => t,
     httpError,
   });
@@ -43,7 +44,6 @@ function make({ web = { orderEnabled: true }, order = {}, hours = undefined, sta
     verifyIdToken: async (tok) => {
       if (tok === 'admin-token') return { uid: 'admin.platform6', admin: true, store: 'platform6' };
       if (tok === 'pad-token') return { uid: 'pad.platform6.3', pad: true, store: 'platform6', room: 3 };
-      if (tok.startsWith('guest:')) return JSON.parse(tok.slice(6));
       throw new Error('bad token');
     },
     createToken: async () => 'x',
@@ -74,12 +74,8 @@ test('입장: 키가 맞으면 손님 토큰(store 없음) · 틀리거나 꺼�
   const ok = await x.enter();
   assert.equal(ok.status, 200);
   assert.equal(ok.body.mode, 'approveAll');
-  const [uid, claims] = x.tokens[0];
-  assert.match(uid, /^guest\.platform6\./);
-  assert.equal(claims.guest, true);
-  assert.equal(claims.gstore, 'platform6');
-  assert.equal(claims.table, 3);
-  assert.ok(!('store' in claims) && !('admin' in claims) && !('pad' in claims));
+  assert.match(ok.body.token, /^g1\.platform6\.[A-Za-z0-9]+$/); // 334차: Firebase 토큰이 아니라 세션 번호 — 기존 API의 verifyIdToken이 거절함
+  assert.ok(!JSON.stringify(ok.body).includes('admin'));
 
   const bad = await x.enter(3, 'nope');
   const noTable = await x.enter(9, 'KEY3');
@@ -114,6 +110,7 @@ test('주문: 서버가 가격을 다시 계산해 awaiting으로 저장 · 포�
   assert.equal(o.expireAt, T0 + 10 * 60 * 1000);
   assert.equal(x.calls.toss.length, 0);
   assert.equal(x.calls.stock.length, 0);
+  assert.equal(x.calls.stats.length, 0); // 332차: 확인 대기 주문은 통계에 안 셈
   assert.equal(x.mem.daily.get(`platform6:${seoulDay(T0)}`), 1);
 });
 
@@ -160,7 +157,7 @@ test('수락: 관리자만 · awaiting → pending · 포스·재고는 한 번�
   const x = make();
   const { token } = (await x.enter()).body;
   const { orderId } = (await x.place(token)).body;
-  assert.equal((await x.call('POST', '/api/order/respond', { orderId, action: 'accept' }, token)).status, 403); // 손님 토큰
+  assert.equal((await x.call('POST', '/api/order/respond', { orderId, action: 'accept' }, token)).status, 401); // 손님 토큰은 Firebase 토큰이 아니라서 관리자 API가 거절
   assert.equal((await x.call('POST', '/api/order/respond', { orderId, action: 'accept' }, 'pad-token')).status, 403);
   assert.equal((await x.call('POST', '/api/order/respond', { orderId, action: 'accept' })).status, 401);
   const [a, b] = await Promise.all([
@@ -172,6 +169,7 @@ test('수락: 관리자만 · awaiting → pending · 포스·재고는 한 번�
   assert.equal(x.mem.orders.get(orderId).status, 'pending');
   assert.equal(x.calls.toss.length, 1);
   assert.equal(x.calls.stock.length, 1);
+  assert.equal(x.calls.stats.length, 1); // 332차: 수락할 때 한 번만 셈
   assert.deepEqual(x.calls.toss[0], [{ store: 'platform6' }, orderId]);
   assert.equal([...x.mem.sessions.values()][0].approved, true);
   // 이미 접수된 주문을 거절하려 하면 알려 줌
@@ -214,6 +212,7 @@ test('첫 주문만 수락(approveFirst): 수락 뒤 같은 폰의 다음 주문
   assert.equal(x.mem.orders.get(second.orderId).expireAt, undefined);
   assert.equal(x.calls.toss.length, 2);
   assert.equal(x.calls.stock.length, 2);
+  assert.equal(x.calls.stats.length, 2); // 332차: 자동 접수도 셈
   // 다른 폰의 첫 주문은 여전히 수락 필요
   const other = (await x.enter(3, 'KEY3', '2.2.2.2')).body.token;
   assert.equal((await x.place(other)).body.status, 'awaiting');
@@ -261,4 +260,117 @@ test('정산되면 세션 닫기 (closeTable)', async () => {
   assert.equal(await api.closeTable('platform6', 3), 1);
   assert.equal(await api.closeTable('platform6', 'abc'), 0);
   assert.equal((await x.place(token)).body.error, 'SESSION');
+});
+
+test('운영자 스위치가 꺼진 매장은 QR 키·테이블 닫기도 거절 (기존 패드 매장 보호)', async () => {
+  const x = make({ web: {} });
+  assert.equal((await x.call('POST', '/api/guest/keys', {}, 'admin-token')).body.error, 'OFF');
+  assert.equal((await x.call('POST', '/api/guest/close-table', { table: 3 }, 'admin-token')).body.error, 'OFF');
+  assert.equal(x.mem.keys, undefined);
+  assert.equal((await x.enter()).body.error, 'ENTER_FAIL');
+});
+
+test('주문 설정(332차): 관리자만 · 값 없이 부르면 지금 설정 · 범위 검사 · 저장하면 바로 적용', async () => {
+  const x = make();
+  assert.equal((await x.call('POST', '/api/guest/settings', {}, null)).status, 401);
+  assert.equal((await x.call('POST', '/api/guest/settings', {}, 'pad-token')).status, 403);
+  const cur = await x.call('POST', '/api/guest/settings', {}, 'admin-token');
+  assert.deepEqual(cur.body.settings, { paused: false, mode: 'approveAll', sessionHours: 4, awaitMinutes: 10, maxAmount: 100000, dailyLimit: 300 });
+  for (const bad of [{ mode: 'prepaid' }, { maxAmount: 10 }, { sessionHours: 2.5 }, { awaitMinutes: '5' }, { dailyLimit: 5000 }, { paused: 'yes' }]) {
+    const r = await x.call('POST', '/api/guest/settings', bad, 'admin-token');
+    assert.equal(r.status, 400, JSON.stringify(bad));
+    assert.equal(r.body.error, 'INVALID_SETTING');
+  }
+  assert.deepEqual((await x.call('POST', '/api/guest/settings', {}, 'admin-token')).body.settings, cur.body.settings); // 잘못된 값은 아무것도 안 바꿈
+  const { token } = (await x.enter()).body;
+  const saved = await x.call('POST', '/api/guest/settings', { paused: true, mode: 'approveFirst', maxAmount: 5000 }, 'admin-token');
+  assert.equal(saved.body.settings.mode, 'approveFirst');
+  assert.equal(saved.body.settings.sessionHours, 4); // 안 보낸 값은 그대로
+  assert.equal((await x.place(token)).body.error, 'PAUSED'); // 일시 중지 바로 적용
+  await x.call('POST', '/api/guest/settings', { paused: false }, 'admin-token');
+  assert.equal((await x.place(token)).body.error, 'AMOUNT'); // 아메리카노 2잔 6,000원 > 최대 5,000원
+});
+
+test('주문 설정: 운영자 스위치가 꺼진 매장은 거절', async () => {
+  const x = make({ web: {} });
+  assert.equal((await x.call('POST', '/api/guest/settings', {}, 'admin-token')).body.error, 'OFF');
+  assert.deepEqual(x.mem.settings.platform6.order, {}); // 아무것도 안 씀
+});
+
+// ── 334차: 내 주문 상태 조회 · 메뉴 새로 받기 · 세션 번호 토큰 ──
+test('내 주문 조회: 내 세션 주문만 · 상태 변화가 보임 · 확인 시간이 지나면 expired · 로그인·남의 토큰은 거절', async () => {
+  const x = make({ order: { awaitMinutes: 3 } });
+  const a = (await x.enter(3, 'KEY3', '1.1.1.1')).body.token;
+  const b = (await x.enter(4, 'KEY4', '1.1.1.2')).body.token;
+  const list = (tok) => x.call('POST', '/api/guest/orders', {}, tok);
+  assert.deepEqual((await list(a)).body.orders, []);
+  const { orderId } = (await x.place(a)).body;
+  await x.place(b);
+  const r1 = (await list(a)).body;
+  assert.equal(r1.orders.length, 1); // 다른 테이블 손님의 주문은 안 보임
+  assert.equal(r1.orders[0].orderId, orderId);
+  assert.equal(r1.orders[0].status, 'awaiting');
+  assert.equal(r1.orders[0].price, 6000);
+  assert.deepEqual(r1.orders[0].items, ['아메리카노 x 2']);
+  assert.equal(r1.orders[0].notes, ''); // '추가사항 없음'은 비워서
+  assert.ok(r1.orders[0].expireAt > 0);
+  assert.equal(r1.table, 3);
+  assert.ok(!JSON.stringify(r1).includes('sid') && !JSON.stringify(r1).includes('roomColor'));
+
+  await x.call('POST', '/api/order/respond', { orderId, action: 'accept' }, 'admin-token');
+  const r2 = (await list(a)).body.orders[0];
+  assert.equal(r2.status, 'pending');
+  assert.equal(r2.expireAt, undefined);
+
+  const b2 = (await x.place(a)).body.orderId; // 확인 대기가 시간이 지나면
+  x.advance(3 * 60 * 1000 + 1000);
+  const late = (await list(a)).body.orders.find((o) => o.orderId === b2);
+  assert.equal(late.status, 'expired');
+
+  assert.equal((await x.call('POST', '/api/guest/orders', {}, null)).status, 401);
+  assert.equal((await x.call('POST', '/api/guest/orders', {}, 'admin-token')).status, 401);
+  assert.equal((await x.call('POST', '/api/guest/orders', {}, 'g1.platform6.nope')).status, 401); // 없는 세션
+  assert.equal((await x.call('POST', '/api/guest/orders', {}, 'g1.other.s1')).status, 403); // 없는 매장 → store 상태 확인에서 거절
+});
+
+test('손님 토큰: 형식이 다르면 거절 · 기존 관리자 API에는 통하지 않음 · 세션이 닫히면 조회도 안 됨', async () => {
+  const x = make();
+  const a = (await x.enter()).body.token;
+  for (const bad of ['g1.platform6', 'g1..s1', 'g2.platform6.s1', 'g1.platform6.s1/../x', 'g1.PLATFORM6.s1']) {
+    assert.equal((await x.call('POST', '/api/guest/orders', {}, bad)).status, 401, bad);
+  }
+  assert.equal((await x.call('POST', '/api/guest/keys', {}, a)).status, 401); // 관리자 API
+  await x.call('POST', '/api/guest/close-table', { table: 3 }, 'admin-token');
+  assert.equal((await x.call('POST', '/api/guest/orders', {}, a)).body.error, 'SESSION');
+
+  // 조회는 세션 문서를 20초 기억 — 읽기를 아끼는 대신 테이블을 닫은 뒤 최대 20초는 조회가 됨(주문 보내기는 바로 막힘)
+  const y = make();
+  const b = (await y.enter()).body.token;
+  assert.equal((await y.call('POST', '/api/guest/orders', {}, b)).status, 200);
+  await y.call('POST', '/api/guest/close-table', { table: 3 }, 'admin-token');
+  assert.equal((await y.call('POST', '/api/guest/orders', {}, b)).status, 200);
+  assert.equal((await y.place(b)).body.error, 'SESSION');
+  y.advance(21 * 1000);
+  assert.equal((await y.call('POST', '/api/guest/orders', {}, b)).body.error, 'SESSION');
+});
+
+test('메뉴 새로 받기: 손님만 · 주소를 돌려줌 · 연결 안 됐거나 주문이 꺼진 매장은 거절', async () => {
+  const asked = [];
+  const menuApi = { refreshMenu: async (s) => { asked.push(s); return { v: 'abc1' }; }, menuUrl: (s, v) => `/api/guest/menu?s=${s}&v=${v}` };
+  const x = make({ menuApi });
+  const a = (await x.enter()).body.token;
+  const r = await x.call('POST', '/api/guest/menu-refresh', {}, a);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body, { ok: true, menuV: 'abc1', menu: '/api/guest/menu?s=platform6&v=abc1' });
+  assert.deepEqual(asked, ['platform6']);
+  assert.equal((await x.call('POST', '/api/guest/menu-refresh', {}, null)).status, 401);
+  assert.equal((await x.call('POST', '/api/guest/menu-refresh', {}, 'admin-token')).status, 401);
+  assert.equal(asked.length, 1);
+
+  const off = make({ menuApi: { refreshMenu: async () => null, menuUrl: () => '' } });
+  const t2 = (await off.enter()).body.token;
+  assert.equal((await off.call('POST', '/api/guest/menu-refresh', {}, t2)).body.error, 'OFF');
+  const none = make();
+  const t3 = (await none.enter()).body.token;
+  assert.equal((await none.call('POST', '/api/guest/menu-refresh', {}, t3)).body.error, 'NO_MENU');
 });

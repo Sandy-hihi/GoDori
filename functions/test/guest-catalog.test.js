@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const { createHandler } = require('../src/app');
 const { createMemoryAttempts } = require('../src/attempts');
 const { createMemoryStores } = require('../src/stores');
-const { pickGame, buildCatalog, createMemoryGuest, createGuestRoutes, CHECK_EVERY_MS } = require('../src/guest-catalog');
+const { pickGame, buildCatalog, pickMenu, buildMenu, createMemoryGuest, createGuestRoutes, CHECK_EVERY_MS } = require('../src/guest-catalog');
 
 const httpError = (status, code, message) => Object.assign(new Error(message), { status, code });
 
@@ -191,4 +191,97 @@ test('운영자 스위치(features.guestWeb)가 설정 문서 listEnabled를 같
   assert.equal((await meta()).body.enabled, true);
   await h({ method: 'POST', path: '/api/ops/store-features', query: {}, body: { storeId: 'platform6', guestWeb: false }, headers: { authorization: 'Bearer ops-token' } });
   assert.equal((await meta()).body.enabled, false);
+});
+
+test('관리자 [새로 만들기]도 운영자가 켜지 않은 매장은 거절 · 게임을 읽지 않음 (329차)', async () => {
+  const { mem, routes, ctx } = setup({ p6: {} });
+  await assert.rejects(routes.route({ method: 'POST', query: {} }, '/api/guest/rebuild', ctx), (e) => e.status === 403 && e.code === 'OFF');
+  assert.equal(mem.counters.readParts, 0);
+});
+
+// ── 334차: 메뉴 스냅샷 ──
+const MENU_DOCS = [
+  { id: 'm2', name: '라떼', category: '커피', price: 4500, imageUrl: 'https://img/l.jpg', sortOrder: 1, translations: { en: { name: 'Latte', secret: 'x' }, fr: { name: 'x' } },
+    optionGroups: [{ groupName: '사이즈', isRequired: true, maxSelect: 1, translations: { en: { groupName: 'Size' } }, options: [
+      { name: 'R', price: 0, isDefault: true }, { name: 'L', price: 500, translations: { en: { name: 'Large' } } }, { name: 'XL', price: 900 } ] }],
+    posSoldOutOptions: ['사이즈|XL'], costPrice: 1200, posCode: 'ZZ9' },
+  { id: 'm1', name: '아메리카노', category: '커피', price: '3000', sortOrder: 0 },
+  { id: 'm3', name: '피자', category: '음식', price: 9000, isSoldOut: true },
+  { id: 'm4', name: '숨은 메뉴', category: '없는카테고리', price: 100 },
+  { id: 'm5', name: '', category: '커피', price: 100 },
+  { id: 'm6', name: '쿠키', category: '음식', price: 2000, posSoldOut: true, optionGroups: [{ groupName: '빈그룹', options: [] }] },
+];
+
+test('pickMenu: 허용한 칸만 · 포스 품절 옵션은 soldOut · 원가·포스 코드·모르는 언어는 안 나감', () => {
+  const m = pickMenu('m2', MENU_DOCS[0]);
+  const json = JSON.stringify(m);
+  for (const bad of ['costPrice', 'ZZ9', '1200', 'secret', '"fr"', 'posCode']) assert.ok(!json.includes(bad), `${bad} 가 나감`);
+  assert.equal(m.price, 4500);
+  assert.deepEqual(m.tr, { en: 'Latte' });
+  assert.equal(m.groups[0].name, '사이즈');
+  assert.equal(m.groups[0].required, true);
+  assert.deepEqual(m.groups[0].tr, { en: 'Size' });
+  assert.equal(m.groups[0].options[1].tr.en, 'Large');
+  assert.equal(m.groups[0].options[2].soldOut, true); // posSoldOutOptions
+  assert.equal(m.groups[0].options[0].isDefault, true);
+  assert.equal(pickMenu('x', { name: 'a', category: 'b', price: 'abc' }).price, 0);
+});
+
+test('buildMenu: 카테고리 순서 → sortOrder 순 · 매장 카테고리에 없는 메뉴·이름 없는 메뉴 제외 · 품절은 표시만', () => {
+  const c = buildMenu({ store: 'p6', nowMs: 5, menus: MENU_DOCS, categories: { list: ['커피', '음식'], translations: { en: { 커피: 'Coffee' } } } });
+  assert.deepEqual(c.items.map((i) => i.id), ['m1', 'm2', 'm6', 'm3']);
+  assert.deepEqual(c.categories, [{ name: '커피', tr: { en: 'Coffee' } }, { name: '음식' }]);
+  assert.equal(c.items[3].soldOut, true);
+  assert.equal(c.items[2].soldOut, true); // 포스 품절
+  assert.equal(c.items[2].groups, undefined); // 선택지 없는 옵션 그룹은 뺌
+  assert.equal(c.items[0].price, 3000); // 글자 가격도 숫자로
+});
+
+test('meta: 주문을 켠 매장은 메뉴 스냅샷도 만들고 menu 주소를 줌 · 60분 안엔 다시 안 읽음 · 목록만 켠 매장은 메뉴를 안 읽음', async () => {
+  const menus = { p6: MENU_DOCS };
+  const categories = { p6: { list: ['커피', '음식'] } };
+  const on = setup({ p6: { listEnabled: true, orderEnabled: true } }, { menus, categories });
+  const r1 = await on.meta();
+  assert.match(r1.body.menu, /^\/api\/guest\/menu\?s=p6&v=[a-z0-9]+$/);
+  assert.equal(on.mem.counters.readMenuParts, 1);
+  on.advance(CHECK_EVERY_MS - 1000);
+  await on.meta();
+  assert.equal(on.mem.counters.readMenuParts, 1);
+  on.advance(2000);
+  await on.meta();
+  assert.equal(on.mem.counters.readMenuParts, 2);
+
+  const m = await on.routes.route({ method: 'GET', query: { s: 'p6', v: r1.body.menuV } }, '/api/guest/menu', on.ctx);
+  assert.equal(m.body.items.length, 4);
+  assert.match(m.cache, /immutable/);
+  const none = await on.routes.route({ method: 'GET', query: { s: 'p6', v: 'zzzz' } }, '/api/guest/menu', on.ctx).catch((e) => e);
+  assert.equal(none.status, 404);
+
+  const listOnly = setup({ p6: { listEnabled: true } }, { menus, categories });
+  const r = await listOnly.meta();
+  assert.equal(r.body.menu, undefined);
+  assert.equal(listOnly.mem.counters.readMenuParts || 0, 0);
+  const off = await listOnly.routes.route({ method: 'GET', query: { s: 'p6', v: 'abc' } }, '/api/guest/menu', listOnly.ctx).catch((e) => e);
+  assert.equal(off.status, 404);
+});
+
+test('refreshMenu: 3분 안엔 새로 만들지 않고 지금 것을 줌 · 3분 뒤엔 새로 · 주문 꺼진 매장은 null · 메뉴 메타 실패해도 목록은 나옴', async () => {
+  const menus = { p6: MENU_DOCS };
+  const categories = { p6: { list: ['커피', '음식'] } };
+  const x = setup({ p6: { listEnabled: true, orderEnabled: true } }, { menus, categories });
+  await x.meta();
+  const a = await x.routes.refreshMenu('p6');
+  assert.equal(a.reused, true);
+  assert.equal(x.mem.counters.readMenuParts, 1);
+  x.advance(3 * 60 * 1000 + 1);
+  const b = await x.routes.refreshMenu('p6');
+  assert.equal(b.reused, false);
+  assert.equal(x.mem.counters.readMenuParts, 2);
+  assert.equal(await setup({ p6: { listEnabled: true } }).routes.refreshMenu('p6'), null);
+
+  const bad = setup({ p6: { listEnabled: true, orderEnabled: true } }, { menus, categories });
+  bad.mem.readMenuParts = async () => { throw new Error('boom'); };
+  const r = await bad.meta();
+  assert.equal(r.body.enabled, true);
+  assert.equal(r.body.menu, undefined);
 });

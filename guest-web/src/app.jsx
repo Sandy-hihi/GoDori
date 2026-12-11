@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useRef } from 'preact/hooks';
 import { T, PLAYER_LABEL, TIME_LABEL } from './i18n.js';
+import { TableOrder } from './order.jsx';
 import {
   LANGS, PLAYER_OPTIONS, TIME_OPTIONS, filterGames, titleOf, subNameOf, fieldOf, timeText, playersText,
   difficultyOf, genreName, langFromBrowser, parsePath, isNew,
@@ -34,6 +35,7 @@ export function App() {
   const [state, setState] = useState({ phase: 'loading' }); // loading | off | error | ready
   const [catalog, setCatalog] = useState(null);
   const [name, setName] = useState('');
+  const [orderMenu, setOrderMenu] = useState(null); // 334차: 테이블 QR이고 주문이 켜져 있으면 메뉴 스냅샷 주소
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => { document.documentElement.lang = lang; }, [lang]);
@@ -49,6 +51,7 @@ export function App() {
         if (dead) return;
         if (!meta.enabled) { setState({ phase: 'off' }); return; }
         setName(meta.name || '');
+        setOrderMenu(route.kind === 'table' && meta.order === true && meta.menu ? meta.menu : null);
         const c = await getJson(meta.catalog);
         if (dead) return;
         setCatalog(c);
@@ -67,7 +70,9 @@ export function App() {
       {state.phase === 'loading' && <p class="note">{t.loading}</p>}
       {state.phase === 'off' && <Notice title={t.off} sub={t.offSub} />}
       {state.phase === 'error' && <Notice title={t.error} sub={t.errorSub} action={t.retry} onAction={() => setReloadKey((k) => k + 1)} />}
-      {state.phase === 'ready' && <GameList t={t} lang={lang} catalog={catalog} />}
+      {state.phase === 'ready' && (orderMenu
+        ? <TableOrder t={t} lang={lang} route={route} menuUrl={orderMenu}><GameList t={t} lang={lang} catalog={catalog} /></TableOrder>
+        : <GameList t={t} lang={lang} catalog={catalog} />)}
     </div>
   );
 }

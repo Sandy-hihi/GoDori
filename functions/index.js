@@ -168,17 +168,34 @@ function getHandle() {
     httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
     // 313차: 포스 주문 줄 신호 → 재고 차감·취소 복구
     onPosLines: (storeId, menuMap, body) => stockLiveRoutes.applyPosLines(storeId, menuMap, body),
-    // 329차: 방이 정산되면 그 테이블의 손님 폰 세션을 닫음
-    onSettled: (storeId, room) => (guestOrderApi ? guestOrderApi.closeTable(storeId, room) : null),
+    // 329차: 정산된 주문이 손님 폰 주문(origin 'guest')일 때만 그 테이블 세션을 닫음 — 패드 매장은 읽기·쓰기 0(주문 문서는 이미 읽은 것)
+    onSettled: (storeId, room, order) => (guestOrderApi && order && order.origin === 'guest' ? guestOrderApi.closeTable(storeId, room) : null),
   });
   const httpErr = (status, code, message) => Object.assign(new Error(message), { status, code });
+  const insightApi = createInsightRoutes({
+    data: createFirestoreInsights(db),
+    stores: storesData,
+    httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
+  });
+  // 손님 폰 게임 목록·메뉴 스냅샷 (327·334차) — 손님 폰 주문(guestOrderApi)이 메뉴 새로 받기에 같이 씀
+  const guestApi = createGuestRoutes({
+    data: createFirestoreGuest(db, () => {
+      const { getStorage } = require('firebase-admin/storage');
+      return getStorage().bucket();
+    }),
+    getAccount: (storeId) => storesData.getAccount(storeId),
+    httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
+  });
   guestOrderApi = createGuestOrderRoutes({
+    menuApi: guestApi, // 334차
     data: createFirestoreGuestOrder(db),
     orderData: createFirestoreOrders(db),
-    createToken: (uid, claims) => getAdminAuth().createCustomToken(uid, claims),
+    // 334차: 손님 토큰은 세션 번호(g1.매장.세션) — 커스텀 토큰을 안 만듦
     // 수락(또는 첫 주문 수락 뒤 자동 접수) 때만 포스 전송·재고 차감 — 패드 주문과 같은 함수
     afterCreate: (user, orderId) => tossRoutes.sendOrder(user, orderId),
     onCreated: (storeId, orderId, doc, menus) => stockLiveRoutes.deductOrder(storeId, orderId, doc, menus),
+    // 332차: 접수된 손님 폰 주문을 매출 통계에 셈(패드 주문은 패드가 /api/stats/order를 부름) — 한 주문 한 번만
+    onAccepted: (storeId, orderId) => insightApi.countServerOrder(storeId, orderId),
     httpError: httpErr,
   });
 
@@ -197,11 +214,8 @@ function getHandle() {
     // 토스 POS 연동 (64차): 키가 없으면 가짜 포스만 (204차: 주문 만들기에서도 쓰려고 밖에서 만듦)
     toss: tossRoutes,
     // 매장 통계 (65차): 패드 주문·게임 상세 조회를 stores/{매장}/statsDaily 에 셈 → 운영자 페이지 '매장 통계'
-    insights: createInsightRoutes({
-      data: createFirestoreInsights(db),
-      stores: storesData,
-      httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
-    }),
+    //   332차: 손님 폰 주문도 세려고 위(insightApi)에서 만든 것을 같이 씀
+    insights: insightApi,
     // 건의함 (221차): 관리자 웹 '건의함' → 운영자 페이지 '건의함'
     suggestions: createSuggestionRoutes({
       data: createFirestoreSuggestions(db),
@@ -214,14 +228,7 @@ function getHandle() {
     // 손님 폰 주문 (329차): 입장·주문·수락·QR 키 (src/guest.js)
     guestOrder: guestOrderApi,
     // 손님 폰 게임 목록 (327차): 스냅샷 JSON을 Storage에 만들고 meta·catalog로 내보냄 (src/guest-catalog.js)
-    guest: createGuestRoutes({
-      data: createFirestoreGuest(db, () => {
-        const { getStorage } = require('firebase-admin/storage');
-        return getStorage().bucket();
-      }),
-      getAccount: (storeId) => storesData.getAccount(storeId),
-      httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
-    }),
+    guest: guestApi,
     // 인기 보드게임 순위 (197차): 관리자 웹 [지금 다시 계산] — 평소엔 아래 popularRanks가 매시간
     popular: createPopularRoutes({
       data: createFirestorePopular(db),

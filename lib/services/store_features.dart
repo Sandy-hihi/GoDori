@@ -11,6 +11,8 @@ import 'package:boardpad/services/store_scope.dart';
 ///     useTasks·useStock·useParking   사장님이 관리자 웹 매장 설정에서 '사용' (허용된 것만 스위치가 보임)
 ///     tasksOn·stockOn·parkingOn = 허용 && 사용 → 이때만 패드 탭·관리자 웹 메뉴가 보임
 ///     useStock 기본 true — 예전부터 재고관리를 쓰던 매장은 그대로 보이게
+///   guestWeb·guestOrder  329차: 손님 폰(QR) 게임 목록·주문 — 운영자 페이지에서만 켬(기본 꺼짐). 꺼진 매장의 관리자 웹엔 카드·요약·칩이 안 보이고 읽기도 안 함
+///   qrOnly          330차: QR 전용(패드 없는) 새 매장 — 운영자만 켬(기본 꺼짐). 켜면 관리자 웹에서 패드용 탭(이벤트·공지·홈 화면 꾸미기·패드 공지·방 현황판)이 숨겨짐(번역·메뉴·게임은 그대로)
 ///   autoUpdate      240차: 매장 태블릿 앱 새 버전을 손님이 없는 빈 시간에 설치 창으로 띄움 (사장님이 켬, 기본 꺼짐)
 /// 서버 쪽 기본값·검사는 functions/src/stores.js FEATURE_DEFAULTS 와 같아야 함
 class StoreFeatures {
@@ -24,6 +26,9 @@ class StoreFeatures {
   final bool useStock;
   final bool useParking;
   final bool autoUpdate;
+  final bool guestWeb;
+  final bool guestOrder;
+  final bool qrOnly; // 330차: QR 전용(패드 없는) 매장 — 운영자 페이지에서만 켬(기본 꺼짐)
 
   const StoreFeatures({
     this.adminDashboard = true,
@@ -36,6 +41,9 @@ class StoreFeatures {
     this.useStock = true,
     this.useParking = false,
     this.autoUpdate = false,
+    this.guestWeb = false,
+    this.guestOrder = false,
+    this.qrOnly = false,
   });
 
   /// 232차: 허용 && 사용
@@ -60,6 +68,9 @@ class StoreFeatures {
       useStock: b('useStock', defaults.useStock),
       useParking: b('useParking', defaults.useParking),
       autoUpdate: b('autoUpdate', defaults.autoUpdate),
+      guestWeb: b('guestWeb', defaults.guestWeb),
+      guestOrder: b('guestOrder', defaults.guestOrder),
+      qrOnly: b('qrOnly', defaults.qrOnly),
     );
   }
 }

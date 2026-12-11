@@ -78,6 +78,7 @@ const FEATURE_DEFAULTS = {
   tasks: false, parking: false, useTasks: false, useStock: true, useParking: false, // 232차
   autoUpdate: false, // 240차: 태블릿 앱 새 버전을 빈 시간에 설치 창으로 (사장님이 켬, 기본 꺼짐)
   guestOrder: false, // 329차: 손님 폰 주문(2단계) — 운영자만, settings/guestWeb.orderEnabled도 같이 씀
+  qrOnly: false, // 330차: QR 전용(패드 없는) 매장 — 운영자만. 관리자 웹에서 패드용 탭(이벤트·공지·홈 꾸미기·패드 공지·방 현황판)을 숨김
   guestWeb: false, // 329차: 손님 폰(QR) 게임 목록 — 운영자 페이지에서만 켬(settings/guestWeb.listEnabled도 같이 씀)
 };
 const OWNER_FEATURES = ['adminDashboard', 'useTasks', 'useStock', 'useParking', 'autoUpdate']; // 사장님(관리자)이 직접 바꿀 수 있는 것
@@ -89,6 +90,7 @@ const OPS_ONLY_MESSAGES = {
   parking: '주차 관리는 운영자에게 신청해 주세요.',
   guestWeb: '손님 폰(QR)은 운영자에게 신청해 주세요.',
   guestOrder: '손님 폰 주문은 운영자에게 신청해 주세요.',
+  qrOnly: 'QR 전용 매장 설정은 운영자에게 요청해 주세요.',
 };
 // 232차: 허용 && 사용 (재고 앱 로그인 등 서버 검사용)
 function featureOn(features, key) {

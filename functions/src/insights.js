@@ -699,7 +699,14 @@ function createInsightRoutes({ data, stores, now = () => Date.now(), httpError }
     throw httpError(404, 'NOT_FOUND', '없는 주소예요.');
   }
 
-  return { route, opsRoute };
+  // 332차: 서버가 직접 세기 — 손님 폰 주문은 패드가 /api/stats/order를 부르지 않으므로 수락(접수)될 때 서버가 부름.
+  //   한 주문은 한 번만(statsAt) — 이미 세었으면 'already'. 실패해도 주문은 그대로(부른 쪽이 로그만 남김)
+  async function countServerOrder(storeId, orderId) {
+    const t = now();
+    return data.countOrder(storeId, orderId, (order) => ({ date: seoulDateKey(new Date(t)), hour: seoulHour(t), stats: summarizeOrder(order) }));
+  }
+
+  return { route, opsRoute, countServerOrder };
 }
 
 module.exports = {

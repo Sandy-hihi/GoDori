@@ -85,6 +85,8 @@ test('목록 화면: 불러와서 그리고, 검색·언어·상세·꺼짐이 �
     assert.match(s.$('.card').textContent, /Splendor/);
     assert.match(s.$('.card').textContent, /Strategy/);
     assert.match(s.$('.card').textContent, /2–4 players/);
+    // html lang은 effect에서 바뀌어서(느린 PC에선 60ms 안에 안 끝날 수 있음) 잠깐 기다려 확인
+    for (let i = 0; i < 40 && s.w.document.documentElement.lang !== 'en'; i++) await s.tick();
     assert.equal(s.w.document.documentElement.lang, 'en');
   } finally { await s.close(); }
 });

@@ -182,6 +182,86 @@ function buildCatalog({ store, name, games, genres, storeInfo, nowMs }) {
   };
 }
 
+// ── 메뉴 스냅샷 (334차, 4단계) ──
+// 손님 폰이 주문 화면에서 보는 메뉴. 게임 목록과 따로 파일(menu-{v}.json)로 만들어 둠 — 메뉴 읽기는 문서 수만큼이라 한 시간에 한 번만 새로 만듦.
+// 허용한 칸만: 이름·카테고리·가격·사진·품절·옵션(이름·가격·필수·최대 개수·품절)·번역. 가격은 보여주기용 — 진짜 가격은 주문 때 서버가 메뉴 문서로 다시 계산.
+const MENU_LANGS = ['en', 'zh', 'ja'];
+
+function trOf(src, field) {
+  const out = {};
+  if (!src || typeof src !== 'object') return out;
+  for (const l of MENU_LANGS) {
+    const t = src[l];
+    const v = t && typeof t === 'object' ? str(t[field]) : '';
+    if (v) out[l] = v;
+  }
+  return out;
+}
+
+function pickMenu(id, m) {
+  const out = { id: String(id), name: str(m.name), category: str(m.category) };
+  const price = int(m.price);
+  out.price = price != null && price > 0 ? price : 0;
+  const img = httpsUrl(m.imageUrl);
+  if (img) out.imageUrl = img;
+  if (m.isSoldOut === true || m.isSoldOut === 'true' || m.posSoldOut === true) out.soldOut = true;
+  const so = Number(m.sortOrder);
+  if (Number.isFinite(so)) out.sortOrder = so;
+  const tr = trOf(m.translations, 'name');
+  if (Object.keys(tr).length) out.tr = tr;
+  const posOut = Array.isArray(m.posSoldOutOptions) ? m.posSoldOutOptions.map(str) : [];
+  const groups = [];
+  for (const g of Array.isArray(m.optionGroups) ? m.optionGroups : []) {
+    if (!g || typeof g !== 'object') continue;
+    const opts = [];
+    for (const o of Array.isArray(g.options) ? g.options : []) {
+      if (!o || typeof o !== 'object' || !str(o.name)) continue;
+      const op = { name: str(o.name), price: Number.isInteger(o.price) ? Math.max(0, o.price) : 0 };
+      if (o.isDefault === true) op.isDefault = true;
+      if (o.soldOut === true || posOut.includes(`${str(g.groupName)}|${str(o.name)}`)) op.soldOut = true;
+      const otr = trOf(o.translations, 'name');
+      if (Object.keys(otr).length) op.tr = otr;
+      opts.push(op);
+    }
+    if (!opts.length) continue;
+    const max = Math.min(99, Math.max(1, int(g.maxSelect == null ? 1 : g.maxSelect) || 1));
+    const gr = { name: str(g.groupName), max, options: opts };
+    if (g.isRequired === true) gr.required = true;
+    const gtr = trOf(g.translations, 'groupName');
+    if (Object.keys(gtr).length) gr.tr = gtr;
+    groups.push(gr);
+  }
+  if (groups.length) out.groups = groups;
+  return out;
+}
+
+// parts = { menus: [{id, ...data}], categories: { list, translations } } → 카테고리 순서대로, 그 안은 sortOrder(없으면 뒤) → 이름 순
+function buildMenu({ store, menus, categories, nowMs }) {
+  const c = categories && typeof categories === 'object' ? categories : {};
+  const list = Array.isArray(c.list) ? c.list.map(str).filter(Boolean) : [];
+  const ctr = c.translations && typeof c.translations === 'object' ? c.translations : {};
+  const cats = list.map((name) => {
+    const tr = {};
+    for (const l of MENU_LANGS) {
+      const m = ctr[l];
+      const v = m && typeof m === 'object' ? str(m[name]) : '';
+      if (v) tr[l] = v;
+    }
+    return Object.keys(tr).length ? { name, tr } : { name };
+  });
+  const order = new Map(list.map((n, i) => [n, i]));
+  const items = [];
+  for (const m of menus || []) {
+    if (!m) continue;
+    const it = pickMenu(m.id, m);
+    if (!it.name || !order.has(it.category)) continue; // 매장 카테고리에 없는 메뉴는 손님 패드에도 안 보임
+    items.push(it);
+  }
+  const so = (x) => (typeof x.sortOrder === 'number' ? x.sortOrder : 1e9);
+  items.sort((a, b) => order.get(a.category) - order.get(b.category) || so(a) - so(b) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  return { schema: SCHEMA, store, builtAt: nowMs, categories: cats, items };
+}
+
 // ── 데이터 접근 ──
 // Firestore: stores/{매장}/games(isAvailable) · settings/{storeInfo,genres,appRefresh,gameDeletes,guestWeb}
 // 스냅샷 파일: Storage stores/{매장}/guest/catalog-{v}.json (지난 버전은 새로 만들 때 지움)
@@ -223,6 +303,25 @@ function createFirestoreGuest(db, getBucket) {
         genres: genres.exists ? genres.data() : {},
       };
     },
+    async readMenuParts(storeId) { // 읽기 = 메뉴 문서 수 + 1
+      const [menus, cats] = await Promise.all([store(storeId).collection('menus').get(), settings(storeId).doc('categories').get()]);
+      return { menus: menus.docs.map((d) => ({ id: d.id, ...d.data() })), categories: cats.exists ? cats.data() : {} };
+    },
+    async saveMenuSnapshot(storeId, v, json) {
+      const bucket = getBucket();
+      const prefix = `stores/${storeId}/guest/menu-`;
+      const file = bucket.file(`${prefix}${v}.json`);
+      await file.save(JSON.stringify(json), { contentType: 'application/json; charset=utf-8', resumable: false });
+      const [files] = await bucket.getFiles({ prefix });
+      await Promise.all(files.filter((f) => f.name !== file.name).map((f) => f.delete().catch(() => {})));
+    },
+    async loadMenuSnapshot(storeId, v) {
+      const file = getBucket().file(`stores/${storeId}/guest/menu-${v}.json`);
+      const [exists] = await file.exists();
+      if (!exists) return null;
+      const [buf] = await file.download();
+      return JSON.parse(buf.toString('utf8'));
+    },
     async saveSnapshot(storeId, v, json) {
       const bucket = getBucket();
       const prefix = `stores/${storeId}/guest/catalog-`;
@@ -242,7 +341,7 @@ function createFirestoreGuest(db, getBucket) {
 }
 
 // 테스트용 메모리 구현
-function createMemoryGuest({ settings = {}, games = {}, storeInfo = {}, genres = {}, sig = {} } = {}) {
+function createMemoryGuest({ settings = {}, games = {}, storeInfo = {}, genres = {}, sig = {}, menus = {}, categories = {} } = {}) {
   const files = new Map();
   const counters = { readSignature: 0, readParts: 0, saveSnapshot: 0 };
   return {
@@ -266,11 +365,22 @@ function createMemoryGuest({ settings = {}, games = {}, storeInfo = {}, genres =
     },
     async saveSnapshot(s, v, json) {
       counters.saveSnapshot++;
-      for (const k of [...files.keys()]) if (k.startsWith(`${s}/`)) files.delete(k);
+      for (const k of [...files.keys()]) if (k.startsWith(`${s}/`) && !k.startsWith(`${s}/menu/`)) files.delete(k);
       files.set(`${s}/${v}`, JSON.parse(JSON.stringify(json)));
     },
     async loadSnapshot(s, v) {
       return files.get(`${s}/${v}`) || null;
+    },
+    async readMenuParts(s) {
+      counters.readMenuParts = (counters.readMenuParts || 0) + 1;
+      return { menus: menus[s] || [], categories: categories[s] || {} };
+    },
+    async saveMenuSnapshot(s, v, json) {
+      counters.saveMenuSnapshot = (counters.saveMenuSnapshot || 0) + 1;
+      files.set(`${s}/menu/${v}`, JSON.parse(JSON.stringify(json)));
+    },
+    async loadMenuSnapshot(s, v) {
+      return files.get(`${s}/menu/${v}`) || null;
     },
   };
 }
@@ -287,6 +397,26 @@ function createGuestRoutes({ data, getAccount, now = () => Date.now(), httpError
     await data.patchGuestSettings(storeId, { catalogV: v, catalogBuiltAt: nowMs, catalogSig: sig, checkedAt: nowMs, catalogGames: catalog.games.length, name: catalog.name });
     return { v, games: catalog.games.length, builtAt: nowMs, name: catalog.name };
   }
+
+  // 메뉴 스냅샷 — 주문 켠 매장만. 읽기 = 메뉴 문서 수 + 1 (약 100)
+  async function rebuildMenu(storeId) {
+    const nowMs = now();
+    const parts = await data.readMenuParts(storeId);
+    const menu = buildMenu({ store: storeId, nowMs, ...parts });
+    const v = nowMs.toString(36);
+    await data.saveMenuSnapshot(storeId, v, menu);
+    await data.patchGuestSettings(storeId, { menuV: v, menuBuiltAt: nowMs, menuCheckedAt: nowMs, menuItems: menu.items.length });
+    return { v, items: menu.items.length, builtAt: nowMs };
+  }
+  // 손님 폰이 '품절·메뉴 바뀜' 오류를 만났을 때 — 마지막으로 만든 지 minAgeMs가 안 지났으면 새로 만들지 않고 지금 것을 줌 (읽기 폭주 방지)
+  async function refreshMenu(storeId, minAgeMs = 3 * MIN) {
+    const st = await data.getGuestSettings(storeId);
+    if (st.orderEnabled !== true) return null;
+    const nowMs = now();
+    if (st.menuV && nowMs - (Number(st.menuBuiltAt) || 0) < minAgeMs) return { v: st.menuV, builtAt: st.menuBuiltAt, reused: true };
+    return { ...(await rebuildMenu(storeId)), reused: false };
+  }
+  const menuUrl = (storeId, v) => `/api/guest/menu?s=${encodeURIComponent(storeId)}&v=${encodeURIComponent(v)}`;
 
   function storeParam(req) {
     const s = str(req.query && req.query.s).toLowerCase();
@@ -324,12 +454,26 @@ function createGuestRoutes({ data, getAccount, now = () => Date.now(), httpError
           console.warn('[손님 폰] 목록 새로 만들기 실패', storeId, e && e.message);
         }
       }
+      // 334차: 주문을 켠 매장은 메뉴 스냅샷도 — 마지막 확인 후 60분이 지났으면 새로 만듦(메뉴 문서는 바뀜을 싸게 알 길이 없어 시간으로)
+      if (st.orderEnabled === true) {
+        const nowM = now();
+        if (!st.menuV || nowM - (Number(st.menuCheckedAt) || 0) >= CHECK_EVERY_MS) {
+          await data.patchGuestSettings(storeId, { menuCheckedAt: nowM });
+          try {
+            const r = await rebuildMenu(storeId);
+            st = { ...st, menuV: r.v, menuBuiltAt: r.builtAt };
+          } catch (e) {
+            console.warn('[손님 폰] 메뉴 새로 만들기 실패', storeId, e && e.message);
+          }
+        }
+      }
       return {
         status: 200,
         cache: `public, max-age=60, s-maxage=${metaCacheSec}`,
         body: {
           ok: true,
           enabled: true,
+          ...(st.orderEnabled === true && st.menuV ? { menu: menuUrl(storeId, st.menuV), menuV: st.menuV } : {}),
           list: st.listEnabled === true || st.orderEnabled === true,
           order: st.orderEnabled === true,
           name: str(st.name),
@@ -351,11 +495,27 @@ function createGuestRoutes({ data, getAccount, now = () => Date.now(), httpError
       if (!snap) throw httpError(404, 'NO_CATALOG', '목록이 바뀌었어요. 새로 고쳐 주세요.');
       return { status: 200, body: snap, cache: 'public, max-age=3600, s-maxage=31536000, immutable' };
     }
+    if (path === '/api/guest/menu' && req.method === 'GET') {
+      ctx.rate(`guest-menu:${ctx.ip}`, 30, MIN, '손님 폰 메뉴');
+      const storeId = storeParam(req);
+      const v = str(req.query && req.query.v);
+      if (!/^[a-z0-9]{1,20}$/.test(v)) throw httpError(400, 'BAD_VERSION', '버전이 잘못됐어요.');
+      const st = await data.getGuestSettings(storeId);
+      if (st.orderEnabled !== true) throw httpError(404, 'OFF', '지금은 열 수 없어요.');
+      await requireActive(storeId, ctx);
+      const snap = await data.loadMenuSnapshot(storeId, v);
+      if (!snap) throw httpError(404, 'NO_MENU', '메뉴가 바뀌었어요. 새로 고쳐 주세요.');
+      return { status: 200, body: snap, cache: 'public, max-age=600, s-maxage=31536000, immutable' };
+    }
     if (path === '/api/guest/rebuild' && req.method === 'POST') {
       const user = await ctx.requireAdmin(req);
       ctx.rate(`guest-rebuild:${user.store}`, 10, 60 * MIN, '손님 폰 목록 새로 만들기');
       await requireActive(user.store, ctx);
-      return { status: 200, body: { ok: true, ...(await rebuild(user.store, await getAccount(user.store))) } };
+      const gs = await data.getGuestSettings(user.store); // 운영자가 켜지 않은 매장은 목록을 만들지 않음(게임 읽기 약 650 방지)
+      if (!(gs.listEnabled === true || gs.orderEnabled === true)) throw httpError(403, 'OFF', '손님 폰 기능이 꺼져 있어요. 운영자에게 요청해 주세요.');
+      const out = await rebuild(user.store, await getAccount(user.store));
+      const menu = gs.orderEnabled === true ? await rebuildMenu(user.store) : null; // 334차: 주문을 켠 매장은 메뉴도 같이
+      return { status: 200, body: { ok: true, ...out, ...(menu ? { menuItems: menu.items } : {}) } };
     }
     throw httpError(404, 'NOT_FOUND', '없는 주소예요.');
   }
@@ -364,10 +524,10 @@ function createGuestRoutes({ data, getAccount, now = () => Date.now(), httpError
   async function setListEnabled(storeId, on) {
     await data.patchGuestSettings(storeId, { listEnabled: on === true, updatedAt: now() });
   }
-  return { route, rebuild, setListEnabled };
+  return { route, rebuild, rebuildMenu, refreshMenu, menuUrl, setListEnabled };
 }
 
 module.exports = {
-  CHECK_EVERY_MS, SCHEMA, pickGame, buildCatalog, normalizeLevels, makeDifficultyKey,
+  CHECK_EVERY_MS, SCHEMA, pickGame, buildCatalog, pickMenu, buildMenu, normalizeLevels, makeDifficultyKey,
   createFirestoreGuest, createMemoryGuest, createGuestRoutes,
 };
