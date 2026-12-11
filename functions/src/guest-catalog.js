@@ -42,7 +42,8 @@ function httpsUrl(v) {
 }
 
 // 게임 문서 → 손님이 봐도 되는 칸만. difficultyKey: (game) => 난이도 key (매장이 정한 구간 기준)
-function pickGame(id, g, difficultyKey) {
+// sharedVideoIds: 공용 룰 영상이 있는 BGG 번호 모음(Set) — 주문을 켠 매장(영상 모드)일 때만 넘김. 없으면 영상 칸을 아예 안 만듦(예전 스냅샷과 똑같이)
+function pickGame(id, g, difficultyKey, sharedVideoIds = null) {
   const out = { id: String(id) };
   out.title = str(g.title);
   const bgg = str(g.bggName);
@@ -75,6 +76,13 @@ function pickGame(id, g, difficultyKey) {
     if (t) out.staffNote = t;
   }
   if (g.expansion === true) out.expansion = true;
+  // 336차: 룰 영상이 있는 게임 표시 (주문을 켠 매장만) — 매장 영상 또는 같은 BGG 번호의 공용 영상. 재생 주소는 세션이 있어야 받음
+  if (sharedVideoIds) {
+    const rv = g.ruleVideo && typeof g.ruleVideo === 'object' ? g.ruleVideo : {};
+    const own = ['q1080', 'q720'].some((q) => rv[q] && typeof rv[q].key === 'string' && rv[q].key);
+    const bgg = str(g.geekId);
+    if (own || (bgg && sharedVideoIds.has(bgg))) out.video = true;
+  }
   // NEW 배지: 등록 시각(밀리초) — 폰이 30일 안인지 계산
   if (g.newHidden !== true) {
     const t = tsMs(g.timestamp);
@@ -158,14 +166,14 @@ function normalizeHours(raw) {
 }
 
 // 순수 함수: 읽어 온 것 → 스냅샷 객체. parts = { games: [{id, ...data}], genres, storeInfo, name }
-function buildCatalog({ store, name, games, genres, storeInfo, nowMs }) {
+function buildCatalog({ store, name, games, genres, storeInfo, nowMs, sharedVideoIds = null }) {
   const info = storeInfo || {};
   const levels = normalizeLevels(info.difficulty);
   const diffKey = makeDifficultyKey(levels);
   const list = [];
   for (const g of games || []) {
     if (!g || g.isAvailable !== true) continue;
-    const item = pickGame(g.id, g, diffKey);
+    const item = pickGame(g.id, g, diffKey, sharedVideoIds);
     if (!item.title && !item.bggName) continue;
     list.push(item);
   }
@@ -278,7 +286,7 @@ function createFirestoreGuest(db, getBucket) {
       await settings(storeId).doc('guestWeb').set({ ...fields, serverAt: FieldValue.serverTimestamp() }, { merge: true });
     },
     // 바뀜 확인용 서명 — 읽기 5
-    async readSignature(storeId) {
+    async readSignature(storeId, video = false) {
       const [latest, del, refresh, info, genres] = await Promise.all([
         store(storeId).collection('games').orderBy('syncAt', 'desc').limit(1).get(),
         settings(storeId).doc('gameDeletes').get(),
@@ -289,19 +297,32 @@ function createFirestoreGuest(db, getBucket) {
       const ut = (d) => (d.exists && d.updateTime ? d.updateTime.toMillis() : 0);
       const latestSync = latest.docs.length ? tsMs(latest.docs[0].get('syncAt')) : 0;
       const r = refresh.exists ? refresh.data() : {};
-      return [latestSync, ut(del), tsMs(r.gamesUpdatedAt), tsMs(r.gamesChangedAt), ut(info), ut(genres)].join('.');
+      // 336차: 영상 모드(주문을 켠 매장)는 꼬리표를 붙여, 주문을 켠 뒤 한 번은 영상 표시를 넣어 다시 만들게 함 (꺼진 매장 서명은 예전과 똑같음)
+      return [latestSync, ut(del), tsMs(r.gamesUpdatedAt), tsMs(r.gamesChangedAt), ut(info), ut(genres)].join('.') + (video ? '.v1' : '');
     },
-    async readParts(storeId) {
-      const [games, info, genres] = await Promise.all([
+    async readParts(storeId, video = false) {
+      const [games, info, genres, shared] = await Promise.all([
         store(storeId).collection('games').where('isAvailable', '==', true).get(),
         settings(storeId).doc('storeInfo').get(),
         settings(storeId).doc('genres').get(),
+        video ? db.collection('shared').doc('ruleVideos').get() : null, // 336차: 공용 영상 보관함(문서 1개)
       ]);
-      return {
+      const out = {
         games: games.docs.map((d) => ({ id: d.id, ...d.data() })),
         storeInfo: info.exists ? info.data() : {},
         genres: genres.exists ? genres.data() : {},
       };
+      if (video) {
+        const vids = shared && shared.exists ? shared.get('videos') : null;
+        out.sharedVideoIds = new Set(vids && typeof vids === 'object' ? Object.keys(vids) : []);
+      }
+      return out;
+    },
+    // 336차: 인기 순위 위쪽 id 몇 개 — 서버가 매시간 계산해 둔 문서 1개 (settings/popularGames items[].id)
+    async readPopular(storeId, n = 5) {
+      const d = await settings(storeId).doc('popularGames').get();
+      const items = d.exists && Array.isArray(d.get('items')) ? d.get('items') : [];
+      return items.map((i) => str(i && i.id)).filter(Boolean).slice(0, n);
     },
     async readMenuParts(storeId) { // 읽기 = 메뉴 문서 수 + 1
       const [menus, cats] = await Promise.all([store(storeId).collection('menus').get(), settings(storeId).doc('categories').get()]);
@@ -341,7 +362,7 @@ function createFirestoreGuest(db, getBucket) {
 }
 
 // 테스트용 메모리 구현
-function createMemoryGuest({ settings = {}, games = {}, storeInfo = {}, genres = {}, sig = {}, menus = {}, categories = {} } = {}) {
+function createMemoryGuest({ settings = {}, games = {}, storeInfo = {}, genres = {}, sig = {}, menus = {}, categories = {}, sharedVideos = [], popular = {} } = {}) {
   const files = new Map();
   const counters = { readSignature: 0, readParts: 0, saveSnapshot: 0 };
   return {
@@ -355,13 +376,19 @@ function createMemoryGuest({ settings = {}, games = {}, storeInfo = {}, genres =
     async patchGuestSettings(s, f) {
       settings[s] = { ...(settings[s] || {}), ...f };
     },
-    async readSignature(s) {
+    async readSignature(s, video = false) {
       counters.readSignature++;
-      return sig[s] || '0';
+      return (sig[s] || '0') + (video ? '.v1' : '');
     },
-    async readParts(s) {
+    async readParts(s, video = false) {
       counters.readParts++;
-      return { games: games[s] || [], storeInfo: storeInfo[s] || {}, genres: genres[s] || {} };
+      const out = { games: games[s] || [], storeInfo: storeInfo[s] || {}, genres: genres[s] || {} };
+      if (video) out.sharedVideoIds = new Set(sharedVideos);
+      return out;
+    },
+    async readPopular(s, n = 5) {
+      counters.readPopular = (counters.readPopular || 0) + 1;
+      return (popular[s] || []).slice(0, n);
     },
     async saveSnapshot(s, v, json) {
       counters.saveSnapshot++;
@@ -388,9 +415,9 @@ function createMemoryGuest({ settings = {}, games = {}, storeInfo = {}, genres =
 // ── API ──
 // route 반환: { body, cache?, status? } — app.js가 cache를 Cache-Control로 바꿔 줌
 function createGuestRoutes({ data, getAccount, now = () => Date.now(), httpError, metaCacheSec = 600 }) {
-  async function rebuild(storeId, account) {
+  async function rebuild(storeId, account, video = false) {
     const nowMs = now();
-    const [parts, sig] = await Promise.all([data.readParts(storeId), data.readSignature(storeId)]);
+    const [parts, sig] = await Promise.all([data.readParts(storeId, video), data.readSignature(storeId, video)]);
     const catalog = buildCatalog({ store: storeId, name: account && account.name, nowMs, ...parts });
     const v = nowMs.toString(36);
     await data.saveSnapshot(storeId, v, catalog);
@@ -415,6 +442,21 @@ function createGuestRoutes({ data, getAccount, now = () => Date.now(), httpError
     const nowMs = now();
     if (st.menuV && nowMs - (Number(st.menuBuiltAt) || 0) < minAgeMs) return { v: st.menuV, builtAt: st.menuBuiltAt, reused: true };
     return { ...(await rebuildMenu(storeId)), reused: false };
+  }
+  // 336차: 인기 순위(위 5개) — 주문을 켠 매장만. 서버가 매시간 계산해 둔 문서 1개를 30분에 한 번만 읽음(인스턴스 기억). 읽기 실패해도 meta는 그대로
+  const popCache = new Map();
+  async function popularOf(storeId) {
+    const hit = popCache.get(storeId);
+    if (hit && now() - hit.at < 30 * MIN) return hit.ids;
+    let ids = hit ? hit.ids : [];
+    try {
+      ids = typeof data.readPopular === 'function' ? await data.readPopular(storeId, 5) : [];
+    } catch (e) {
+      console.warn('[손님 폰] 인기 순위 읽기 실패', storeId, e && e.message);
+    }
+    if (popCache.size > 200) popCache.clear();
+    popCache.set(storeId, { ids, at: now() });
+    return ids;
   }
   const menuUrl = (storeId, v) => `/api/guest/menu?s=${encodeURIComponent(storeId)}&v=${encodeURIComponent(v)}`;
 
@@ -443,11 +485,11 @@ function createGuestRoutes({ data, getAccount, now = () => Date.now(), httpError
       if (!stale && nowMs - (Number(st.checkedAt) || 0) >= CHECK_EVERY_MS) {
         // 다른 요청이 또 확인하지 않게 먼저 찍음 (인스턴스끼리 겹치면 한 번 더 확인하는 정도)
         await data.patchGuestSettings(storeId, { checkedAt: nowMs });
-        stale = (await data.readSignature(storeId)) !== st.catalogSig;
+        stale = (await data.readSignature(storeId, st.orderEnabled === true)) !== st.catalogSig;
       }
       if (stale) {
         try {
-          const r = await rebuild(storeId, await getAccount(storeId));
+          const r = await rebuild(storeId, await getAccount(storeId), st.orderEnabled === true);
           st = { ...st, catalogV: r.v, catalogBuiltAt: r.builtAt, name: r.name };
         } catch (e) {
           if (!st.catalogV) throw e; // 처음이면 줄 게 없음. 예전 것이 있으면 그걸로 (다음 확인 때 다시)
@@ -467,12 +509,14 @@ function createGuestRoutes({ data, getAccount, now = () => Date.now(), httpError
           }
         }
       }
+      const popular = st.orderEnabled === true ? await popularOf(storeId) : [];
       return {
         status: 200,
         cache: `public, max-age=60, s-maxage=${metaCacheSec}`,
         body: {
           ok: true,
           enabled: true,
+          ...(popular.length ? { popular } : {}),
           ...(st.orderEnabled === true && st.menuV ? { menu: menuUrl(storeId, st.menuV), menuV: st.menuV } : {}),
           list: st.listEnabled === true || st.orderEnabled === true,
           order: st.orderEnabled === true,
@@ -513,7 +557,7 @@ function createGuestRoutes({ data, getAccount, now = () => Date.now(), httpError
       await requireActive(user.store, ctx);
       const gs = await data.getGuestSettings(user.store); // 운영자가 켜지 않은 매장은 목록을 만들지 않음(게임 읽기 약 650 방지)
       if (!(gs.listEnabled === true || gs.orderEnabled === true)) throw httpError(403, 'OFF', '손님 폰 기능이 꺼져 있어요. 운영자에게 요청해 주세요.');
-      const out = await rebuild(user.store, await getAccount(user.store));
+      const out = await rebuild(user.store, await getAccount(user.store), gs.orderEnabled === true);
       const menu = gs.orderEnabled === true ? await rebuildMenu(user.store) : null; // 334차: 주문을 켠 매장은 메뉴도 같이
       return { status: 200, body: { ok: true, ...out, ...(menu ? { menuItems: menu.items } : {}) } };
     }

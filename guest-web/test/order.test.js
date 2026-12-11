@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import {
   menuSections, initPicks, togglePick, picksValid, unitPrice, addToCart, setQty, cartCount, cartTotal, orderBody, reconcileCart,
   cartKey, sessionUsable, keyFromSearch, pollDelay, won, menuName, categoryName,
+  videoQualities, sizeMb, subtitleTracks, chapterText, clockText, isPopular,
 } from '../src/lib.js';
 import { T } from '../src/i18n.js';
 
@@ -292,4 +293,67 @@ test('화면: 저장된 세션이 있으면 다시 입장하지 않음 · 목록
     assert.ok(!off.calls.some((c) => c.path === '/api/guest/enter'));
     assert.equal(off.$$('.card').length, 1);
   } finally { await off.close(); }
+});
+
+test('룰 영상 도우미(336차): 화질은 보통(720p) 먼저 · https만 · 자막은 손님 언어가 기본 · 목차 번역 · 시간 글자', () => {
+  const qs = videoQualities({ q1080: { url: 'https://r2/1080.mp4', sizeBytes: 50 * 1048576 }, q720: { url: 'https://r2/720.mp4', sizeBytes: 20 * 1048576 } });
+  assert.deepEqual(qs.map((x) => x.q), ['720', '1080']);
+  assert.equal(sizeMb(qs[0].sizeBytes), 20);
+  assert.equal(sizeMb(0), 0);
+  assert.equal(sizeMb(1000), 1); // 작아도 1MB로
+  assert.deepEqual(videoQualities({ q720: { url: 'http://insecure/x.mp4' } }), []);
+  assert.deepEqual(videoQualities(null), []);
+  const tr = subtitleTracks({ subtitles: { en: 'https://r2/en.vtt', zh: 'https://r2/zh.vtt', ja: 'http://bad/ja.vtt' } }, 'en');
+  assert.deepEqual(tr.map((x) => [x.lang, x.on]), [['en', true], ['zh', false]]);
+  assert.deepEqual(subtitleTracks({ subtitles: { en: 'https://r2/en.vtt' } }, 'ko').map((x) => x.on), [false]); // 한국어는 영상에 박혀 있음
+  assert.equal(chapterText({ title: '준비', tr: { en: 'Setup' } }, 'en'), 'Setup');
+  assert.equal(chapterText({ title: '준비', tr: { en: 'Setup' } }, 'ja'), '준비');
+  assert.equal(clockText(65), '1:05');
+  assert.equal(clockText(-3), '0:00');
+  assert.ok(isPopular(['a', 'b'], 'a'));
+  assert.ok(!isPopular(undefined, 'a'));
+});
+
+test('화면: 게임 상세에 룰 영상(누를 때만 주소 받음·화질 고르기·목차) · 인기 배지 · 목록 주소(/s/)에는 영상 칸 없음', async () => {
+  const VID = { ok: true, q720: { url: 'https://r2/720.mp4', sizeBytes: 20 * 1048576 }, q1080: { url: 'https://r2/1080.mp4', sizeBytes: 60 * 1048576 },
+    chapters: [{ t: 0, title: '준비' }, { t: 75, title: '진행', tr: { en: 'Play' } }], subtitles: { en: 'https://r2/en.vtt', zh: 'https://r2/zh.vtt' } };
+  const cat = { ...CATALOG, games: [{ ...CATALOG.games[0], video: true }] };
+  const sv = server({
+    '/api/guest/catalog': async () => cat,
+    '/api/guest/meta': async () => ({ ok: true, enabled: true, order: true, name: '플랫폼6', v: 'v1', catalog: '/api/guest/catalog?s=p6&v=v1', menu: '/api/guest/menu?s=p6&v=m1', menuV: 'm1', popular: ['a'] }),
+    '/api/guest/video': async () => VID,
+  });
+  const s = await boot('/t/p6/7?k=KEY12345678', sv.handlers);
+  try {
+    await s.until(() => s.$('.menu'), '메뉴 표시');
+    await s.click(s.$$('.tab')[1]); // 게임 탭
+    await s.until(() => s.$$('.card').length === 1, '게임 목록');
+    assert.ok(s.$('.badge.hot'), '인기 배지');
+    assert.equal(s.$('.badge.hot').textContent, '인기');
+    await s.click(s.$('.card'));
+    await s.until(() => s.$('.vbtn'), '영상 버튼');
+    assert.ok(!s.calls.some((c) => c.path === '/api/guest/video'), '누르기 전엔 주소를 안 받음');
+    assert.ok(!s.$('video'));
+    await s.click(s.$('.vbtn'));
+    await s.until(() => s.$('video.vplayer'), '영상 표시');
+    const call = s.calls.find((c) => c.path === '/api/guest/video');
+    assert.deepEqual(call.body, { gameId: 'a' });
+    assert.equal(call.auth, 'Bearer g1.p6.sid1');
+    assert.equal(s.$('video').getAttribute('src'), 'https://r2/720.mp4'); // 보통 화질 먼저
+    assert.equal(s.$$('.vq .chip').length, 2);
+    assert.match(s.$('.vq .chip.on').textContent, /보통 화질 · 20MB/);
+    assert.equal(s.$$('.vchaps li').length, 2);
+    assert.match(s.$$('.vchaps li')[1].textContent, /1:15진행/);
+    await s.click(s.$$('.vq .chip')[1]);
+    await s.until(() => s.$('video').getAttribute('src') === 'https://r2/1080.mp4', '높은 화질');
+  } finally { await s.close(); }
+
+  const list = await boot('/s/p6', { ...sv.handlers });
+  try {
+    await list.until(() => list.$$('.card').length === 1, '게임 목록');
+    await list.click(list.$('.card'));
+    await list.until(() => list.$('.sheet'), '상세');
+    assert.ok(!list.$('.vbox') && !list.$('.vbtn'), '세션 없는 목록 주소에는 영상 칸이 없음');
+    assert.ok(list.$('.badge.hot')); // 인기 배지는 서버(meta)가 순위를 준 매장이면 /s/ 목록에서도 보임 (세션 필요 없음)
+  } finally { await list.close(); }
 });

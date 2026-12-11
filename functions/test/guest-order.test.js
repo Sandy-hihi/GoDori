@@ -17,7 +17,7 @@ const MENUS = {
 };
 const T0 = Date.UTC(2026, 11, 11, 5); // 한국 14시
 
-function make({ web = { orderEnabled: true }, order = {}, hours = undefined, status = 'active', menuApi = null } = {}) {
+function make({ web = { orderEnabled: true }, order = {}, hours = undefined, status = 'active', menuApi = null, videoApi = null } = {}) {
   let t = T0;
   const stores = createMemoryStores({ platform6: { name: '플랫폼6', status, account: {}, features: {} } });
   const mem = createMemoryGuestOrder({
@@ -32,6 +32,7 @@ function make({ web = { orderEnabled: true }, order = {}, hours = undefined, sta
     data: mem,
     orderData,
     menuApi,
+    videoApi,
     afterCreate: async (user, orderId) => { calls.toss.push([user, orderId]); return null; },
     onCreated: async (s, orderId) => { calls.stock.push([s, orderId]); return null; },
     onAccepted: async (s, orderId) => { calls.stats.push([s, orderId]); return null; }, // 332차: 통계는 접수된 주문만
@@ -373,4 +374,23 @@ test('메뉴 새로 받기: 손님만 · 주소를 돌려줌 · 연결 안 됐�
   const none = make();
   const t3 = (await none.enter()).body.token;
   assert.equal((await none.call('POST', '/api/guest/menu-refresh', {}, t3)).body.error, 'NO_MENU');
+});
+
+test('룰 영상(336차): 세션이 있어야 재생 주소를 받음 · 손님용(인트로 없음) 옵션 · 세션 밖은 거절', async () => {
+  const asked = [];
+  const videoApi = { playUrl: async (q, store, opts) => { asked.push([q, store, opts]); return { q720: { url: 'https://r2/x', sizeBytes: 1000 }, chapters: [{ t: 1, title: '준비' }] }; } };
+  const x = make({ videoApi });
+  const a = (await x.enter()).body.token;
+  const r = await x.call('POST', '/api/guest/video', { gameId: 'g1' }, a);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.q720.url, 'https://r2/x');
+  assert.deepEqual(asked, [[{ gameId: 'g1', count: '1' }, 'platform6', { guest: true }]]);
+  assert.equal((await x.call('POST', '/api/guest/video', { gameId: 'g1' }, null)).status, 401); // 로그인 없이 못 받음
+  assert.equal((await x.call('POST', '/api/guest/video', { gameId: 'g1' }, 'admin-token')).status, 401);
+  assert.equal((await x.call('POST', '/api/guest/video', {}, a)).body.error, 'INVALID_GAME_ID');
+  assert.equal(asked.length, 1);
+  const none = make();
+  const t2 = (await none.enter()).body.token;
+  assert.equal((await none.call('POST', '/api/guest/video', { gameId: 'g1' }, t2)).body.error, 'NO_VIDEO');
 });

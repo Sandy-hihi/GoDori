@@ -146,3 +146,20 @@ const ORDER = {
   },
 };
 for (const l of Object.keys(ORDER)) Object.assign(T[l], ORDER[l]);
+// 336차: 룰 영상·인기 배지 (주문 QR로 들어온 폰에서만 영상이 열림)
+const VIDEO = {
+  ko: { popular: '인기', video: '룰 설명 영상', videoPlay: '영상 보기', videoData: (mb) => (mb ? `Wi-Fi가 아니면 데이터가 약 ${mb}MB 쓰여요` : 'Wi-Fi가 아니면 데이터가 쓰여요'),
+    videoQ720: '보통 화질', videoQ1080: '높은 화질', videoChapters: '목차', videoLoading: '영상을 불러오는 중…',
+    videoFail: '영상을 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.', videoNone: '이 게임은 아직 룰 영상이 없어요.', videoSubs: '자막은 영상 화면의 자막 버튼에서 켤 수 있어요.' },
+  en: { popular: 'Popular', video: 'How-to-play video', videoPlay: 'Watch video', videoData: (mb) => (mb ? `Uses about ${mb} MB of data if you are not on Wi-Fi` : 'Uses mobile data if you are not on Wi-Fi'),
+    videoQ720: 'Standard', videoQ1080: 'High quality', videoChapters: 'Chapters', videoLoading: 'Loading the video…',
+    videoFail: "Couldn't load the video. Please try again in a moment.", videoNone: 'This game has no how-to-play video yet.', videoSubs: 'Turn subtitles on from the video\'s subtitle button.' },
+  zh: { popular: '热门', video: '规则讲解视频', videoPlay: '观看视频', videoData: (mb) => (mb ? `不在 Wi-Fi 下会使用约 ${mb}MB 流量` : '不在 Wi-Fi 下会使用流量'),
+    videoQ720: '标准画质', videoQ1080: '高画质', videoChapters: '章节', videoLoading: '正在加载视频…',
+    videoFail: '视频加载失败，请稍后再试。', videoNone: '这款游戏暂时没有规则视频。', videoSubs: '可在视频的字幕按钮中开启字幕。' },
+  ja: { popular: '人気', video: 'ルール説明動画', videoPlay: '動画を見る', videoData: (mb) => (mb ? `Wi-Fi 以外では約 ${mb}MB のデータを使います` : 'Wi-Fi 以外ではデータ通信を使います'),
+    videoQ720: '標準画質', videoQ1080: '高画質', videoChapters: 'チャプター', videoLoading: '動画を読み込み中…',
+    videoFail: '動画を読み込めませんでした。少し待ってからもう一度お試しください。', videoNone: 'このゲームのルール動画はまだありません。', videoSubs: '字幕は動画の字幕ボタンからオンにできます。' },
+};
+for (const l of Object.keys(VIDEO)) Object.assign(T[l], VIDEO[l]);
+

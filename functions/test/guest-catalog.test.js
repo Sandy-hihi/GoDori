@@ -285,3 +285,42 @@ test('refreshMenu: 3분 안엔 새로 만들지 않고 지금 것을 줌 · 3분
   assert.equal(r.body.enabled, true);
   assert.equal(r.body.menu, undefined);
 });
+
+test('룰 영상 표시(336차): 영상 모드(주문 켠 매장)에서만 video 칸 · 매장 영상 또는 같은 BGG 번호 공용 영상 · 꺼진 매장 스냅샷은 예전과 똑같음', () => {
+  const off = pickGame('a', FULL_GAME, null); // 영상 모드 아님
+  assert.equal('video' in off, false);
+  const none = pickGame('a', { ...FULL_GAME, geekId: 999 }, null, new Set(['123']));
+  assert.equal('video' in none, false); // 공용 영상 번호가 다르고 매장 영상도 없음 (ruleVideo가 글자면 무시)
+  const shared = pickGame('a', FULL_GAME, null, new Set(['123']));
+  assert.equal(shared.video, true);
+  const own = pickGame('b', { ...FULL_GAME, geekId: undefined, ruleVideo: { q720: { key: 'rule-videos/p6/b/1.mp4' } } }, null, new Set());
+  assert.equal(own.video, true);
+  assert.equal(JSON.stringify(own).includes('rule-videos'), false); // 파일 키는 안 나감
+  const a = buildCatalog({ store: 'p6', games: [{ id: 'a', ...FULL_GAME }], nowMs: 1 });
+  assert.equal(JSON.stringify(a).includes('"video"'), false);
+  const b = buildCatalog({ store: 'p6', games: [{ id: 'a', ...FULL_GAME }], nowMs: 1, sharedVideoIds: new Set(['123']) });
+  assert.equal(b.games[0].video, true);
+});
+
+test('meta(336차): 주문 켠 매장은 영상 표시를 넣어 만들고 서명에 꼬리표 · 인기 순위 위 5개를 30분에 한 번만 읽음 · 목록만 켠 매장은 예전 그대로', async () => {
+  const x = setup({ p6: { orderEnabled: true } }, { sharedVideos: ['123'], popular: { p6: ['a', 'b', 'c', 'd', 'e', 'f'] } });
+  const m = (await x.meta()).body;
+  assert.deepEqual(m.popular, ['a', 'b', 'c', 'd', 'e']);
+  const cat = await x.routes.route({ method: 'GET', query: { s: 'p6', v: m.v } }, '/api/guest/catalog', x.ctx);
+  assert.equal(cat.body.games[0].video, true);
+  assert.equal(x.mem.settings.p6.catalogSig, 's1.v1'); // 영상 모드 꼬리표
+  await x.meta();
+  await x.meta();
+  assert.equal(x.mem.counters.readPopular, 1); // 30분 안엔 다시 안 읽음
+  x.advance(31 * 60 * 1000);
+  await x.meta();
+  assert.equal(x.mem.counters.readPopular, 2);
+
+  const list = setup({ p6: { listEnabled: true } }, { sharedVideos: ['123'], popular: { p6: ['a'] } });
+  const lm = (await list.meta()).body;
+  assert.equal('popular' in lm, false);
+  assert.equal(list.mem.counters.readPopular || 0, 0);
+  const lc = await list.routes.route({ method: 'GET', query: { s: 'p6', v: lm.v } }, '/api/guest/catalog', list.ctx);
+  assert.equal(JSON.stringify(lc.body).includes('"video"'), false);
+  assert.equal(list.mem.settings.p6.catalogSig, 's1'); // 꼬리표 없음
+});

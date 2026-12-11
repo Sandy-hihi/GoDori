@@ -316,7 +316,8 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
     return { ok: true };
   }
 
-  async function playUrl(query, storeId) {
+  // opts.guest(336차 손님 폰): 인트로 영상은 안 줌(폰 데이터 절약) · 화질마다 파일 크기(sizeBytes)를 같이 줌
+  async function playUrl(query, storeId, opts = {}) {
     needStorage();
     needStore(storeId);
     const gameId = cleanGameId(query.gameId);
@@ -336,6 +337,12 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
       }
     }
     if (!out.q1080 && !out.q720) throw httpError(404, 'NO_VIDEO', '등록된 룰 영상이 없어요.');
+    if (opts.guest) {
+      for (const q of QUALITIES) {
+        const v = rv[`q${q}`];
+        if (out[`q${q}`] && v && Number(v.sizeBytes) > 0) out[`q${q}`].sizeBytes = Number(v.sizeBytes);
+      }
+    }
     // 157차: 목차 (재생바 표시) — 영상 기록에 같이 있어서 따로 안 읽음
     const ch = chaptersOut(rv.chapters);
     if (ch.length) out.chapters = ch;
@@ -344,7 +351,7 @@ function createVideoApi({ storage, games, shared = null, intros = null, stats = 
     if (su) out.subtitles = su;
     // 146차: 매장 인트로 영상 (있으면 패드가 룰 영상 앞에 틂). 기록을 못 읽어도 룰 영상은 그대로
     let introBytes = 0;
-    if (intros) {
+    if (intros && !opts.guest) {
       try {
         const it = await intros.get(storeId);
         if (it && typeof it.key === 'string' && it.key.startsWith(`${INTRO_PREFIX}${storeId}/`)) {

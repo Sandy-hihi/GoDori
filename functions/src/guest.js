@@ -83,7 +83,7 @@ function seoulDay(ms) {
 // data: createFirestoreGuestOrder / createMemoryGuestOrder
 // orderData: orders.js의 createFirestoreOrders (getMenus·getRoomCount·getFlow)
 // afterCreate(user, orderId) · onCreated(storeId, orderId, doc, menus): orders.js 와 같은 것 — 수락(또는 자동 접수) 때 실행
-function createGuestOrderRoutes({ data, orderData, createToken = null, afterCreate = null, onCreated = null, onAccepted = null, menuApi = null, now = () => Date.now(), httpError }) {
+function createGuestOrderRoutes({ data, orderData, createToken = null, afterCreate = null, onCreated = null, onAccepted = null, menuApi = null, videoApi = null, now = () => Date.now(), httpError }) {
   const err = httpError;
 
   function storeParam(v) {
@@ -243,6 +243,20 @@ function createGuestOrderRoutes({ data, orderData, createToken = null, afterCrea
     return { ok: true, menuV: r.v, menu: menuApi.menuUrl(user.gstore, r.v) };
   }
 
+  // 336차: 룰 영상 재생 주소 — 주문 QR로 들어온 폰(세션 있음)만. R2 임시 주소(4시간)·목차·자막을 줌. 인트로는 빼고 화질별 파일 크기를 같이 줌.
+  // 비용: 재생 1번 = 게임 문서 읽기 1(+공용 영상이면 1, 1분 기억)·재생 기록 쓰기 — 영상 파일은 R2에서 바로 받음
+  async function video(req, ctx) {
+    ctx.rate(`gvideo-ip:${ctx.ip}`, 30, 10 * MIN, '손님 폰 룰 영상');
+    const user = await requireGuest(req, ctx, { cacheMs: 20 * 1000 });
+    ctx.rate(`gvideo-s:${user.gstore}.${user.sid}`, 20, 10 * MIN, '손님 폰 룰 영상(세션)');
+    if (!videoApi) throw err(503, 'NO_VIDEO', '룰 영상을 볼 수 없어요.');
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const gameId = str(body.gameId);
+    if (!gameId) throw err(400, 'INVALID_GAME_ID', '게임을 찾을 수 없어요.');
+    const r = await videoApi.playUrl({ gameId, count: '1' }, user.gstore, { guest: true });
+    return { ok: true, ...r };
+  }
+
   // ── 직원 수락·거절 ──
   async function respond(req, ctx) {
     const user = await ctx.requireAdmin(req);
@@ -356,13 +370,14 @@ function createGuestOrderRoutes({ data, orderData, createToken = null, afterCrea
     return data.closeTableSessions(storeId, t);
   }
 
-  const PATHS = ['/api/guest/enter', '/api/guest/order', '/api/guest/orders', '/api/guest/menu-refresh', '/api/guest/keys', '/api/guest/close-table', '/api/guest/settings', '/api/order/respond'];
+  const PATHS = ['/api/guest/enter', '/api/guest/order', '/api/guest/orders', '/api/guest/menu-refresh', '/api/guest/video', '/api/guest/keys', '/api/guest/close-table', '/api/guest/settings', '/api/order/respond'];
   async function route(req, path, ctx) {
     if (req.method === 'POST') {
       if (path === '/api/guest/enter') return { status: 200, body: await enter(req, ctx), cache: 'no-store' };
       if (path === '/api/guest/order') return { status: 200, body: await order(req, ctx), cache: 'no-store' };
       if (path === '/api/guest/orders') return { status: 200, body: await myOrders(req, ctx), cache: 'no-store' };
       if (path === '/api/guest/menu-refresh') return { status: 200, body: await menuRefresh(req, ctx), cache: 'no-store' };
+      if (path === '/api/guest/video') return { status: 200, body: await video(req, ctx), cache: 'no-store' };
       if (path === '/api/guest/keys') return { status: 200, body: await keys(req, ctx), cache: 'no-store' };
       if (path === '/api/guest/close-table') return { status: 200, body: await closeTableApi(req, ctx), cache: 'no-store' };
       if (path === '/api/guest/settings') return { status: 200, body: await settingsApi(req, ctx), cache: 'no-store' };

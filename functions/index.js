@@ -186,8 +186,26 @@ function getHandle() {
     getAccount: (storeId) => storesData.getAccount(storeId),
     httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
   });
+  // 룰 영상 (R2) — 관리자 웹·패드 API와 손님 폰 영상 재생이 같이 씀 (336차: 아래 handle에서 위로 옮김)
+  const videoApi = createVideoApi({
+    storage: R2_ENABLED
+      ? createR2Storage({
+          accountId: R2_ACCOUNT_ID,
+          bucket: R2_BUCKET,
+          accessKeyId: R2_ACCESS_KEY_ID.value(),
+          secretAccessKey: R2_SECRET_ACCESS_KEY.value(),
+        })
+      : null,
+    games: createGameStore(db),
+    shared: createSharedVideos(db),
+    intros: createIntroVideos(db),
+    stats: createVideoStats(db),
+    // 157차: 목차 제목 번역 (자동 번역과 같은 Google 번역, 바뀐 제목만 — 목차 하나에 보통 100자 안팎)
+    translator: TRANSLATE_ENABLED ? bestTranslator() : null, // 162차: Claude(실패하면 구글)
+  });
   guestOrderApi = createGuestOrderRoutes({
     menuApi: guestApi, // 334차
+    videoApi, // 336차: 손님 폰 룰 영상 재생 주소
     data: createFirestoreGuestOrder(db),
     orderData: createFirestoreOrders(db),
     // 334차: 손님 토큰은 세션 번호(g1.매장.세션) — 커스텀 토큰을 안 만듦
@@ -317,22 +335,7 @@ function getHandle() {
     // (토큰 발급에는 함수 서비스 계정에 "서비스 계정 토큰 생성자" 권한이 필요 — 32차에 설정함)
     createToken: (uid, claims) => getAdminAuth().createCustomToken(uid, claims),
     attempts: createFirestoreAttempts(db),
-    video: createVideoApi({
-      storage: R2_ENABLED
-        ? createR2Storage({
-            accountId: R2_ACCOUNT_ID,
-            bucket: R2_BUCKET,
-            accessKeyId: R2_ACCESS_KEY_ID.value(),
-            secretAccessKey: R2_SECRET_ACCESS_KEY.value(),
-          })
-        : null,
-      games: createGameStore(db),
-      shared: createSharedVideos(db),
-      intros: createIntroVideos(db),
-      stats: createVideoStats(db),
-      // 157차: 목차 제목 번역 (자동 번역과 같은 Google 번역, 바뀐 제목만 — 목차 하나에 보통 100자 안팎)
-      translator: TRANSLATE_ENABLED ? bestTranslator() : null, // 162차: Claude(실패하면 구글)
-    }),
+    video: videoApi, // 336차: 위에서 만든 것을 손님 폰 주문(guestOrderApi)도 같이 씀
   });
   return handle;
 }

@@ -2,6 +2,7 @@
 //   메뉴 보기 → 장바구니 → 주문 보내기 → 내 주문 상태. 서버와는 Firebase 없이 세션 번호(g1.매장.세션)로만 이야기함.
 //   가격은 보여주기용 — 서버가 메뉴 문서로 다시 계산한다. 주문 상태는 몇 초마다 서버에 물어봄(끝난 주문만 있으면 멈춤).
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { GuestApi } from './ctx.js';
 import {
   menuName, groupName, optionName, categoryName, won, menuSections, initPicks, togglePick, picksValid, unitPrice, optionsText,
   addToCart, setQty, cartCount, cartTotal, orderBody, reconcileCart, sessionKey, sessionUsable, keyFromSearch, pollDelay, ACTIVE_STATUSES,
@@ -195,7 +196,7 @@ export function TableOrder({ t, lang, route, menuUrl, children }) {
   }
 
   return (
-    <>
+    <GuestApi.Provider value={{ authed }}>
       <nav class="tabs" role="tablist">
         {['menu', 'games', 'orders'].map((k) => (
           <button role="tab" aria-selected={tab === k} class={`tab ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>
@@ -222,7 +223,7 @@ export function TableOrder({ t, lang, route, menuUrl, children }) {
         <CartSheet t={t} lang={lang} table={route.table} cart={cart} notes={notes} setNotes={setNotes} sending={sending} msg={msg}
           onQty={(k, q) => setCart((c) => setQty(c, k, q))} onClose={() => setCartOpen(false)} onSend={send} />
       )}
-    </>
+    </GuestApi.Provider>
   );
 }
 

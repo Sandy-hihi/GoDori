@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, useRef } from 'preact/hooks';
 import { T, PLAYER_LABEL, TIME_LABEL } from './i18n.js';
 import { TableOrder } from './order.jsx';
+import { RuleVideo } from './video.jsx';
 import {
   LANGS, PLAYER_OPTIONS, TIME_OPTIONS, filterGames, titleOf, subNameOf, fieldOf, timeText, playersText,
-  difficultyOf, genreName, langFromBrowser, parsePath, isNew,
+  difficultyOf, genreName, langFromBrowser, parsePath, isNew, isPopular,
 } from './lib.js';
 
 const PAGE = 40;
@@ -35,6 +36,7 @@ export function App() {
   const [state, setState] = useState({ phase: 'loading' }); // loading | off | error | ready
   const [catalog, setCatalog] = useState(null);
   const [name, setName] = useState('');
+  const [popular, setPopular] = useState([]); // 336차: 인기 순위 위 5개(주문 켠 매장만 meta가 줌)
   const [orderMenu, setOrderMenu] = useState(null); // 334차: 테이블 QR이고 주문이 켜져 있으면 메뉴 스냅샷 주소
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -51,6 +53,7 @@ export function App() {
         if (dead) return;
         if (!meta.enabled) { setState({ phase: 'off' }); return; }
         setName(meta.name || '');
+        setPopular(Array.isArray(meta.popular) ? meta.popular : []);
         setOrderMenu(route.kind === 'table' && meta.order === true && meta.menu ? meta.menu : null);
         const c = await getJson(meta.catalog);
         if (dead) return;
@@ -71,8 +74,8 @@ export function App() {
       {state.phase === 'off' && <Notice title={t.off} sub={t.offSub} />}
       {state.phase === 'error' && <Notice title={t.error} sub={t.errorSub} action={t.retry} onAction={() => setReloadKey((k) => k + 1)} />}
       {state.phase === 'ready' && (orderMenu
-        ? <TableOrder t={t} lang={lang} route={route} menuUrl={orderMenu}><GameList t={t} lang={lang} catalog={catalog} /></TableOrder>
-        : <GameList t={t} lang={lang} catalog={catalog} />)}
+        ? <TableOrder t={t} lang={lang} route={route} menuUrl={orderMenu}><GameList t={t} lang={lang} catalog={catalog} popular={popular} /></TableOrder>
+        : <GameList t={t} lang={lang} catalog={catalog} popular={popular} />)}
     </div>
   );
 }
@@ -104,7 +107,7 @@ function Notice({ title, sub, action, onAction }) {
   );
 }
 
-function GameList({ t, lang, catalog }) {
+function GameList({ t, lang, catalog, popular }) {
   const [q, setQ] = useState('');
   const [tab, setTab] = useState('전체');
   const [genre, setGenre] = useState('전체');
@@ -188,7 +191,7 @@ function GameList({ t, lang, catalog }) {
       <p class="count">{t.count(filtered.length)}</p>
       {filtered.length === 0 ? <p class="note center">{t.empty}</p> : (
         <ul class="list">
-          {filtered.slice(0, shown).map((g) => <GameCard key={g.id} g={g} t={t} lang={lang} catalog={catalog} nowMs={nowMs} onOpen={() => openDetail(g.id)} />)}
+          {filtered.slice(0, shown).map((g) => <GameCard key={g.id} g={g} t={t} lang={lang} catalog={catalog} nowMs={nowMs} hot={isPopular(popular, g.id)} onOpen={() => openDetail(g.id)} />)}
         </ul>
       )}
       {filtered.length > shown && <button class="btn wide" onClick={() => setShown((s) => s + PAGE)}>{t.more}</button>}
@@ -226,7 +229,7 @@ function Hours({ t, hours }) {
   );
 }
 
-function GameCard({ g, t, lang, catalog, nowMs, onOpen }) {
+function GameCard({ g, t, lang, catalog, nowMs, hot, onOpen }) {
   const diff = difficultyOf(catalog, g, lang);
   const title = titleOf(g, lang);
   return (
@@ -239,6 +242,7 @@ function GameCard({ g, t, lang, catalog, nowMs, onOpen }) {
           <div class="title">
             <span>{title}</span>
             {isNew(g, nowMs) && <em class="badge new">NEW</em>}
+            {hot && <em class="badge hot">{t.popular}</em>}
             {g.recommended && <em class="badge rec">{t.recommended}</em>}
           </div>
           <div class="sub">{[playersText(g, lang), timeText(g, lang)].filter(Boolean).join(' · ')}</div>
@@ -293,6 +297,7 @@ function Detail({ g, t, lang, catalog, onClose }) {
             </p>
           )}
           {note && <p class="callout plain">{note}</p>}
+          {g.video && <RuleVideo gameId={g.id} t={t} lang={lang} />}
           {desc && <p class="desc">{desc}</p>}
           {howTo.length > 0 && (<><h3>{t.howTo}</h3><ol class="how">{howTo.map((l) => <li>{l}</li>)}</ol></>)}
           {goodFor && (<><h3>{t.goodFor}</h3><p class="desc">{goodFor}</p></>)}

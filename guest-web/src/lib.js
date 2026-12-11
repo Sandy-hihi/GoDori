@@ -337,3 +337,37 @@ export function pollDelay(orders, sinceMs) {
   if (act.some((o) => o.status === 'awaiting')) return sinceMs > 2 * 60 * 1000 ? 8000 : 5000;
   return 30000;
 }
+
+// ── 룰 영상 (336차) ──
+// 서버가 주는 재생 정보 → 화질 목록. 보통 화질(720p)을 먼저 — 폰 데이터를 덜 쓰게. https 주소만 믿음
+export function videoQualities(res) {
+  const out = [];
+  for (const q of ['720', '1080']) {
+    const v = res && res[`q${q}`];
+    if (v && typeof v.url === 'string' && v.url.startsWith('https://')) out.push({ q, url: v.url, sizeBytes: Number(v.sizeBytes) > 0 ? Number(v.sizeBytes) : 0 });
+  }
+  return out;
+}
+export function sizeMb(bytes) {
+  return Number(bytes) > 0 ? Math.max(1, Math.round(Number(bytes) / 1048576)) : 0;
+}
+// 영상에는 한국어 자막이 박혀 있고, 외국어 자막(en·zh·ja)은 따로 파일. 손님 언어와 같은 자막을 기본으로 켬
+export function subtitleTracks(res, lang) {
+  const out = [];
+  const subs = res && res.subtitles && typeof res.subtitles === 'object' ? res.subtitles : {};
+  for (const l of ['en', 'zh', 'ja']) {
+    if (typeof subs[l] === 'string' && subs[l].startsWith('https://')) out.push({ lang: l, url: subs[l], on: l === lang });
+  }
+  return out;
+}
+export function chapterText(c, lang) {
+  const tr = c && c.tr && typeof c.tr === 'object' ? c.tr[lang] : '';
+  return (typeof tr === 'string' && tr) || (c && c.title) || '';
+}
+export function clockText(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+export function isPopular(popular, id) {
+  return Array.isArray(popular) && popular.includes(String(id));
+}
