@@ -219,9 +219,8 @@ class _StoreFeaturesCardState extends State<StoreFeaturesCard> {
                         // 64차: 메뉴 연결·보내지 못한 주문
                         if (f.tossPos)
                           TextButton(
-                            onPressed: () => Navigator.push(
-                                context, MaterialPageRoute(builder: (_) => const AdminTossPosScreen())),
-                            child: const Text('연동 설정'),
+                            onPressed: () => AdminTossPosScreen.open(context), // 351차: 사이드바 '토스 POS' 탭으로
+                            child: const Text('토스 POS 탭 열기'),
                           ),
                       ]),
               ),

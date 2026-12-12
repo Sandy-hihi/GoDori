@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/toss_pos_service.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
+import 'package:boardpad/widgets/admin_page.dart'; // 351차
+import 'package:boardpad/widgets/admin_sidebar.dart'; // 351차: 사이드바 '토스 POS' 탭
 import 'admin_pos_import_dialog.dart';
 import 'admin_pos_sync_dialog.dart';
 
@@ -80,6 +82,18 @@ class AdminTossPosScreen extends StatefulWidget {
   final String? jumpMenuId;
   const AdminTossPosScreen({super.key, this.jumpKind, this.jumpMenuId});
 
+  /// 351차: 사이드바 탭처럼 바꿔 끼워 열기(매장 설정의 바로가기·연결 점검 카드에서) — 예전엔 새 화면을 쌓아 뒤로가기로 나왔음
+  static void open(BuildContext context, {String? jumpKind, String? jumpMenuId}) {
+    Navigator.pushReplacement(
+      context,
+      PageRouteBuilder(
+        pageBuilder: (_, _, _) => AdminTossPosScreen(jumpKind: jumpKind, jumpMenuId: jumpMenuId),
+        transitionDuration: Duration.zero,
+        reverseTransitionDuration: Duration.zero,
+      ),
+    );
+  }
+
   @override
   State<AdminTossPosScreen> createState() => _AdminTossPosScreenState();
 }
@@ -122,6 +136,11 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
   // 317차: 점검 카드에서 문제를 누르면 그 메뉴 줄·세트 칸으로 스크롤 (+ 잠깐 주황 표시)
   final Map<String, GlobalKey> _rowKeys = {};
   final GlobalKey _setCardKey = GlobalKey();
+  // 351차: 오른쪽 '지금 설정' 칸·위쪽 칩에서 누르면 그 칸으로
+  final GlobalKey _statusKey = GlobalKey();
+  final GlobalKey _menuKey = GlobalKey();
+  final GlobalKey _etcKey = GlobalKey();
+  final GlobalKey _failedKey = GlobalKey();
   String? _flashId;
   int _healthTick = 0; // 317차: 저장·맞추기 뒤 점검 카드 다시 점검
 
@@ -1606,44 +1625,210 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
     );
   }
 
+  // 352차: 저장 안 한 변경(메뉴 연결·세트 구성품)이 있으면 다른 탭·로그아웃 전에 물어봄 — 저장하고 나가기 / 저장 안 하고 나가기 / 머물기
+  Future<bool> _confirmLeave() async {
+    if (!_dirty && !_setsDirty) return true;
+    final parts = [if (_dirty) '메뉴 연결', if (_setsDirty) '세트 구성품'];
+    final r = await showDialog<String>(
+      context: context,
+      builder: (ctx) => ToolDialogShell(
+        icon: Icons.save_outlined,
+        title: '저장하지 않은 변경이 있어요',
+        width: 480,
+        children: [
+          Text('${parts.join(' · ')}에서 바꾼 내용을 아직 저장하지 않았어요.', style: const TextStyle(height: 1.5, fontWeight: FontWeight.w600)),
+          const ToolNotice(text: '저장하지 않고 나가면 바꾼 내용이 사라져요.', kind: ToolNoticeKind.warn),
+        ],
+        actions: [
+          ToolDialogButton(label: '머물기', onPressed: () => Navigator.pop(ctx, 'stay')),
+          ToolDialogButton(label: '저장 안 하고 나가기', onPressed: () => Navigator.pop(ctx, 'discard')),
+          ToolDialogButton(label: '저장하고 나가기', primary: true, onPressed: () => Navigator.pop(ctx, 'save')),
+        ],
+      ),
+    );
+    if (!mounted) return false;
+    if (r == 'discard') return true;
+    if (r != 'save') return false;
+    if (_dirty) await _save();
+    if (mounted && _setsDirty) await _saveSets();
+    return mounted && !_dirty && !_setsDirty; // 저장에 실패하면(오류 안내가 뜸) 그대로 머묾
+  }
+
+  // ───────────── 351차: 사이드바 탭 + 오른쪽 '지금 설정' 칸(매장 설정과 같은 모양) ─────────────
+  void _scrollTo(GlobalKey k) {
+    final ctx = k.currentContext;
+    if (ctx != null) Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 350), curve: Curves.easeOutCubic);
+  }
+
+  /// 지금 설정 한 줄 — (아이콘, 이름, 값, 값 색, 아래 안내(주황), 누르면 갈 칸)
+  Widget _sumRow(IconData icon, String label, String value, GlobalKey target, {Color? color, String? note}) {
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => _scrollTo(target),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(icon, size: 18, color: Colors.black45),
+              const SizedBox(width: 10),
+              Expanded(child: Text(label, style: const TextStyle(color: Colors.black87))),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(value,
+                    textAlign: TextAlign.right,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.bold, color: color ?? _navy)),
+              ),
+            ]),
+            if (note != null)
+              Padding(
+                padding: const EdgeInsets.only(left: 28, top: 4),
+                child: Text(note, style: const TextStyle(fontSize: 12, color: Colors.deepOrange)),
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _summaryPanel() {
+    final ready = _status['enabled'] == true && _status['linked'] == true;
+    final linked = _menus.where((m) => _item(_current(m.id)) != null).length;
+    final etcId = _status['etcItemId']?.toString();
+    TossCatalogItem? etc;
+    for (final i in _catalog) {
+      if (i.id == etcId) etc = i;
+    }
+    final failed = ((_status['failed'] as List?) ?? const []).length;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 20, 14, 14),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 10),
+          child: Row(children: [
+            Text('지금 설정', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            SizedBox(width: 8),
+            Text('누르면 이동', style: TextStyle(fontSize: 12, color: Colors.black45)),
+          ]),
+        ),
+        const SizedBox(height: 12),
+        _sumRow(Icons.link_rounded, '연결 상태', ready ? '연결됨' : (_status['enabled'] == true ? '연결 전' : '사용 안 함'), _statusKey,
+            color: ready ? _navy : Colors.black45,
+            note: ready && _status['soldOutSync'] == false ? '포스 품절 따라가기 꺼짐' : null),
+        if (ready) ...[
+          _sumRow(Icons.restaurant_menu, '메뉴 연결', '$linked / ${_menus.length}', _menuKey,
+              color: linked < _menus.length ? _red : _navy, note: _dirty ? '저장하지 않은 변경이 있어요' : null),
+          _sumRow(Icons.inventory_outlined, '연결 안 된 메뉴 받기', etc?.title ?? (etcId == null ? '안 받음' : '포스에 없음'), _etcKey,
+              color: etc == null && etcId != null ? _red : (etc == null ? Colors.black45 : _navy)),
+          _sumRow(Icons.inventory_2_outlined, '세트 구성품', '세트 ${_sets.length}개', _setCardKey,
+              note: _setsDirty ? '저장하지 않은 변경이 있어요' : null),
+          _sumRow(Icons.error_outline, '포스로 못 보낸 주문', failed == 0 ? '없음' : '$failed건', _failedKey,
+              color: failed > 0 ? _red : Colors.black45),
+        ],
+      ]),
+    );
+  }
+
+  /// 좁은 화면: 제목 아래 바로가기 칩
+  Widget _chipRow() {
+    final ready = _status['enabled'] == true && _status['linked'] == true;
+    Widget chip(IconData icon, String label, GlobalKey k, {bool warn = false}) => ActionChip(
+          avatar: Icon(icon, size: 18, color: warn ? Colors.deepOrange : _navy),
+          label: Text(label, style: TextStyle(fontWeight: FontWeight.w600, color: warn ? Colors.deepOrange : Colors.black87)),
+          backgroundColor: Colors.white,
+          side: const BorderSide(color: Colors.black12),
+          shape: const StadiumBorder(),
+          onPressed: () => _scrollTo(k),
+        );
+    final failed = ((_status['failed'] as List?) ?? const []).length;
+    return Wrap(spacing: 8, runSpacing: 8, children: [
+      chip(Icons.link_rounded, '연결 상태', _statusKey),
+      if (ready) ...[
+        chip(Icons.restaurant_menu, _dirty ? '메뉴 연결 · 저장 안 함' : '메뉴 연결', _menuKey, warn: _dirty),
+        chip(Icons.inventory_outlined, '연결 안 된 메뉴 받기', _etcKey),
+        chip(Icons.inventory_2_outlined, _setsDirty ? '세트 구성품 · 저장 안 함' : '세트 구성품', _setCardKey, warn: _setsDirty),
+        chip(Icons.error_outline, failed > 0 ? '못 보낸 주문 $failed' : '못 보낸 주문', _failedKey, warn: failed > 0),
+      ],
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final ready = _status['enabled'] == true && _status['linked'] == true;
-    return Scaffold(
-      backgroundColor: const Color(0xFFF4F6F8),
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        foregroundColor: _navy,
-        title: const Text('토스 POS 연동', style: TextStyle(fontWeight: FontWeight.bold)),
-        actions: [
-          IconButton(onPressed: _loading ? null : _load, tooltip: '새로고침', icon: const Icon(Icons.refresh)),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    Text(_error!, style: const TextStyle(color: _red)),
-                    const SizedBox(height: 12),
-                    OutlinedButton(onPressed: _load, child: const Text('다시 시도')),
-                  ]),
-                )
-              : SingleChildScrollView(
-                  padding: const EdgeInsets.all(32),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _statusCard(),
-                      if (ready) TossHealthCard(onJump: _jumpTo, refresh: _healthTick), // 287차 · 317차 문제를 누르면 고칠 곳으로 이동
-                      if (ready) _menuCard(),
-                      if (ready) _etcCard(), // 113차
-                      if (ready) _setCard(),
-                      if (ready) _failedCard(),
-                    ],
+    final Widget body;
+    if (_loading) {
+      body = const Center(child: CircularProgressIndicator());
+    } else if (_error != null) {
+      body = Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(_error!, style: const TextStyle(color: _red)),
+          const SizedBox(height: 12),
+          OutlinedButton(onPressed: _load, child: const Text('다시 시도')),
+        ]),
+      );
+    } else {
+      body = LayoutBuilder(builder: (context, c) {
+        final wide = c.maxWidth >= 1100; // 매장 설정과 같은 기준
+        final cards = SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(32, 0, wide ? 24 : 32, 32),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              KeyedSubtree(key: _statusKey, child: _statusCard()),
+              if (ready) TossHealthCard(onJump: _jumpTo, refresh: _healthTick), // 287차 · 317차 문제를 누르면 고칠 곳으로 이동
+              if (ready) KeyedSubtree(key: _menuKey, child: _menuCard()),
+              if (ready) KeyedSubtree(key: _etcKey, child: _etcCard()), // 113차
+              if (ready) _setCard(), // _setCardKey는 _setCard 안
+              if (ready) KeyedSubtree(key: _failedKey, child: _failedCard()),
+            ],
+          ),
+        );
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Padding(
+            padding: adminPagePadding(context, bottom: false).copyWith(bottom: wide ? 20 : 16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              AdminPageHeader(
+                icon: Icons.point_of_sale_rounded,
+                title: '토스 POS',
+                subtitle: '패드 주문을 토스 포스로 보내는 연결 · 메뉴 연결 · 세트 구성품 재고 차감',
+                actions: [
+                  OutlinedButton.icon(
+                    onPressed: _loading ? null : _load,
+                    icon: const Icon(Icons.refresh, size: 18),
+                    label: const Text('새로고침'),
                   ),
-                ),
+                ],
+              ),
+              if (!wide) ...[const SizedBox(height: 16), _chipRow()],
+            ]),
+          ),
+          Expanded(
+            child: wide
+                ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(child: cards),
+                    SizedBox(
+                      width: 392,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(0, 0, 32, 32),
+                        child: _summaryPanel(),
+                      ),
+                    ),
+                  ])
+                : cards,
+          ),
+        ]);
+      });
+    }
+    return Scaffold(
+      backgroundColor: kAdminPageBg,
+      body: Row(children: [
+        AdminSidebar(currentScreen: 'toss', onNavigate: (s) => AdminSidebar.go(context, s), beforeLeave: _confirmLeave), // 352차
+        Expanded(child: body),
+      ]),
     );
   }
 }

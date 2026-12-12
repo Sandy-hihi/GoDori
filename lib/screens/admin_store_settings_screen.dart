@@ -303,8 +303,8 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
         children: [
           // 287차: 토스 연동 점검 — 문제가 있을 때만 보임
           TossHealthCard(
-            onOpen: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminTossPosScreen())),
-            onJump: (kind, menuId) => Navigator.push(context, MaterialPageRoute(builder: (_) => AdminTossPosScreen(jumpKind: kind, jumpMenuId: menuId))),
+            onOpen: () => AdminTossPosScreen.open(context), // 351차: 사이드바 '토스 POS' 탭으로
+            onJump: (kind, menuId) => AdminTossPosScreen.open(context, jumpKind: kind, jumpMenuId: menuId),
           ),
           _roomCard(),
           const SizedBox(height: 24),
@@ -660,11 +660,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
               link(Icons.restaurant_menu, '음식 메뉴 관리', () => _navigate('menu')),
               if (f?.qrOnly != true) link(Icons.dashboard_customize_outlined, '홈 화면 꾸미기', () => _navigate('home')),
               if (f?.tossPos == true)
-                link(
-                  Icons.point_of_sale_outlined,
-                  '토스 POS 연동 설정',
-                  () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminTossPosScreen())),
-                ),
+                link(Icons.point_of_sale_outlined, '토스 POS', () => AdminTossPosScreen.open(context)), // 351차: 사이드바 탭
             ],
           );
         },
