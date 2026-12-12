@@ -828,9 +828,12 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
     }
   }
 
+  /// 355차: 이 화면 카드 최대 폭 — 오른쪽 '지금 설정' 칸과 사이가 크게 비지 않게 960 → 1240 (메뉴 연결 줄이 길어서 넓은 편이 읽기 편함)
+  static const double _cardMaxWidth = 1240;
+
   Widget _card({required String title, String? subtitle, Widget? action, required List<Widget> children}) {
     return Container(
-      constraints: const BoxConstraints(maxWidth: 960),
+      constraints: const BoxConstraints(maxWidth: _cardMaxWidth),
       margin: const EdgeInsets.only(bottom: 24),
       padding: const EdgeInsets.all(28),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
@@ -1779,7 +1782,7 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               KeyedSubtree(key: _statusKey, child: _statusCard()),
-              if (ready) TossHealthCard(onJump: _jumpTo, refresh: _healthTick), // 287차 · 317차 문제를 누르면 고칠 곳으로 이동
+              if (ready) TossHealthCard(onJump: _jumpTo, refresh: _healthTick, maxWidth: _cardMaxWidth), // 287차 · 317차 문제를 누르면 고칠 곳으로 이동
               if (ready) KeyedSubtree(key: _menuKey, child: _menuCard()),
               if (ready) KeyedSubtree(key: _etcKey, child: _etcCard()), // 113차
               if (ready) _setCard(), // _setCardKey는 _setCard 안
@@ -1841,7 +1844,9 @@ class TossHealthCard extends StatefulWidget {
   final void Function(String kind, String menuId)? onJump;
   /// 317차: 값이 바뀌면 다시 점검 (연결을 저장·맞춘 뒤 — 예전엔 화면을 열 때 한 번만 점검해서 고쳐도 경고가 안 사라졌음)
   final int refresh;
-  const TossHealthCard({super.key, this.onOpen, this.onJump, this.refresh = 0});
+  /// 355차: 카드 최대 폭 — 매장 설정은 960, 토스 POS 화면은 다른 카드와 같은 1240
+  final double maxWidth;
+  const TossHealthCard({super.key, this.onOpen, this.onJump, this.refresh = 0, this.maxWidth = 960});
 
   @override
   State<TossHealthCard> createState() => _TossHealthCardState();
@@ -1889,7 +1894,7 @@ class _TossHealthCardState extends State<TossHealthCard> {
   Widget build(BuildContext context) {
     if (_problems.isEmpty && _pruned == 0) return const SizedBox.shrink();
     return Container(
-      constraints: const BoxConstraints(maxWidth: 960),
+      constraints: BoxConstraints(maxWidth: widget.maxWidth), // 355차
       margin: const EdgeInsets.only(bottom: 24),
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
