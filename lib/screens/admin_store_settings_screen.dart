@@ -1,3 +1,4 @@
+import 'package:boardpad/services/sales_view_setting.dart';
 import 'package:boardpad/widgets/sales_view_card.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
@@ -54,6 +55,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
   final _roomKey = GlobalKey();
   final _roomNamesKey = GlobalKey(); // 224차
   final _flowKey = GlobalKey();
+  final _salesKey = GlobalKey(); // 361차: 주문 기록 매출 합계
   final _featuresKey = GlobalKey();
   final _phoneKey = GlobalKey();
   final _hoursKey = GlobalKey(); // 296차: 영업 시간
@@ -79,6 +81,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
     _Section('room', _roomKey, Icons.meeting_room_outlined, '방 개수'),
     _Section('roomNames', _roomNamesKey, Icons.badge_outlined, '방 이름'),
     _Section('flow', _flowKey, Icons.room_service_outlined, '음식 수령 방식'),
+    _Section('sales', _salesKey, Icons.receipt_long_outlined, '주문 기록 매출 합계'), // 361차
     _Section('features', _featuresKey, Icons.tune, '기능 사용'),
     _Section('phone', _phoneKey, Icons.call_outlined, '매장 전화번호'),
     _Section('hours', _hoursKey, Icons.schedule_outlined, '영업 시간'), // 296차
@@ -313,7 +316,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
           const SizedBox(height: 24),
           _OrderFlowCard(key: _flowKey),
           const SizedBox(height: 24),
-          const SalesViewCard(), // 359차: 주문 기록에 매출 합계 보기 (기본 꺼짐)
+          SalesViewCard(key: _salesKey), // 359차: 주문 기록에 매출 합계 보기 (기본 꺼짐)
           const SizedBox(height: 24),
           StoreFeaturesCard(key: _featuresKey), // 59차: 패드 관리자 대시보드 켜기·끄기, 토스 POS 연동 상태
           const SizedBox(height: 24),
@@ -460,6 +463,16 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
               _sec('flow'),
               '음식 수령',
               Text(snap.hasData ? (_flowShort[snap.data!] ?? snap.data!.title) : '…', style: _valueStyle),
+            ),
+          ),
+          // 361차: 주문 기록 매출 합계 — 카드가 읽은 값(따로 안 읽음)
+          ValueListenableBuilder<bool?>(
+            valueListenable: SalesViewSetting.shown,
+            builder: (context, v, _) => _summaryRow(
+              _sec('sales'),
+              '주문 기록 매출 합계',
+              v == null ? const Text('…', style: TextStyle(color: Colors.black45)) : _onOff(v, '보임', '건수만'),
+              icon: Icons.receipt_long_outlined,
             ),
           ),
           StreamBuilder<StoreFeatures>(
@@ -1633,8 +1646,8 @@ class _HoursCardState extends State<_HoursCard> {
     }
   }
 
-  Widget _timeField(TextEditingController c, String label, String hint) => SizedBox(
-        width: 150,
+  Widget _timeField(TextEditingController c, String label, String hint, {double width = 150}) => SizedBox(
+        width: width, // 361차: 긴 이름('라스트 오더 (선택)')은 더 넓게
         child: TextField(
           controller: c,
           readOnly: _saving || !_loaded,
@@ -1680,7 +1693,7 @@ class _HoursCardState extends State<_HoursCard> {
               _timeField(_open, '여는 시각', '13:00'),
               const Text('~'),
               _timeField(_close, '닫는 시각', '02:00'),
-              _timeField(_last, '라스트 오더 (선택)', '01:00'),
+              _timeField(_last, '라스트 오더 (선택)', '01:00', width: 190),
             ],
           ),
           const SizedBox(height: 16),

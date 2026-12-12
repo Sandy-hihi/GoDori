@@ -1,6 +1,7 @@
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/usage_meter.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 359차: 매장 설정 '주문 기록에 매출 합계 보기' — stores/{매장}/settings/adminView.showSales (기본 꺼짐)
@@ -10,6 +11,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 class SalesViewSetting {
   static final Map<String, bool> _mem = {}; // 매장 → 보이기
   static final Set<String> _fetched = {}; // 이번 실행에서 서버 문서를 읽은 매장
+  /// 361차: 매장 설정 '지금 설정' 요약 칸용 — 카드·주문 기록이 읽은 값(요약 칸이 따로 읽지 않음). 모르면 null
+  static final ValueNotifier<bool?> shown = ValueNotifier<bool?>(null);
   static String _key(String store) => 'godori.showSales.$store';
 
   static DocumentReference<Map<String, dynamic>> get _doc => StoreScope.col('settings').doc('adminView');
@@ -60,6 +63,7 @@ class SalesViewSetting {
 
   static Future<void> _remember(String store, bool v) async {
     _mem[store] = v;
+    shown.value = v;
     try {
       await (await SharedPreferences.getInstance()).setBool(_key(store), v);
     } catch (_) {}

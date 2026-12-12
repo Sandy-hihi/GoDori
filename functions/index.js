@@ -701,6 +701,25 @@ exports.popularRanks = onSchedule(
   }
 );
 
+// 364차: 오래된 기록 자동 정리 — 매일 05:20(한국, 영업 시간 밖). 패드 주문 14개월 · 재고 기록 14개월 · 업무 기록 6개월 · 직원 호출 3개월
+//   품목별 재고 이력(stock_items/*/history)도 14개월. 매장·종류마다 하루 최대 2,000건 지움(남으면 다음 날). 비용: 지우는 문서마다 읽기 1 + 삭제 1 (src/retention.js)
+exports.recordRetention = onSchedule(
+  {
+    region: REGION,
+    schedule: 'every day 05:20',
+    timeZone: 'Asia/Seoul',
+    timeoutSeconds: 540,
+    memory: '256MiB',
+  },
+  async () => {
+    const { runRetention, createFirestoreRetention } = require('./src/retention');
+    const { Timestamp } = require('firebase-admin/firestore');
+    const r = await runRetention({ data: createFirestoreRetention(getDb(), { Timestamp }), nowMs: Date.now(), log: (m) => console.log(m) });
+    console.log(`[기록 정리] 매장 ${r.stores} · 지움 ${r.deleted}건 ${JSON.stringify(r.byRule)}`);
+    if (r.errors.length) console.error(`[기록 정리] 오류 ${r.errors.length}건: ${r.errors.join(' | ')}`); // 서버 기록에서 알림을 걸 수 있게
+  }
+);
+
 if (AI_ENABLED) {
   exports.ai = aiFunction;
   exports.dailyPicks = dailyPicksFunction;

@@ -150,7 +150,7 @@ String tossNormName(String s) {
 }
 
 class TossPosService {
-  static Future<Map<String, dynamic>> _call(String method, String path, {Object? body}) async {
+  static Future<Map<String, dynamic>> _call(String method, String path, {Object? body, Duration timeout = const Duration(seconds: 40)}) async {
     final token = await AdminSession.idToken();
     if (token == null) throw TossPosException('로그인이 풀렸어요. 다시 로그인해 주세요.');
     final uri = Uri.parse('${AdminSession.apiOrigin()}$path');
@@ -158,7 +158,7 @@ class TossPosService {
     http.Response res;
     try {
       final f = method == 'GET' ? http.get(uri, headers: headers) : http.post(uri, headers: headers, body: jsonEncode(body ?? {}));
-      res = await f.timeout(const Duration(seconds: 40));
+      res = await f.timeout(timeout);
     } on TimeoutException {
       throw TossPosException('서버 응답이 늦어요. 잠시 후 다시 시도해 주세요.');
     } catch (_) {
@@ -251,7 +251,9 @@ class TossPosService {
   static Future<TossPosOrders> posOrders(DateTime fromUtc, DateTime toUtc) async {
     final q = 'from=${Uri.encodeQueryComponent(fromUtc.toUtc().toIso8601String())}'
         '&to=${Uri.encodeQueryComponent(toUtc.toUtc().toIso8601String())}';
-    final r = await _call('GET', '/api/toss/pos-orders?$q');
+    // 362차: CSV(긴 기간)는 토스에서 여러 쪽을 차례로 읽어 오래 걸릴 수 있어 90초까지 기다림 (서버 함수 제한 120초)
+    final long = toUtc.difference(fromUtc) > const Duration(days: 2);
+    final r = await _call('GET', '/api/toss/pos-orders?$q', timeout: Duration(seconds: long ? 90 : 40));
     return TossPosOrders.fromJson(r);
   }
 }

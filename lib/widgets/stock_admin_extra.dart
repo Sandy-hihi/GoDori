@@ -1,3 +1,4 @@
+import 'package:boardpad/services/csv_read_guard.dart';
 import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/file_download.dart';
@@ -144,9 +145,17 @@ class _StockCsvPanelState extends State<StockCsvPanel> {
       messenger.showSnackBar(const SnackBar(content: Text('CSV 내려받기는 컴퓨터 브라우저(관리자 웹)에서 할 수 있어요.')));
       return;
     }
+    // 363차: 연타·반복 읽기 막기 (CsvReadGuard) — 종류(입출고·부족 신고·유통기한)마다 따로
+    final (gFrom, gTo) = _range;
+    final gKind = 'stock-$kind';
+    final gKey = '${gFrom.millisecondsSinceEpoch}-${gTo.millisecondsSinceEpoch}';
+    if (CsvReadGuard.justDownloaded(gKind, gKey)) {
+      messenger.showSnackBar(const SnackBar(content: Text('방금 내려받았어요. 같은 파일이 또 받아지지 않게 10초 동안은 다시 안 받아요.')));
+      return;
+    }
     setState(() => _busy = kind);
     try {
-      final (from, to) = _range;
+      final (from, to) = (gFrom, gTo);
       final store = StoreScope.isSet ? StoreScope.id : 'store';
       final last = to.subtract(const Duration(milliseconds: 1));
       late final String csv;
@@ -154,25 +163,26 @@ class _StockCsvPanelState extends State<StockCsvPanel> {
       late final String label;
       switch (kind) {
         case 'logs':
-          final list = await StockLiveService.logsRange(from, to);
+          final list = await CsvReadGuard.load(gKind, gKey, () => StockLiveService.logsRange(from, to), until: to);
           csv = StockLiveService.logsCsv(list);
           n = list.fold(0, (a, l) => a + l.changes.length);
           label = '재고입출고';
         case 'reports':
-          final list = await StockLiveService.reportsRange(from, to);
+          final list = await CsvReadGuard.load(gKind, gKey, () => StockLiveService.reportsRange(from, to), until: to);
           csv = StockLiveService.reportsCsv(list);
           n = list.length;
           label = '재고부족신고';
         default:
-          final list = await StockLiveService.expiriesRange(from, to);
+          final list = await CsvReadGuard.load(gKind, gKey, () => StockLiveService.expiriesRange(from, to), until: to);
           csv = StockLiveService.expiriesCsv(list);
           n = list.length;
           label = '유통기한';
       }
       final ok = await downloadTextFile(csvFileName(label, store, from, last), csv);
+      if (ok) CsvReadGuard.markDownloaded(gKind, gKey);
       messenger.showSnackBar(SnackBar(content: Text(!ok ? '내려받지 못했어요.' : n == 0 ? '그 기간에는 기록이 없어요. (빈 파일)' : '$n줄을 내려받았어요.')));
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('기록을 읽지 못했어요: $e')));
+      messenger.showSnackBar(SnackBar(content: Text(e is CsvReadLimit ? e.message : '기록을 읽지 못했어요: $e')));
     }
     if (mounted) setState(() => _busy = null);
   }

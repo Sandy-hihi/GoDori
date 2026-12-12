@@ -89,7 +89,8 @@ const CATALOG_CACHE_MS = 60 * 1000;
 //     숨기지 않고 표시만(godori). 패드 주문 문서의 tossPos.posOrderId와 같은 계산서인지는 화면에서 맞춰 봄
 const POS_ORDERS_CACHE_MS = 30 * 1000;
 const HEALTH_CACHE_MS = 60 * 1000; // 360차: 연결 점검 결과 기억 시간
-const POS_ORDERS_MAX_RANGE_MS = 2 * 24 * 60 * 60 * 1000;
+const POS_ORDERS_MAX_RANGE_MS = 32 * 24 * 60 * 60 * 1000; // 362차: 주문 기록 CSV(최대 31일) — 화면은 하루씩
+const POS_ORDERS_LONG_MS = 2 * 24 * 60 * 60 * 1000; // 이보다 길면(CSV) 더 많이 읽음
 const posNum = (v) => {
   if (v && typeof v === 'object' && 'value' in v) return posNum(v.value);
   const n = Number(v);
@@ -1186,7 +1187,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       const from = Date.parse(String(q.from || ''));
       const to = Date.parse(String(q.to || ''));
       if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from || to - from > POS_ORDERS_MAX_RANGE_MS) {
-        throw httpError(400, 'INVALID_RANGE', '조회 기간이 올바르지 않아요. (최대 2일)');
+        throw httpError(400, 'INVALID_RANGE', '조회 기간이 올바르지 않아요. (최대 31일)');
       }
       const cfg = await linkedConfig(user.store);
       if (cfg.posLog === false) return { ok: true, off: true, mode: cfg.mode, more: false, orders: [] };
@@ -1197,7 +1198,11 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       try {
         // 오늘을 보면 to가 내일 0시(미래) — 토스에 미래 시각을 넘기지 않게 지금으로 자름
         const toQ = Math.max(from + 1000, Math.min(to, now()));
-        got = await clientFor(cfg).listOrders(cfg.merchantId, { from: new Date(from).toISOString(), to: new Date(toQ).toISOString() });
+        got = await clientFor(cfg).listOrders(cfg.merchantId, {
+          from: new Date(from).toISOString(),
+          to: new Date(toQ).toISOString(),
+          maxPages: to - from > POS_ORDERS_LONG_MS ? 50 : 10, // 362차: CSV(긴 기간)는 최대 5,000건, 화면(하루)은 1,000건
+        });
       } catch (e) {
         throw tossFail(e);
       }

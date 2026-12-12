@@ -1,3 +1,4 @@
+import 'package:boardpad/services/csv_read_guard.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -767,22 +768,28 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
   Future<void> _download() async {
     if (_downloading) return;
     if (!fileDownloadSupported) return _toast('CSV 내려받기는 컴퓨터 브라우저(관리자 웹)에서 할 수 있어요.');
+    // 363차: 연타·반복 읽기 막기 (CsvReadGuard)
+    final (gFrom, gTo) = _range;
+    final gKey = '${dateKey(gFrom)}-${dateKey(gTo)}';
+    if (CsvReadGuard.justDownloaded('tasks', gKey)) return _toast('방금 내려받았어요. 같은 파일이 또 받아지지 않게 10초 동안은 다시 안 받아요.');
     setState(() => _downloading = true);
     try {
-      final (from, to) = _range;
-      final list = await TaskService.range(dateKey(from), dateKey(to));
+      final (from, to) = (gFrom, gTo);
+      final list = await CsvReadGuard.load('tasks', gKey, () => TaskService.range(dateKey(from), dateKey(to)),
+          until: to.add(const Duration(days: 1))); // to는 마지막 날짜(포함)
       final ok = await downloadTextFile(
         csvFileName('업무기록', StoreScope.isSet ? StoreScope.id : 'store',
             from.subtract(const Duration(hours: 9)), to.subtract(const Duration(hours: 9))),
         TaskService.csv(list),
       );
+      if (ok) CsvReadGuard.markDownloaded('tasks', gKey);
       _toast(!ok
           ? '내려받지 못했어요.'
           : list.isEmpty
               ? '그 기간에는 기록이 없어요. (빈 파일을 내려받았어요)'
               : '${list.length}건을 내려받았어요.${list.length >= TaskService.csvLimit ? ' (한 번에 ${TaskService.csvLimit}건까지 — 기간을 나눠 주세요)' : ''}');
     } catch (e) {
-      _toast('기록을 읽지 못했어요: $e');
+      _toast(e is CsvReadLimit ? e.message : '기록을 읽지 못했어요: $e');
     }
     if (mounted) setState(() => _downloading = false);
   }

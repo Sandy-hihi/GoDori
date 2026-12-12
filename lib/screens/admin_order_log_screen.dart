@@ -9,6 +9,7 @@ import 'package:boardpad/models/staff_call_reason.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/sales_view_setting.dart';
+import 'package:boardpad/widgets/order_csv_dialog.dart';
 import 'package:boardpad/services/toss_pos_service.dart';
 import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
@@ -384,6 +385,18 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
                       ]),
                       AdminToolGroup(children: [
                         AdminToolButton(icon: Icons.refresh, label: '새로 보기', onPressed: _loading ? null : _load),
+                        // 362차: 기간·시간대를 골라 CSV로 — '매출 합계 보기'(매장 설정)를 켠 매장만
+                        if (_showSales)
+                          AdminToolButton(
+                            icon: Icons.download_rounded,
+                            label: 'CSV 내려받기',
+                            onPressed: () => showOrderCsvDialog(
+                              context,
+                              withPos: _posOn,
+                              roomLabel: _roomOf,
+                              statusLabel: (d) => OrderFlow.parse(d['flow']).statusText('${d['status'] ?? 'pending'}'),
+                            ),
+                          ),
                         // 275차: 이날 기록 모두 지우기
                         AdminToolButton(
                           icon: Icons.delete_sweep_outlined,

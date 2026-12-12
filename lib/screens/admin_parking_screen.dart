@@ -1,3 +1,4 @@
+import 'package:boardpad/services/csv_read_guard.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -164,15 +165,23 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('CSV 내려받기는 컴퓨터 브라우저(관리자 웹)에서 할 수 있어요.')));
       return;
     }
+    // 363차: 연타·반복 읽기 막기 (CsvReadGuard)
+    final (gFrom, gTo) = _range;
+    final gKey = '${gFrom.millisecondsSinceEpoch}-${gTo.millisecondsSinceEpoch}';
+    if (CsvReadGuard.justDownloaded('parking', gKey)) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('방금 내려받았어요. 같은 파일이 또 받아지지 않게 10초 동안은 다시 안 받아요.')));
+      return;
+    }
     setState(() => _downloading = true);
     try {
-      final (from, to) = _range;
-      final list = await ParkingService.range(from, to);
+      final (from, to) = (gFrom, gTo);
+      final list = await CsvReadGuard.load('parking', gKey, () => ParkingService.range(from, to), until: to);
       final now = DateTime.now();
       final ok = await downloadTextFile(
         csvFileName('주차기록', StoreScope.isSet ? StoreScope.id : 'store', from, to.subtract(const Duration(milliseconds: 1))),
         ParkingService.csv(list, now),
       );
+      if (ok) CsvReadGuard.markDownloaded('parking', gKey);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(!ok
@@ -183,7 +192,9 @@ class _AdminParkingScreenState extends State<AdminParkingScreen> {
         ));
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('기록을 읽지 못했어요: $e')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e is CsvReadLimit ? e.message : '기록을 읽지 못했어요: $e')));
+      }
     }
     if (mounted) setState(() => _downloading = false);
   }

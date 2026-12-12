@@ -1658,7 +1658,7 @@ test('356차: 주문 기록 포스 계산서 — 관리자만, 기간 검사, �
   const query = { from: '2026-12-11T15:00:00.000Z', to: '2026-12-12T15:00:00.000Z' };
   assert.equal((await m.call('GET', '/api/toss/pos-orders', { token: 'pad3', query })).status, 403);
   assert.equal((await m.call('GET', '/api/toss/pos-orders', { token: 'admin', query: { from: 'x', to: query.to } })).status, 400);
-  assert.equal((await m.call('GET', '/api/toss/pos-orders', { token: 'admin', query: { from: '2026-12-01T00:00:00Z', to: query.to } })).status, 400); // 2일 넘음
+  assert.equal((await m.call('GET', '/api/toss/pos-orders', { token: 'admin', query: { from: '2026-11-01T00:00:00Z', to: query.to } })).status, 400); // 362차: 32일 넘음
   const r = await m.call('GET', '/api/toss/pos-orders', { token: 'admin', query });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.orders.length, 2);
@@ -1763,4 +1763,16 @@ test('360차: 연결 점검(/api/toss/health) — 60초 기억, ?fresh=1·연결
   // 꺼진 매장은 기억과 상관없이 거절
   const off = make({ tossOn: false });
   assert.equal((await off.call('GET', '/api/toss/health', { token: 'admin' })).body.error, 'TOSS_OFF');
+});
+
+test('362차: 주문 기록 CSV — 31일까지 받고, 긴 기간은 더 많이(최대 50쪽) 읽음', async () => {
+  const seen = [];
+  const live = { mode: 'live', listCatalogItems: async () => [], listOrders: async (mid, o) => { seen.push(o); return { orders: [], more: false }; } };
+  const m = make({ live });
+  await m.call('POST', '/api/ops/toss/link', { token: 'ops', body: { storeId: 'platform6', mode: 'live', merchantId: '738910' } });
+  const r = await m.call('GET', '/api/toss/pos-orders', { token: 'admin', query: { from: '2026-11-11T15:00:00.000Z', to: '2026-12-12T15:00:00.000Z' } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(seen[0].maxPages, 50);
+  await m.call('GET', '/api/toss/pos-orders', { token: 'admin', query: { from: '2026-12-11T15:00:00.000Z', to: '2026-12-12T15:00:00.000Z' } });
+  assert.equal(seen[1].maxPages, 10);
 });
