@@ -304,10 +304,28 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
     final posShown = posReady ? _pos : const <TossPosOrder>[];
     final posPaid = posShown.where((o) => !o.cancelled).toList();
     final posTotal = posPaid.fold<int>(0, (n, o) => n + o.total);
+    // 357차: 보이는 포스 계산서에 들어간 패드 주문은 따로 줄을 만들지 않고 그 계산서 안에 묶음 (두 번 세지 않게)
+    final posIds = {for (final o in posShown) o.id};
+    String posIdOf(_LogEntry e) {
+      final t = e.data['tossPos'];
+      return t is Map ? '${t['posOrderId'] ?? ''}' : '';
+    }
+    final inBill = <String, List<_LogEntry>>{};
+    for (final e in orders) {
+      final id = posIdOf(e);
+      if (id.isNotEmpty && posIds.contains(id)) (inBill[id] ??= []).add(e);
+    }
+    final folded = {for (final l in inBill.values) ...l};
+    final outsideTotal = orders.where((e) => !folded.contains(e)).fold<int>(0, (n, e) => n + _price(e.data['price']));
     final shown = [
-      ...(_showCalls ? _entries : orders),
-      for (final o in posShown) _LogEntry(o.at ?? DateTime.fromMillisecondsSinceEpoch(0), false, {'_padTable': padPos[o.id]}, pos: o),
+      for (final e in (_showCalls ? _entries : orders))
+        if (!folded.contains(e)) e,
+      for (final o in posShown)
+        _LogEntry(o.at ?? DateTime.fromMillisecondsSinceEpoch(0), false,
+            {'_padTable': padPos[o.id], '_padOrders': inBill[o.id] ?? const <_LogEntry>[]},
+            pos: o),
     ]..sort((a, b) => b.at.compareTo(a.at));
+    final posStats = posReady && !_posLoading && _posError == null;
     final isToday = _day == _koreaToday();
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6F8),
@@ -356,7 +374,8 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       _stat('주문', '${orders.length}건'),
-                      _stat('합계', _won(total)),
+                      // 357차: 포스 계산서를 보면 매출은 '포스 합계'(실제 결제)만. 포스 계산서에 안 들어간 패드 주문은 결제 전·포스 안 감이라 따로(참고용, 더하지 않음)
+                      if (posStats) _stat('결제 전 패드 주문', _won(outsideTotal)) else _stat('합계', _won(total)),
                       _stat('직원 호출', '$calls건'),
                       FilterChip(
                         label: const Text('직원 호출도 보기'),
@@ -378,7 +397,7 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
                           selectedColor: _kPosBlue.withValues(alpha: 0.15),
                           checkmarkColor: _kPosBlue,
                         ),
-                      if (posReady && !_posLoading && _posError == null) ...[
+                      if (posStats) ...[
                         _stat('포스 결제', '${posPaid.length}건'),
                         _stat('포스 합계', _won(posTotal)),
                       ],
@@ -391,8 +410,8 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
                         _posError ??
                             (_posMore
                                 ? '포스 계산서가 너무 많아 최근 1,000건만 불러왔어요.'
-                                : '포스 계산서는 결제(취소)된 시각 기준이에요. 패드 주문이 들어간 계산서엔 패드 주문 메뉴도 같이 들어 있어서, '
-                                    '\'합계\'(패드 주문)와 \'포스 합계\'는 겹칠 수 있어요. 아직 결제 전인 계산서는 안 보여요.'),
+                                : '포스 계산서는 결제(취소)된 시각 기준이에요. 포스 계산서에 들어간 패드 주문은 그 계산서 안에 묶어 보여 줘서 따로 세지 않아요. '
+                                    '매출은 \'포스 합계\'를 보세요. \'결제 전 패드 주문\'은 아직 결제 전이거나 포스로 안 간 패드 주문이라 매출에 넣지 않아요. 결제 전인 포스 계산서는 안 보여요.'),
                         style: TextStyle(fontSize: 13, color: _posError != null ? Colors.redAccent : Colors.black54),
                       ),
                     ),
@@ -477,6 +496,16 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
                     style: TextStyle(fontSize: 15, color: muted, decoration: o.cancelled ? TextDecoration.lineThrough : null),
                   ),
                 if (o.lines.isEmpty) const Text('메뉴 없음', style: TextStyle(fontSize: 14, color: Colors.black45)),
+                // 357차: 이 계산서에 들어간 패드 주문 (따로 줄을 안 만들고 여기서만)
+                for (final p in (e.data['_padOrders'] as List<_LogEntry>? ?? const <_LogEntry>[]))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      '└ 패드 주문 ${_hm(p.at)} · ${_won(_price(p.data['price']))}'
+                      '${p.data['padHiddenAt'] is Timestamp ? ' (패드에서 지움)' : ''}',
+                      style: const TextStyle(fontSize: 13, color: Colors.black54),
+                    ),
+                  ),
                 if (o.discount > 0)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
