@@ -1098,6 +1098,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         etcItemId: cfg.etcItemId || null, // 113차
         posSoldOutMenus: Array.isArray(cfg.posSoldOutMenus) ? cfg.posSoldOutMenus : [], // 113차
         soldOutSync: cfg.soldOutSync !== false, // 287차: 포스 품절 따라가기 (기본 켜짐)
+        posLog: cfg.posLog !== false, // 357차: 주문 기록에 포스 계산서 칸 (기본 켜짐)
         failed,
       };
     }
@@ -1168,8 +1169,16 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       if (!on) await clearPosSoldOut(user.store, (await data.getConfig(user.store)) || {});
       return { ok: true, soldOutSync: on };
     }
-    // 356차: 관리자 웹 '주문 기록' [포스 계산서도 보기] — 버튼을 눌렀을 때만 토스 Open API에서 그 기간 포스 주문(완료·취소)을 읽음.
-    //   Firestore 읽기·쓰기 없음. 같은 매장·같은 기간은 30초 기억(새로 보기 연타 대비). 기간은 최대 2일, 최대 1,000건
+    // 357차: 주문 기록 오른쪽 '포스 계산서' 칸 켜고 끄기 (토스 POS 탭 설정, 기본 켜짐)
+    if (path === '/api/toss/pos-log' && req.method === 'POST') {
+      await linkedConfig(user.store);
+      const on = body.on === true;
+      await data.patchConfig(user.store, { posLog: on });
+      return { ok: true, posLog: on };
+    }
+    // 356차: 관리자 웹 '주문 기록' 포스 계산서 — 화면을 열 때·날짜를 바꿀 때·새로 보기 때 토스 Open API에서 그 기간 포스 주문(완료·취소)을 읽음.
+    //   Firestore는 연결 설정만(약 2건). 같은 매장·같은 기간은 30초 기억. 기간은 최대 2일, 최대 1,000건
+    //   357차: 토스 POS 탭에서 꺼 두면(posLog false) 토스를 안 부르고 { off: true }
     if (path === '/api/toss/pos-orders' && req.method === 'GET') {
       const q = req.query || {};
       const from = Date.parse(String(q.from || ''));
@@ -1178,6 +1187,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         throw httpError(400, 'INVALID_RANGE', '조회 기간이 올바르지 않아요. (최대 2일)');
       }
       const cfg = await linkedConfig(user.store);
+      if (cfg.posLog === false) return { ok: true, off: true, mode: cfg.mode, more: false, orders: [] };
       const key = `${user.store}|${cfg.mode}:${cfg.merchantId}|${from}|${to}`;
       const hit = posOrdersCache.get(key);
       if (hit && now() - hit.at < POS_ORDERS_CACHE_MS) return hit.result;

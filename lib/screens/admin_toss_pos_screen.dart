@@ -901,8 +901,40 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
             }
           },
         ),
+        // 357차: 관리자 웹 '주문 기록' 오른쪽에 포스 계산서 칸 (토스에서 읽어 옴)
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('주문 기록에 포스 계산서 보기', style: TextStyle(fontWeight: FontWeight.bold)),
+          subtitle: const Text(
+            '켜면 관리자 웹 \'주문 기록\' 오른쪽 칸에 그날 포스에서 결제·취소된 계산서(직원이 포스에서 넣은 메뉴 포함)가 보여요. '
+            '왼쪽은 지금처럼 패드 주문이에요. 매출은 오른쪽 \'포스 합계\'를 보세요.',
+            style: TextStyle(fontSize: 13, height: 1.4),
+          ),
+          value: _status['posLog'] != false,
+          onChanged: (v) async {
+            try {
+              final on = await TossPosService.setPosLog(v);
+              if (StoreScope.isSet) TossPosLogPref.save(StoreScope.id, !on); // 357차: 주문 기록이 바로 맞는 칸으로
+              if (!mounted) return;
+              setState(() => _status = {..._status, 'posLog': on});
+              ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(on ? '주문 기록에 포스 계산서를 보여 줘요.' : '주문 기록에 포스 계산서를 안 보여 줘요.')));
+            } on TossPosException catch (e) {
+              if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+            }
+          },
+        ),
       ],
     ]);
+  }
+
+  // 357차: '지금 설정' 연결 상태 줄 아래 — 꺼 둔 스위치들
+  String? _offNote() {
+    final n = [
+      if (_status['soldOutSync'] == false) '포스 품절 따라가기 꺼짐',
+      if (_status['posLog'] == false) '주문 기록 포스 계산서 꺼짐',
+    ];
+    return n.isEmpty ? null : n.join(' · ');
   }
 
   // 연결한 포스 상품과 다른 점 (가격, 옵션 이름, 안 고른 필수 옵션)
@@ -1721,7 +1753,7 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
         const SizedBox(height: 12),
         _sumRow(Icons.link_rounded, '연결 상태', ready ? '연결됨' : (_status['enabled'] == true ? '연결 전' : '사용 안 함'), _statusKey,
             color: ready ? _navy : Colors.black45,
-            note: ready && _status['soldOutSync'] == false ? '포스 품절 따라가기 꺼짐' : null),
+            note: ready ? _offNote() : null),
         if (ready) ...[
           _sumRow(Icons.restaurant_menu, '메뉴 연결', '$linked / ${_menus.length}', _menuKey,
               color: linked < _menus.length ? _red : _navy, note: _dirty ? '저장하지 않은 변경이 있어요' : null),

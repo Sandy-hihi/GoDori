@@ -1691,3 +1691,23 @@ test('356차: 주문 기록 포스 계산서 — 토스 연동 안 한 매장·�
   assert.equal(r.body.mode, 'fake');
   assert.deepEqual(r.body.orders, []);
 });
+
+test('357차: 주문 기록 포스 계산서 칸 — 토스 POS 탭에서 끄면 토스를 안 부름', async () => {
+  let listCalls = 0;
+  const live = { mode: 'live', listCatalogItems: async () => [], listOrders: async () => { listCalls++; return { orders: [], more: false }; } };
+  const m = make({ live });
+  await m.call('POST', '/api/ops/toss/link', { token: 'ops', body: { storeId: 'platform6', mode: 'live', merchantId: '738910' } });
+  assert.equal((await m.call('GET', '/api/toss/status', { token: 'admin' })).body.posLog, true); // 기본 켜짐
+  assert.equal((await m.call('POST', '/api/toss/pos-log', { token: 'pad3', body: { on: false } })).status, 403);
+  const off = await m.call('POST', '/api/toss/pos-log', { token: 'admin', body: { on: false } });
+  assert.equal(off.body.posLog, false);
+  assert.equal((await m.call('GET', '/api/toss/status', { token: 'admin' })).body.posLog, false);
+  const query = { from: '2026-12-11T15:00:00.000Z', to: '2026-12-12T15:00:00.000Z' };
+  const r = await m.call('GET', '/api/toss/pos-orders', { token: 'admin', query });
+  assert.equal(r.body.off, true);
+  assert.equal(listCalls, 0);
+  await m.call('POST', '/api/toss/pos-log', { token: 'admin', body: { on: true } });
+  const r2 = await m.call('GET', '/api/toss/pos-orders', { token: 'admin', query });
+  assert.equal(r2.body.off, undefined);
+  assert.equal(listCalls, 1);
+});

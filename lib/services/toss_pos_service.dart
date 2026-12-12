@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'package:boardpad/services/admin_session.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// 토스 POS 연동 (64차) — 서버 functions/src/toss-routes.js 의 /api/toss/*
 ///   주문 보내기(패드가 주문 직후 자동, 관리자는 '다시 보내기'), 연결 상태, 포스 상품 목록, 메뉴 연결표
@@ -230,6 +231,12 @@ class TossPosService {
     return r['soldOutSync'] == true;
   }
 
+  /// 357차: 주문 기록 오른쪽 '포스 계산서' 칸 켜고 끄기 (기본 켜짐)
+  static Future<bool> setPosLog(bool on) async {
+    final r = await _call('POST', '/api/toss/pos-log', body: {'on': on});
+    return r['posLog'] == true;
+  }
+
   /// 287차: 연결 점검 — 지운 메뉴의 연결은 서버가 자동으로 정리, 포스에서 사라진 상품·옵션은 problems 로
   static Future<Map<String, dynamic>> health() => _call('GET', '/api/toss/health');
 
@@ -253,12 +260,14 @@ class TossPosOrders {
   final String mode; // 'live' | 'fake'
   final bool more; // 너무 많아 다 못 읽음
   final List<TossPosOrder> orders;
-  const TossPosOrders(this.mode, this.more, this.orders);
+  final bool off; // 357차: 토스 POS 탭에서 '주문 기록에 포스 계산서 보기'를 꺼 둠
+  const TossPosOrders(this.mode, this.more, this.orders, {this.off = false});
 
   factory TossPosOrders.fromJson(Map<String, dynamic> j) => TossPosOrders(
         '${j['mode'] ?? ''}',
         j['more'] == true,
         [for (final o in (j['orders'] as List? ?? const [])) if (o is Map) TossPosOrder.fromJson(Map<String, dynamic>.from(o))],
+        off: j['off'] == true,
       );
 }
 
@@ -311,4 +320,35 @@ class TossPosLine {
         [for (final o in (j['options'] as List? ?? const [])) '$o'],
         TossPosOrder._int(j['amount']),
       );
+}
+
+/// 357차: '주문 기록에 포스 계산서 보기'(토스 POS 탭 스위치)를 이 브라우저에 기억 — 주문 기록을 열 때 서버 답을 기다리지 않고
+///   바로 한 칸/두 칸을 정해 '오른쪽 칸이 잠깐 보였다 사라짐'을 막음. 서버 답·스위치를 바꿀 때 고침. 서버 읽기는 늘지 않음
+class TossPosLogPref {
+  static final Map<String, bool> _mem = {}; // 매장 → 꺼짐(true)
+  static String _key(String store) => 'godori.posLogOff.$store';
+
+  /// 이번 실행에서 이미 아는 값 (없으면 null)
+  static bool? peek(String store) => _mem[store];
+
+  /// 브라우저에 기억한 값 (처음이면 null)
+  static Future<bool?> load(String store) async {
+    final hit = _mem[store];
+    if (hit != null) return hit;
+    try {
+      final v = (await SharedPreferences.getInstance()).getBool(_key(store));
+      if (v != null) _mem.putIfAbsent(store, () => v); // 기다리는 사이 save가 넣은 새 값은 덮지 않음
+      return _mem[store] ?? v;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> save(String store, bool off) async {
+    if (_mem[store] == off) return;
+    _mem[store] = off;
+    try {
+      await (await SharedPreferences.getInstance()).setBool(_key(store), off);
+    } catch (_) {}
+  }
 }
