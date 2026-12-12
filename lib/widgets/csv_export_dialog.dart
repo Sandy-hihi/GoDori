@@ -15,7 +15,7 @@ Future<void> showCsvExportDialog(
   BuildContext context, {
   required String title,
   required String subtitle,
-  required String fileKind, // 파일 이름에 들어감 (예: '게임목록')
+  required String fileKind, // 파일 이름에 들어감 — '<매장 이름> 게임 목록_날짜.csv'
   required List<CsvLayout> layouts, // 1개면 모양 고르기가 안 보임
 }) {
   return showDialog<void>(
@@ -94,7 +94,9 @@ class _CsvExportDialogState extends State<_CsvExportDialog> {
     setState(() => _busy = true);
     try {
       final csv = _layout.build(_ids);
-      final name = csvFileNameToday(widget.fileKind, StoreScope.isSet ? StoreScope.id : 'store', DateTime.now());
+      await StoreScope.ensureName(); // 매장 이름이 아직 없으면 한 번 읽어 옴 (보통은 이미 있음)
+      final shop = StoreScope.name.isNotEmpty ? StoreScope.name : (StoreScope.isSet ? StoreScope.id : '매장');
+      final name = csvFileNameToday(widget.fileKind, shop, DateTime.now());
       final ok = await downloadTextFile(name, csv);
       await _saveChoice();
       if (!mounted) return;

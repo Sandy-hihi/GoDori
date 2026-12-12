@@ -224,7 +224,8 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
           minimumSize: const WidgetStatePropertyAll(Size(268, 46)),
           padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)),
           foregroundColor: const WidgetStatePropertyAll(Color(0xFF1E2B3C)),
-          textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          // 354차: 버튼 textStyle은 테마 글꼴을 덮어써서 fontFamily가 없으면 한글이 기본 글꼴에 없어 구글에서 Noto Sans KR을 늦게 받아 옴(처음 열 때 글자가 깨졌다가 바뀜) → Pretendard를 직접 지정
+          textStyle: const WidgetStatePropertyAll(TextStyle(fontFamily: 'Pretendard', fontSize: 14, fontWeight: FontWeight.w600)),
           shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
           overlayColor: WidgetStatePropertyAll(kAdminAccent.withValues(alpha: 0.08)),
         ),
@@ -241,7 +242,7 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
       context,
       title: '메뉴 CSV 내려받기',
       subtitle: '엑셀로 열 수 있는 파일이에요. 모양과 내보낼 열을 골라 주세요.',
-      fileKind: '메뉴목록',
+      fileKind: '메뉴 목록',
       layouts: menuCsvLayouts(menus: _lastMenus, categoryOrder: _lastCatList, categoryTranslations: _lastCatTranslations),
     );
   }

@@ -82,8 +82,9 @@ Set<String> csvDefaultColumnIds(CsvLayout l) => {
           if (c.$3) c.$1,
     };
 
-/// 파일 이름 — '고도리_게임목록_platform6_2026-12-12.csv' (파일 이름에 못 쓰는 글자는 _)
-String csvFileNameToday(String kind, String store, DateTime now) {
+/// 파일 이름 — '플랫폼6 보드카페 게임 목록_2026-12-12.csv' (<매장 이름> <종류>_날짜). 파일 이름에 못 쓰는 글자는 _, 띄어쓰기는 그대로
+String csvFileNameToday(String kind, String storeName, DateTime now) {
   final day = csvDateTime(now).substring(0, 10);
-  return '고도리_${kind}_${store}_$day.csv'.replaceAll(RegExp(r'[\\/:*?"<>|\s]'), '_');
+  final raw = '${storeName.trim()} ${kind}_$day.csv'.trim();
+  return raw.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
 }

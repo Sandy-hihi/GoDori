@@ -99,4 +99,10 @@ void main() {
       'B,,\r\n',
     );
   });
+
+  test('파일 이름: <매장 이름> 종류_날짜', () {
+    final t = DateTime.utc(2026, 12, 12, 11, 0); // 한국 20:00
+    expect(csvFileNameToday('게임 목록', '플랫폼6 보드카페', t), '플랫폼6 보드카페 게임 목록_2026-12-12.csv');
+    expect(csvFileNameToday('메뉴 목록', 'A/B:카페', t), 'A_B_카페 메뉴 목록_2026-12-12.csv');
+  });
 }
