@@ -27,6 +27,8 @@ import 'package:boardpad/widgets/game_admin/p6_sync_dialog.dart';
 import 'package:boardpad/widgets/game_admin/game_info_fill_dialog.dart';
 import 'package:boardpad/widgets/game_admin/game_hd_image_dialog.dart';
 import 'package:boardpad/widgets/game_admin/picks_order_panel.dart';
+import 'package:boardpad/widgets/csv_export_dialog.dart';
+import 'package:boardpad/utils/game_csv.dart';
 import 'package:boardpad/services/game_info_service.dart';
 import 'package:boardpad/services/translate_sync.dart';
 import 'package:boardpad/services/store_features.dart';
@@ -1302,6 +1304,21 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
 
   Widget _buildPicksCard(List<GameDoc> picks) => PicksOrderPanel(picks: picks, onReorder: _reorderPicks);
 
+  // 354차: 더보기 → CSV 내려받기 — 지금 받아 둔 전체 게임(필터와 상관없이)을 열 골라 내려받음
+  void _exportCsv() {
+    if (_lastAll.isEmpty) {
+      _toast('내려받을 게임이 아직 없어요. 목록이 불러와진 뒤에 눌러 주세요.', error: true);
+      return;
+    }
+    showCsvExportDialog(
+      context,
+      title: '게임 목록 CSV 내려받기',
+      subtitle: '엑셀로 열 수 있는 파일이에요. 내보낼 열을 골라 주세요.',
+      fileKind: '게임목록',
+      layouts: [gameCsvLayout([for (final d in _lastAll) d.data()])],
+    );
+  }
+
   Widget _moreItem(IconData icon, String label, VoidCallback onTap) => MenuItemButton(
         onPressed: onTap,
         leadingIcon: Icon(icon, size: 20, color: kAdminAccent),
@@ -1669,6 +1686,8 @@ class _AdminGameManageScreenState extends State<AdminGameManageScreen> {
                                 // 168차: 손님 패드 게임 상세 화면용 고화질 사진 (BGG)
                                 _moreItem(Icons.hd_outlined, '상세 화면 고화질 사진 받기 (BGG)',
                                     () => showGameHdImageDialog(context, [for (final d in _lastAll) (d.id, d.data())])),
+                                // 354차: 게임 목록 CSV (열 고르기 — AI 소개글·번역 포함 가능). 화면이 받아 둔 목록으로만 만듦(읽기 0)
+                                _moreItem(Icons.download_rounded, 'CSV 내려받기', _exportCsv),
                               ],
                               builder: (context, controller, child) => AdminToolButton(
                                 icon: Icons.more_horiz,

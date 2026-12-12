@@ -29,6 +29,8 @@ import 'admin_option_library_dialog.dart';
 import 'package:boardpad/utils/menu_order.dart';
 import 'package:boardpad/utils/menu_new.dart';
 import 'package:boardpad/widgets/image_size_hint.dart';
+import 'package:boardpad/widgets/csv_export_dialog.dart';
+import 'package:boardpad/utils/menu_csv.dart';
 
 class AdminMenuManageScreen extends StatefulWidget {
   const AdminMenuManageScreen({super.key});
@@ -46,6 +48,11 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
   //        목록이 '불러오는 중'으로 깜빡이고 스크롤이 맨 위로 감
   late final Stream<QuerySnapshot> _menuStream = StoreScope.col('menus').orderBy('timestamp').snapshots().metered();
   late final Stream<DocumentSnapshot> _categoryStream = StoreScope.col('settings').doc('categories').snapshots();
+
+  // 354차: CSV 내려받기용 — 화면이 마지막으로 받은 메뉴·카테고리 (추가 읽기 없이 씀)
+  List<Map<String, dynamic>> _lastMenus = const [];
+  List<String> _lastCatList = const [];
+  Map<String, dynamic> _lastCatTranslations = const {};
 
   // 112차: 자동 품절 시간 — 목록에 '자동 품절 중'·시간 표시 (30초마다 다시 계산)
   List<SoldOutRule> _soldOutRules = const [];
@@ -206,6 +213,36 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  // 354차: 더보기 항목 모양 — 보드게임 관리의 더보기와 같음
+  Widget _moreItem(IconData icon, String label, VoidCallback onTap) => MenuItemButton(
+        onPressed: onTap,
+        leadingIcon: Icon(icon, size: 20, color: kAdminAccent),
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(Size(268, 46)),
+          padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)),
+          foregroundColor: const WidgetStatePropertyAll(Color(0xFF1E2B3C)),
+          textStyle: const WidgetStatePropertyAll(TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+          shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
+          overlayColor: WidgetStatePropertyAll(kAdminAccent.withValues(alpha: 0.08)),
+        ),
+        child: Text(label),
+      );
+
+  // 354차: 더보기 → CSV 내려받기 — 지금 받아 둔 전체 메뉴(카테고리·검색과 상관없이). 모양 2가지: 메뉴 한 줄 / 옵션 한 줄
+  void _exportCsv(BuildContext context) {
+    if (_lastMenus.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('내려받을 메뉴가 아직 없어요. 목록이 불러와진 뒤에 눌러 주세요.')));
+      return;
+    }
+    showCsvExportDialog(
+      context,
+      title: '메뉴 CSV 내려받기',
+      subtitle: '엑셀로 열 수 있는 파일이에요. 모양과 내보낼 열을 골라 주세요.',
+      fileKind: '메뉴목록',
+      layouts: menuCsvLayouts(menus: _lastMenus, categoryOrder: _lastCatList, categoryTranslations: _lastCatTranslations),
     );
   }
 
@@ -1247,7 +1284,37 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                         AdminToolButton(icon: Icons.tune, label: '옵션 관리', onPressed: () => OptionLibraryDialog.open(context)),
                         // 112차: 특정 시간 자동 품절 (주방 마감 등)
                         AdminToolButton(icon: Icons.schedule, label: '자동 품절', onPressed: () => SoldOutScheduleDialog.open(context)),
-                        AdminToolButton(icon: Icons.playlist_add, label: '한꺼번에 추가', onPressed: () => _showBulkAddDialog(context)),
+                        // 354차: 한꺼번에 추가 + CSV 내려받기를 더보기로 묶음 (보드게임 관리 더보기와 같은 모양)
+                        MenuAnchor(
+                          alignmentOffset: const Offset(0, 8),
+                          style: MenuStyle(
+                            backgroundColor: const WidgetStatePropertyAll(Colors.white),
+                            surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+                            elevation: const WidgetStatePropertyAll(8),
+                            shadowColor: const WidgetStatePropertyAll(Colors.black26),
+                            padding: const WidgetStatePropertyAll(EdgeInsets.symmetric(vertical: 8, horizontal: 6)),
+                            minimumSize: const WidgetStatePropertyAll(Size(280, 0)),
+                            shape: WidgetStatePropertyAll(RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              side: const BorderSide(color: kAdminBorder),
+                            )),
+                          ),
+                          menuChildren: [
+                            _moreItem(Icons.playlist_add, '한꺼번에 추가', () => _showBulkAddDialog(context)),
+                            _moreItem(Icons.download_rounded, 'CSV 내려받기', () => _exportCsv(context)),
+                          ],
+                          builder: (context, controller, child) => AdminToolButton(
+                            icon: Icons.more_horiz,
+                            label: '더보기',
+                            onPressed: () {
+                              if (controller.isOpen) {
+                                controller.close();
+                              } else {
+                                controller.open();
+                              }
+                            },
+                          ),
+                        ),
                       ]),
                       AdminPrimaryButton(icon: Icons.add, label: '새 메뉴 추가', onPressed: () => _showMenuDialog(context)),
                     ],
@@ -1266,9 +1333,20 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                                   [],
                             )
                           : [];
+                      _lastCatList = catList;
+                      Object? catTr;
+                      if (catSnap.hasData && catSnap.data!.exists) {
+                        final catData = catSnap.data!.data();
+                        if (catData is Map) catTr = catData['translations'];
+                      }
+                      _lastCatTranslations = catTr is Map ? Map<String, dynamic>.from(catTr) : const {};
                       return StreamBuilder<QuerySnapshot>(
                         stream: _menuStream,
                         builder: (context, snapshot) {
+                          _lastMenus = [
+                            for (final d in snapshot.data?.docs ?? const <QueryDocumentSnapshot>[])
+                              if (d.data() is Map) Map<String, dynamic>.from(d.data() as Map),
+                          ];
                           final counts = <String, int>{};
                           for (final d in snapshot.data?.docs ?? const <QueryDocumentSnapshot>[]) {
                             final c = '${(d.data() as Map?)?['category'] ?? ''}';
