@@ -630,7 +630,11 @@ function createHandler({
     if (path === '/api/ops/store-features' && req.method === 'POST') {
       const storeId = cleanStoreId(body.storeId);
       const fields = cleanFeatures(body);
+      const prevToss = Object.prototype.hasOwnProperty.call(fields, 'tossPos') && toss && toss.onTossOff ? ((await stores.getAccount(storeId)) || {}).features : null;
       const features = await stores.setFeatures(storeId, fields);
+      // 358차: 토스 연동을 켜져 있다가 끄면 포스에서 따라온 품절 표시·방 포스 흔적을 지움 (처음부터 꺼져 있던 매장은 아무것도 안 읽음)
+      let tossCleanup;
+      if (prevToss && prevToss.tossPos === true && fields.tossPos === false) tossCleanup = await toss.onTossOff(storeId).catch((e) => ({ errors: [String(e && e.message)] }));
       if (credits) credits.invalidate(storeId); // 338차: AI 스위치(aiGameInfo·aiTranslate·googleTranslate)를 이 인스턴스가 바로 알게
       // 329차: 손님 폰(QR) 목록 스위치는 운영자만 — 설정 문서(listEnabled)에도 같이 적어 meta·catalog가 읽게 함
       if (Object.prototype.hasOwnProperty.call(fields, 'guestWeb') && guest && guest.setListEnabled) {
@@ -639,7 +643,7 @@ function createHandler({
       if (Object.prototype.hasOwnProperty.call(fields, 'guestOrder') && guestOrder && guestOrder.setOrderEnabled) {
         await guestOrder.setOrderEnabled(storeId, fields.guestOrder);
       }
-      return { ok: true, store: storeId, features };
+      return { ok: true, store: storeId, features, ...(tossCleanup ? { tossCleanup } : {}) };
     }
     if (path === '/api/ops/store-delete' && req.method === 'POST') {
       const storeId = cleanStoreId(body.storeId);

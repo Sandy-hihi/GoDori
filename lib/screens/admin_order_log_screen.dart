@@ -8,6 +8,7 @@ import 'package:boardpad/models/order_flow.dart';
 import 'package:boardpad/models/staff_call_reason.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/store_features.dart';
+import 'package:boardpad/services/sales_view_setting.dart';
 import 'package:boardpad/services/toss_pos_service.dart';
 import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
@@ -55,6 +56,8 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
   int _posSeq = 0; // 마지막 요청만 반영 (날짜를 빨리 넘겨도 로딩 표시가 멈추지 않게)
   bool get _tossOn => StoreFeaturesService.last?.tossPos == true;
   bool get _posOn => _tossOn && _posOff == false;
+  // 359차: 매장 설정 '주문 기록에 매출 합계 보기' (기본 꺼짐 — 끄면 금액 합계 대신 건수만)
+  bool _showSales = SalesViewSetting.peek() ?? false;
 
   static DateTime _koreaToday() {
     final k = DateTime.now().toUtc().add(const Duration(hours: 9));
@@ -62,6 +65,9 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
   }
 
   // 한국 날짜 d의 0시 → UTC 시각
+  // 360차: 날짜 옆 요일 — _day는 한국 날짜(0시)라 weekday가 그대로 한국 요일 (1=월 … 7=일)
+  static String _dateLabel(DateTime d) => '${d.month}월 ${d.day}일 (${const ['월', '화', '수', '목', '금', '토', '일'][d.weekday - 1]})';
+
   static DateTime _startUtc(DateTime d) => DateTime.utc(d.year, d.month, d.day).subtract(const Duration(hours: 9));
 
   void _onRoomNames() {
@@ -79,6 +85,15 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
     super.initState();
     RoomNamesService.ensure(); // 224차: 방 이름 (읽히면 다시 그림)
     RoomNamesService.notifier.addListener(_onRoomNames);
+    // 359차: 매출 합계 보기 — 브라우저 기억으로 바로, 이번 실행에서 처음이면 서버 문서 1개 읽어 맞춤
+    if (StoreScope.isSet && !SalesViewSetting.fetched) {
+      SalesViewSetting.cached().then((v) {
+        if (mounted && v != null && v != _showSales && !SalesViewSetting.fetched) setState(() => _showSales = v); // 서버 답이 먼저 왔으면 무시
+      });
+      SalesViewSetting.fetch().then((v) {
+        if (mounted && v != _showSales) setState(() => _showSales = v);
+      });
+    }
     // 357차: 오른쪽 칸을 켤지 — 이번 실행에서 알면 바로, 아니면 브라우저 기억(아주 빠름), 처음이면 기본 켜짐. 서버 답이 오면 다시 맞춤
     if (StoreScope.isSet) {
       final store = StoreScope.id;
@@ -108,18 +123,23 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
     try {
       final from = Timestamp.fromDate(_startUtc(_day));
       final to = Timestamp.fromDate(_startUtc(_day).add(const Duration(days: 1)));
-      final orders = await StoreScope.col('orders')
-          .where('timestamp', isGreaterThanOrEqualTo: from)
-          .where('timestamp', isLessThan: to)
-          .orderBy('timestamp', descending: true)
-          .get()
-          .metered();
-      final calls = await StoreScope.col('staff_calls')
-          .where('timestamp', isGreaterThanOrEqualTo: from)
-          .where('timestamp', isLessThan: to)
-          .orderBy('timestamp', descending: true)
-          .get()
-          .metered();
+      // 360차: 주문·직원 호출을 동시에 읽음 (예전엔 주문을 다 받은 뒤에 호출을 읽어서 기록이 늦게 떴음 — 읽는 양은 그대로)
+      final both = await Future.wait([
+        StoreScope.col('orders')
+            .where('timestamp', isGreaterThanOrEqualTo: from)
+            .where('timestamp', isLessThan: to)
+            .orderBy('timestamp', descending: true)
+            .get()
+            .metered(),
+        StoreScope.col('staff_calls')
+            .where('timestamp', isGreaterThanOrEqualTo: from)
+            .where('timestamp', isLessThan: to)
+            .orderBy('timestamp', descending: true)
+            .get()
+            .metered(),
+      ]);
+      final orders = both[0];
+      final calls = both[1];
       DateTime at(Map<String, dynamic> d) =>
           (d['timestamp'] is Timestamp) ? (d['timestamp'] as Timestamp).toDate() : DateTime.fromMillisecondsSinceEpoch(0);
       final list = <_LogEntry>[
@@ -225,7 +245,7 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
       context: context,
       builder: (ctx) => ToolDialogShell(
         icon: Icons.delete_sweep_outlined,
-        title: '${_day.month}월 ${_day.day}일 기록을 모두 지울까요?',
+        title: '${_dateLabel(_day)} 기록을 모두 지울까요?',
         width: 460,
         children: [
           Text('주문 $orderN건 · 직원 호출 $callN건을 지워요.${kept > 0 ? '\n아직 끝나지 않은 주문·확인 전 호출 $kept건은 남겨요.' : ''}',
@@ -319,7 +339,7 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _stat('주문', '${orders.length}건'),
-            _stat(_posOn ? '패드 주문 합계' : '합계', _won(total)),
+            if (_showSales) _stat(_posOn ? '패드 주문 합계' : '합계', _won(total)), // 359차: 매장 설정에서 켠 매장만
             _stat('직원 호출', '$calls건'),
             FilterChip(
               label: const Text('직원 호출도 보기'),
@@ -357,7 +377,7 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
                         IconButton(onPressed: () => _moveDay(-1), icon: const Icon(Icons.chevron_left), tooltip: '전날'),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 6),
-                          child: Text('${_day.month}월 ${_day.day}일${isToday ? ' (오늘)' : ''}',
+                          child: Text('${_dateLabel(_day)}${isToday ? ' · 오늘' : ''}',
                               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: kAdminAccent)),
                         ),
                         IconButton(onPressed: isToday ? null : () => _moveDay(1), icon: const Icon(Icons.chevron_right), tooltip: '다음 날'),
@@ -443,21 +463,22 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // 359차: 안내 문구는 ⓘ에 마우스를 올리면 (왼쪽 칸과 높이를 맞추려고 줄을 없앰)
         Wrap(
           spacing: 12,
           runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _stat('포스 결제', ok ? '$paidN건' : '-'),
-            _stat('포스 합계 (매출)', ok ? _won(paidTotal) : '-'),
+            if (_showSales) _stat('포스 합계 (매출)', ok ? _won(paidTotal) : '-'),
+            if (ok && _posMore) _stat('불러온 계산서', '최근 1,000건만'),
+            const Tooltip(
+              message: '포스에서 결제·취소된 계산서예요(결제 시각 기준, 직원이 포스에서 넣은 메뉴 포함).\n'
+                  '패드 주문도 계산서 안에 들어 있으니 왼쪽 합계와 더하지 마세요. 매출은 \'포스 합계\'예요.\n'
+                  '결제 전 계산서는 안 보여요.',
+              child: Icon(Icons.info_outline, size: 20, color: Colors.black38),
+            ),
           ],
-        ),
-        const SizedBox(height: 8),
-        Text(
-          _posMore
-              ? '포스 계산서가 너무 많아 최근 1,000건만 불러왔어요.'
-              : '포스에서 결제·취소된 계산서예요(결제 시각 기준, 직원이 포스에서 넣은 메뉴 포함). 패드 주문도 계산서 안에 들어 있으니 '
-                  '왼쪽 합계와 더하지 말고 매출은 \'포스 합계\'를 보세요. 결제 전 계산서는 안 보여요.',
-          style: const TextStyle(fontSize: 13, color: Colors.black54),
         ),
         const SizedBox(height: 12),
         Expanded(child: list),

@@ -39,6 +39,7 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
   List<Map<String, dynamic>> _calls = [];
   int? _roomCount;
   bool _tossPos = false;
+  bool _tossKnown = false; // 358차: 매장 기능 설정을 읽은 뒤에만 '연동 꺼짐'으로 취급(읽기 전 잠깐 포스 값이 사라졌다 나타나지 않게)
   bool _statusLoaded = false, _ordersLoaded = false, _callsLoaded = false;
   String? _error;
 
@@ -63,6 +64,7 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
       _callsLoaded = _lastCalls != null;
     }
     _tossPos = StoreFeaturesService.last?.tossPos ?? false;
+    _tossKnown = StoreFeaturesService.last != null;
     void fail(Object e) {
       if (mounted) setState(() => _error = '불러오지 못했어요: $e');
     }
@@ -102,7 +104,12 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
       if (mounted) setState(() => _roomCount = n);
     }));
     _subs.add(StoreFeaturesService.watch().listen((f) {
-      if (mounted) setState(() => _tossPos = f.tossPos);
+      if (mounted) {
+        setState(() {
+          _tossPos = f.tossPos;
+          _tossKnown = true;
+        });
+      }
     }));
     _tick = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() {});
@@ -175,7 +182,7 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
                 style: TextStyle(color: calls > 0 ? Colors.redAccent : Colors.black54, fontWeight: FontWeight.w600)),
           ],
         ),
-        if (!_tossPos)
+        if (_tossKnown && !_tossPos)
           Container(
             margin: const EdgeInsets.only(top: 12),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -471,7 +478,8 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
     }
     if (!_loaded) return const Center(child: CircularProgressIndicator());
     final now = DateTime.now();
-    final board = buildRoomBoard(roomCount: _roomCount!, roomStatus: _roomStatus, orders: _orders, calls: _calls);
+    final board = buildRoomBoard(
+        roomCount: _roomCount!, roomStatus: _roomStatus, orders: _orders, calls: _calls, tossPos: !_tossKnown || _tossPos);
     final shown = _filter == null ? board : board.where((e) => e.state == _filter).toList();
     final groupIndex = roomGroupColorIndex(board);
     Color? groupColor(RoomBoardEntry e) =>

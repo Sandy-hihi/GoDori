@@ -7,6 +7,7 @@ const { createMemoryAttempts } = require('../src/attempts');
 const { createMemoryStores } = require('../src/stores');
 const { createMemoryTossData } = require('../src/toss-data');
 const { createTossRoutes } = require('../src/toss-routes');
+const { createMemoryOps } = require('../src/ops');
 const {
   TossError, createTossClient, buildTossOrder, fakeCatalogFromMenus, signWebhook, verifyWebhook, parseOrderKey, orderKeyOf, parseMapEntry, normName,
   cleanOptLinks, optLinkOf, pluginLineItems, tossLinkHealth,
@@ -257,7 +258,7 @@ function make({ tossOn = true, webhookSecret = 'whsec', orders = {}, live = null
     data, stores, webhookSecret, now, live,
     httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
   });
-  const h = createHandler({ bgg: {}, stores, verifyIdToken: fakeVerify, createToken: async () => 'x', attempts: createMemoryAttempts(), toss, now });
+  const h = createHandler({ bgg: {}, stores, verifyIdToken: fakeVerify, createToken: async () => 'x', attempts: createMemoryAttempts(), toss, now, ops: createMemoryOps({ password: 'ops-password-1' }) });
   const call = (method, path, { token, body, query, headers = {}, rawBody } = {}) =>
     h({ method, path, query: query || {}, body, rawBody, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...headers } });
   return { h, call, data, stores, tick: (ms) => { t += ms; }, now };
@@ -1710,4 +1711,56 @@ test('357차: 주문 기록 포스 계산서 칸 — 토스 POS 탭에서 끄면
   const r2 = await m.call('GET', '/api/toss/pos-orders', { token: 'admin', query });
   assert.equal(r2.body.off, undefined);
   assert.equal(listCalls, 1);
+});
+
+test('358차: 운영자가 토스 연동을 끄면 포스 품절 표시·방 포스 흔적이 지워짐 (처음부터 꺼진 매장·다른 기능 변경은 건드리지 않음)', async () => {
+  const menus = MENUS.map((m) => ({ ...m, optionGroups: [...m.optionGroups] }));
+  const { call, data, poll, tick, catalog } = await pluginSetup({ menus });
+  await call('POST', '/api/toss/menu-map', { token: 'admin', body: { map: { m3: catalog[2].id } } });
+  tick(61 * 1000);
+  await poll();
+  assert.equal((await data.listMenus('platform6')).find((m) => m.id === 'm3').posSoldOut, true);
+  await data.openRoomOrder('platform6', 3, 'a');
+  await data.setRoomBills('platform6', { 3: { total: 9000, paid: 0, unpaid: 9000 } });
+  assert.equal((await data.listRooms('platform6')).find((r) => String(r.room) === '3').open.length, 1);
+  // 다른 기능만 바꾸면 그대로
+  await call('POST', '/api/ops/store-features', { token: 'ops', body: { storeId: 'platform6', stock: true } });
+  assert.equal((await data.listMenus('platform6')).find((m) => m.id === 'm3').posSoldOut, true);
+  // 토스 끄기 → 정리
+  const r = await call('POST', '/api/ops/store-features', { token: 'ops', body: { storeId: 'platform6', tossPos: false } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.tossCleanup.soldOut >= 1, true);
+  assert.equal((await data.listMenus('platform6')).find((m) => m.id === 'm3').posSoldOut, false);
+  const room = (await data.listRooms('platform6')).find((x) => String(x.room) === '3');
+  assert.deepEqual(room.open || [], []);
+  assert.equal(room.posBill == null, true);
+  // 이미 꺼진 매장을 다시 꺼도 정리 없음
+  const again = await call('POST', '/api/ops/store-features', { token: 'ops', body: { storeId: 'platform6', tossPos: false } });
+  assert.equal(again.body.tossCleanup, undefined);
+});
+
+test('360차: 연결 점검(/api/toss/health) — 60초 기억, ?fresh=1·연결 저장·다른 매장은 새로, 결과는 같음', async () => {
+  const { call, data, tick, catalog } = await pluginSetup();
+  let reads = 0;
+  const orig = data.listMenus;
+  data.listMenus = async (...a) => { reads++; return orig.apply(data, a); };
+  const h1 = await call('GET', '/api/toss/health', { token: 'admin' });
+  assert.equal(h1.status, 200, JSON.stringify(h1.body));
+  assert.equal(reads, 1);
+  const h2 = await call('GET', '/api/toss/health', { token: 'admin' });
+  assert.equal(reads, 1); // 기억한 결과
+  assert.deepEqual(h2.body, h1.body);
+  await call('GET', '/api/toss/health', { token: 'admin', query: { fresh: '1' } });
+  assert.equal(reads, 2); // 새로 점검
+  await call('GET', '/api/toss/health', { token: 'admin' });
+  assert.equal(reads, 2);
+  await call('POST', '/api/toss/menu-map', { token: 'admin', body: { map: { m1: catalog[0].id } } }); // 연결을 바꾸면 기억 비움
+  await call('GET', '/api/toss/health', { token: 'admin' });
+  assert.equal(reads, 3);
+  tick(61 * 1000); // 60초 지나면 새로
+  await call('GET', '/api/toss/health', { token: 'admin' });
+  assert.equal(reads, 4);
+  // 꺼진 매장은 기억과 상관없이 거절
+  const off = make({ tossOn: false });
+  assert.equal((await off.call('GET', '/api/toss/health', { token: 'admin' })).body.error, 'TOSS_OFF');
 });

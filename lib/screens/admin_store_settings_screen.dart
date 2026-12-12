@@ -1,3 +1,4 @@
+import 'package:boardpad/widgets/sales_view_card.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'dart:async';
@@ -311,6 +312,8 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
           RoomNamesCard(key: _roomNamesKey), // 224차: 방 이름 (10번 룸/방/번, 방마다 자유 이름)
           const SizedBox(height: 24),
           _OrderFlowCard(key: _flowKey),
+          const SizedBox(height: 24),
+          const SalesViewCard(), // 359차: 주문 기록에 매출 합계 보기 (기본 꺼짐)
           const SizedBox(height: 24),
           StoreFeaturesCard(key: _featuresKey), // 59차: 패드 관리자 대시보드 켜기·끄기, 토스 POS 연동 상태
           const SizedBox(height: 24),

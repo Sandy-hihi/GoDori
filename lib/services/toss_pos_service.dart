@@ -238,7 +238,8 @@ class TossPosService {
   }
 
   /// 287차: 연결 점검 — 지운 메뉴의 연결은 서버가 자동으로 정리, 포스에서 사라진 상품·옵션은 problems 로
-  static Future<Map<String, dynamic>> health() => _call('GET', '/api/toss/health');
+  ///   360차: 서버가 60초 기억 — fresh: true면 새로 점검(화면의 [다시 점검]·연결을 저장한 뒤)
+  static Future<Map<String, dynamic>> health({bool fresh = false}) => _call('GET', fresh ? '/api/toss/health?fresh=1' : '/api/toss/health');
 
   static Future<Map<String, String>> saveMenuMap(Map<String, String?> map) async {
     final r = await _call('POST', '/api/toss/menu-map', body: {'map': map});

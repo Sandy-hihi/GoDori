@@ -115,4 +115,14 @@ void main() {
     expect(board[1].total, 3500);
     expect(board[1].posExtra, 4000);
   });
+  test('358차: 토스 연동이 꺼진 매장은 남은 포스 흔적(결제 대기·포스 계산서)을 무시', () {
+    final status = {
+      '1': {'open': ['a'], 'cycle': [{'id': 'a', 'price': '3500', 'state': 'open'}], 'posBill': {'total': 5500, 'paid': 0, 'unpaid': 5500}},
+    };
+    expect(buildRoomBoard(roomCount: 1, roomStatus: status)[0].state, RoomBoardState.awaitingPay);
+    final off = buildRoomBoard(roomCount: 1, roomStatus: status, tossPos: false)[0];
+    expect(off.state, RoomBoardState.empty);
+    expect(off.posBill, isNull);
+    expect(off.openCount, 0);
+  });
 }

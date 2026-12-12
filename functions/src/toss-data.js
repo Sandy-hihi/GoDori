@@ -355,6 +355,28 @@ function createFirestoreTossData(db) {
       for (const r of keys) batch.set(roomRef(storeId, r), { group: changes[r], updatedAt: FieldValue.serverTimestamp() }, { merge: true });
       await batch.commit();
     },
+    // 358차: 토스 연동을 끌 때 — 포스에서 따라온 품절 표시가 남은 메뉴(기억 목록에 없어도) 찾기 (posSoldOut == true 한 칸 조건이라 색인 필요 없음)
+    async listPosSoldOutMenuIds(storeId) {
+      const snap = await store(storeId).collection('menus').where('posSoldOut', '==', true).get();
+      return snap.docs.map((d) => d.id);
+    },
+    // 358차: 토스 연동을 끌 때 — 방마다 남은 포스 흔적(결제 대기·주문 내역·포스 계산서·일부 결제·단체 묶음)을 지움. settledAt은 건드리지 않음(패드 화면·언어는 그대로)
+    async clearPosRoomState(storeId) {
+      const snap = await store(storeId).collection('roomStatus').get();
+      let n = 0;
+      let batch = db.batch();
+      let inBatch = 0;
+      for (const d of snap.docs) {
+        const x = d.data() || {};
+        const has = (Array.isArray(x.open) && x.open.length) || (Array.isArray(x.cycle) && x.cycle.length) || x.posBill || x.posPayment || x.posItems || x.group || x.movedTo || x.paidInCycle;
+        if (!has) continue;
+        batch.set(d.ref, { open: [], cycle: [], paidInCycle: false, posPayment: null, posBill: null, posItems: null, group: null, movedTo: null, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        n++;
+        if (++inBatch >= 400) { await batch.commit(); batch = db.batch(); inBatch = 0; }
+      }
+      if (inBatch) await batch.commit();
+      return n;
+    },
     // 113차: 포스 품절 따라가기 — menus/{id}.posSoldOut (손으로 켠 isSoldOut과 따로). 지운 메뉴는 건너뜀
     async setMenusPosSoldOut(storeId, changes) {
       const ids = Object.keys(changes);
@@ -902,6 +924,18 @@ function createMemoryTossData({ menus = {}, orders = {} } = {}) {
         const k = `${s}/${r}`;
         rooms.set(k, { ...(rooms.get(k) || { open: [] }), group: changes[r] == null ? null : JSON.parse(JSON.stringify(changes[r])) });
       }
+    },
+    async listPosSoldOutMenuIds(s) {
+      return (menus[s] || []).filter((m) => m.posSoldOut === true).map((m) => m.id);
+    },
+    async clearPosRoomState(s) {
+      let n = 0;
+      for (const [k, v] of rooms.entries()) {
+        if (!k.startsWith(`${s}/`)) continue;
+        rooms.set(k, { ...v, open: [], cycle: [], paidInCycle: false, posPayment: null, posBill: null, posItems: null, group: null, movedTo: null });
+        n++;
+      }
+      return n;
     },
     async setMenusPosSoldOut(s, changes) {
       let n = 0;

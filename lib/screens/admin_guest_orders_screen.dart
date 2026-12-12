@@ -2,6 +2,7 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/alert_sound_service.dart';
+import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
 import 'package:boardpad/widgets/guest_awaiting_panel.dart';
@@ -19,10 +20,17 @@ class AdminGuestOrdersScreen extends StatefulWidget {
 class _AdminGuestOrdersScreenState extends State<AdminGuestOrdersScreen> {
   final _player = AudioPlayer();
   bool _soundOn = false;
+  StoreFeatures? _features; // 358차: 안내 문구를 매장이 쓰는 기능(포스·재고)에 맞게
 
   @override
   void initState() {
     super.initState();
+    _features = StoreFeaturesService.last;
+    if (_features == null) {
+      StoreFeaturesService.load().then((f) {
+        if (mounted) setState(() => _features = f);
+      });
+    }
     AlertSounds.instance.attach(); // 새 주문 소리 설정(매장 설정 '알림음')을 받아 옴
   }
 
@@ -31,6 +39,13 @@ class _AdminGuestOrdersScreenState extends State<AdminGuestOrdersScreen> {
     AlertSounds.instance.detach();
     _player.dispose();
     super.dispose();
+  }
+
+  // 358차: 토스 POS·재고를 안 쓰는 매장에 '포스·재고에 반영돼요'라고 나오지 않게
+  String _subtitle() {
+    final f = _features;
+    final parts = [if (f?.tossPos == true) '포스', if (f?.stockOn == true) '재고'];
+    return '손님이 폰으로 보낸 주문을 확인해 수락하면 접수돼요.${parts.isEmpty ? '' : ' 수락하면 ${parts.join('·')}에 반영돼요.'}';
   }
 
   void _playNew() {
@@ -59,7 +74,7 @@ class _AdminGuestOrdersScreenState extends State<AdminGuestOrdersScreen> {
                   child: AdminPageHeader(
                     icon: Icons.notifications_active_outlined,
                     title: '주문 받기',
-                    subtitle: '손님이 폰으로 보낸 주문을 확인해 수락하면 접수돼요. 수락하면 포스·재고에 반영돼요.',
+                    subtitle: _subtitle(),
                     actions: [
                       OutlinedButton.icon(
                         onPressed: _toggleSound,

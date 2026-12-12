@@ -125,7 +125,19 @@ List<RoomBoardEntry> buildRoomBoard({
   Map<String, Map<String, dynamic>> roomStatus = const {},
   List<Map<String, dynamic>> orders = const [],
   List<Map<String, dynamic>> calls = const [],
+  // 358차: false = 토스 POS 연동이 꺼진 매장 — roomStatus에 남은 포스 흔적(결제 대기·주문 내역·포스 계산서·일부 결제·단체 묶음)을 무시.
+  //   연동을 끄면 그것을 지울 포스 신호가 더 안 와서, 안 무시하면 방이 영원히 '결제 대기'로 보였음
+  bool tossPos = true,
 }) {
+  if (!tossPos) {
+    roomStatus = {
+      for (final e in roomStatus.entries)
+        e.key: {
+          for (final f in e.value.entries)
+            if (!const {'open', 'cycle', 'paidInCycle', 'posPayment', 'posBill', 'posItems', 'group', 'movedTo'}.contains(f.key)) f.key: f.value,
+        },
+    };
+  }
   final ordersBy = <int, List<RoomBoardOrder>>{};
   for (final o in orders) {
     final room = roomFromOrder(o['room']);

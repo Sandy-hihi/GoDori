@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/translate_sync.dart';
 import 'admin_store_settings_screen.dart';
 import 'admin_home_layout_screen.dart';
@@ -58,9 +59,18 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
   List<SoldOutRule> _soldOutRules = const [];
   StreamSubscription<List<SoldOutRule>>? _soldOutSub;
 
+  // 358차: 토스 연동 여부 — 꺼진 매장에 '포스 품절' 표시가 남아 있으면(연동을 끄기 전에 따라온 값) 지울 수 있게. 모르면(null) 그대로 보임
+  bool? _tossOn;
+
   @override
   void initState() {
     super.initState();
+    _tossOn = StoreFeaturesService.last?.tossPos;
+    if (_tossOn == null) {
+      StoreFeaturesService.load().then((f) {
+        if (mounted) setState(() => _tossOn = f.tossPos);
+      });
+    }
     _soldOutSub = SoldOutSchedule.watchTicking().listen((r) {
       if (mounted) setState(() => _soldOutRules = r);
     });
@@ -1420,6 +1430,9 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                                   autoRules, doc.id, (menu['category'] ?? '').toString(), DateTime.now());
                               final manualSoldOut = menu['isSoldOut'] == true;
                               final posSoldOut = menu['posSoldOut'] == true; // 113차: 토스 포스에서 품절 (서버가 1분마다 따라 씀)
+                              // 358차: 토스 연동이 꺼졌는데 남아 있는 포스 품절 표시 — 손님은 계속 못 시키고 서버도 막으므로 여기서 지울 수 있게
+                              final posOptsLeft = menu['posSoldOutOptions'] is List && (menu['posSoldOutOptions'] as List).isNotEmpty;
+                              final posStale = _tossOn == false && (posSoldOut || posOptsLeft);
 
                               return ListTile(
                                 contentPadding: EdgeInsets.symmetric(
@@ -1520,10 +1533,10 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                                         ),
                                       ),
                                     // 120차: 포스에서 품절인 옵션 선택지 (서버가 1분마다 따라 씀)
-                                    if (menu['posSoldOutOptions'] is List && (menu['posSoldOutOptions'] as List).isNotEmpty)
+                                    if (posOptsLeft)
                                       TextSpan(
-                                        text: '  포스 품절: ${(menu['posSoldOutOptions'] as List).map((k) => k.toString().replaceFirst('|', ' ')).join(', ')}',
-                                        style: const TextStyle(color: Colors.red, fontSize: 12),
+                                        text: '  포스 품절: ${(menu['posSoldOutOptions'] as List).map((k) => k.toString().replaceFirst('|', ' ')).join(', ')}${posStale ? ' (연동 꺼짐 — 남은 표시)' : ''}',
+                                        style: TextStyle(color: posStale ? Colors.orange.shade800 : Colors.red, fontSize: 12),
                                       ),
                                   ]),
                                   maxLines: 2,
@@ -1532,6 +1545,23 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                                 trailing: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
+                                    if (posStale)
+                                      Tooltip(
+                                        message: '토스 POS 연동이 꺼져 있는데 포스 품절 표시가 남아 있어요. 지우면 다시 주문받을 수 있어요.',
+                                        child: TextButton(
+                                          onPressed: () => StoreScope.col('menus')
+                                              .doc(doc.id)
+                                              .update({'posSoldOut': false, 'posSoldOutOptions': <String>[]})
+                                              .catchError((Object e) {
+                                            if (context.mounted) {
+                                              ScaffoldMessenger.of(context).showSnackBar(
+                                                SnackBar(content: Text('포스 품절 표시를 지우지 못했어요: $e')),
+                                              );
+                                            }
+                                          }),
+                                          child: const Text('포스 품절 지우기'),
+                                        ),
+                                      ),
                                     Switch(
                                       value: !(menu['isSoldOut'] ?? false),
                                       // 매장별 경로(stores/{매장}/menus)에 저장 — 예전 맨 위 menus는 규칙상 막혀 있음(70차)
@@ -1552,13 +1582,15 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                                           manualSoldOut
                                               ? '품절'
                                               : posSoldOut
-                                                  ? '포스 품절'
+                                                  ? (posStale ? '포스 품절(남은 표시)' : '포스 품절')
                                                   : autoNow != null
                                                       ? '자동 품절'
                                                       : '판매중',
                                           style: TextStyle(
-                                            color: manualSoldOut || posSoldOut
+                                            color: manualSoldOut || (posSoldOut && !posStale)
                                                 ? Colors.red
+                                                : posSoldOut
+                                                    ? Colors.orange.shade800
                                                 : autoNow != null
                                                     ? Colors.orange.shade800
                                                     : Colors.black87,

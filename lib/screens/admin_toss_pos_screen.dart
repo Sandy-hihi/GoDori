@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:cloud_firestore/cloud_firestore.dart' show DocumentSnapshot, QuerySnapshot;
 import 'package:flutter/gestures.dart' show PointerDeviceKind, PointerScrollEvent;
 import 'package:flutter/material.dart';
 
+import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/toss_pos_service.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
@@ -192,13 +194,19 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
       _catalogError = null;
     });
     try {
-      final status = await TossPosService.status();
-      final snap = await StoreScope.col('menus').get();
+      // 360차: 서로 상관없는 읽기 3개를 동시에 (예전엔 하나씩 기다려 토스 POS 탭이 늦게 떴음). Future.wait는 실패하면 원래 오류를 그대로 던져서 아래 catch가 같음
+      final loaded = await Future.wait<Object?>([
+        TossPosService.status(),
+        StoreScope.col('menus').get(),
+        StoreScope.col('settings').doc('categories').get().then<Object?>((d) => d, onError: (_) => null),
+      ]);
+      final status = loaded[0] as Map<String, dynamic>;
+      final snap = loaded[1] as QuerySnapshot<Map<String, dynamic>>;
       var order = const <String>[];
-      try {
-        final cat = await StoreScope.col('settings').doc('categories').get();
-        order = [for (final c in (cat.data()?['list'] as List? ?? const [])) '$c'];
-      } catch (_) {}
+      final catDoc = loaded[2];
+      if (catDoc is DocumentSnapshot<Map<String, dynamic>>) {
+        order = [for (final c in (catDoc.data()?['list'] as List? ?? const [])) '$c'];
+      }
       final menus = [
         for (final d in snap.docs)
           _Menu(
@@ -1900,13 +1908,16 @@ class _TossHealthCardState extends State<TossHealthCard> {
   @override
   void didUpdateWidget(covariant TossHealthCard old) {
     super.didUpdateWidget(old);
-    if (old.refresh != widget.refresh) _load();
+    if (old.refresh != widget.refresh) _load(fresh: true); // 360차: 연결을 저장한 뒤엔 서버 기억 말고 새로
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool fresh = false}) async {
+    // 358차: 토스 POS 연동을 켠 매장만 서버에 물어봄 — 꺼진 매장은 매장 설정을 열 때마다 헛호출(서버가 409로 거절)이 나갔음
+    final f = StoreFeaturesService.last ?? await StoreFeaturesService.load();
+    if (!f.tossPos) return;
     if (mounted) setState(() => _checking = true);
     try {
-      final r = await TossPosService.health();
+      final r = await TossPosService.health(fresh: fresh);
       if (!mounted) return;
       final p = (r['pruned'] as Map?) ?? const {};
       setState(() {
@@ -1942,7 +1953,7 @@ class _TossHealthCardState extends State<TossHealthCard> {
             child: Text(_problems.isEmpty ? '토스 연동 정리' : '토스 연동 점검 필요 (${_problems.length})',
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           ),
-          TextButton(onPressed: _checking ? null : _load, child: Text(_checking ? '점검 중…' : '다시 점검')),
+          TextButton(onPressed: _checking ? null : () => _load(fresh: true), child: Text(_checking ? '점검 중…' : '다시 점검')),
           if (widget.onOpen != null && _problems.isNotEmpty) TextButton(onPressed: widget.onOpen, child: const Text('토스 POS 연동 열기')),
         ]),
         if (_pruned > 0) ...[

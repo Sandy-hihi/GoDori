@@ -946,10 +946,18 @@ class _TossStuckBannerState extends State<TossStuckBanner> {
   Timer? _tick;
   final Set<String> _alerted = {};
   final _player = AudioPlayer();
+  // 358차: 토스 POS 연동을 켠 매장만 — 꺼진 매장은 주문 목록을 구독하지 않음(_stream은 late라 처음 쓸 때 만들어짐), 연동을 끈 뒤 남은 '포스 대기·실패' 주문 알림도 안 띄움
+  bool? _tossOn;
 
   @override
   void initState() {
     super.initState();
+    _tossOn = StoreFeaturesService.last?.tossPos;
+    if (_tossOn == null) {
+      StoreFeaturesService.load().then((f) {
+        if (mounted) setState(() => _tossOn = f.tossPos);
+      });
+    }
     quietFocus(_player); // 279차
     AlertSounds.instance.attach(); // 312차
     _tick = Timer.periodic(const Duration(seconds: 20), (_) {
@@ -969,6 +977,7 @@ class _TossStuckBannerState extends State<TossStuckBanner> {
 
   @override
   Widget build(BuildContext context) {
+    if (_tossOn != true) return const SizedBox.shrink();
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
       stream: _stream,
       builder: (context, snap) {
