@@ -237,4 +237,78 @@ class TossPosService {
     final r = await _call('POST', '/api/toss/menu-map', body: {'map': map});
     return {for (final e in ((r['menuMap'] as Map?) ?? const {}).entries) '${e.key}': '${e.value}'};
   }
+
+  /// 356차: 관리자 웹 '주문 기록' [포스 계산서도 보기] — 그 기간 포스 주문(완료·취소)을 토스에서 읽음 (서버가 30초 기억)
+  ///   기간은 '결제가 마지막으로 바뀐 시각' 기준 (토스 문서)
+  static Future<TossPosOrders> posOrders(DateTime fromUtc, DateTime toUtc) async {
+    final q = 'from=${Uri.encodeQueryComponent(fromUtc.toUtc().toIso8601String())}'
+        '&to=${Uri.encodeQueryComponent(toUtc.toUtc().toIso8601String())}';
+    final r = await _call('GET', '/api/toss/pos-orders?$q');
+    return TossPosOrders.fromJson(r);
+  }
+}
+
+/// 356차: 포스 계산서 (토스 주문 한 건 — 직원이 포스에서 넣은 줄 + 패드 주문 줄이 섞일 수 있음)
+class TossPosOrders {
+  final String mode; // 'live' | 'fake'
+  final bool more; // 너무 많아 다 못 읽음
+  final List<TossPosOrder> orders;
+  const TossPosOrders(this.mode, this.more, this.orders);
+
+  factory TossPosOrders.fromJson(Map<String, dynamic> j) => TossPosOrders(
+        '${j['mode'] ?? ''}',
+        j['more'] == true,
+        [for (final o in (j['orders'] as List? ?? const [])) if (o is Map) TossPosOrder.fromJson(Map<String, dynamic>.from(o))],
+      );
+}
+
+class TossPosOrder {
+  final String id;
+  final String state; // COMPLETED | CANCELLED | …
+  final String number; // 포스 주문 번호 (없을 수 있음)
+  final bool godori; // 고도리가 만든 주문(패드 주문으로 시작한 계산서)
+  final DateTime? at; // 결제 완료(취소) 시각
+  final int total;
+  final int discount;
+  final List<TossPosLine> lines;
+  const TossPosOrder({
+    required this.id,
+    required this.state,
+    required this.number,
+    required this.godori,
+    required this.at,
+    required this.total,
+    required this.discount,
+    required this.lines,
+  });
+
+  bool get cancelled => state == 'CANCELLED';
+
+  static int _int(Object? v) => v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? 0;
+
+  factory TossPosOrder.fromJson(Map<String, dynamic> j) => TossPosOrder(
+        id: '${j['id'] ?? ''}',
+        state: '${j['state'] ?? ''}',
+        number: '${j['number'] ?? ''}',
+        godori: j['godori'] == true,
+        at: DateTime.tryParse('${j['at'] ?? ''}'),
+        total: _int(j['total']),
+        discount: _int(j['discount']),
+        lines: [for (final l in (j['lines'] as List? ?? const [])) if (l is Map) TossPosLine.fromJson(Map<String, dynamic>.from(l))],
+      );
+}
+
+class TossPosLine {
+  final String name;
+  final int qty;
+  final List<String> options;
+  final int amount; // 할인 전 (단가 + 옵션) × 수량
+  const TossPosLine(this.name, this.qty, this.options, this.amount);
+
+  factory TossPosLine.fromJson(Map<String, dynamic> j) => TossPosLine(
+        '${j['name'] ?? ''}',
+        TossPosOrder._int(j['qty']),
+        [for (final o in (j['options'] as List? ?? const [])) '$o'],
+        TossPosOrder._int(j['amount']),
+      );
 }

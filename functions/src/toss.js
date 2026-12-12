@@ -94,6 +94,22 @@ function createTossClient({ accessKey, secretKey, fetchImpl = fetch, baseUrl = T
     // 95차: 주문 키로 토스 주문 한 건 조회 (운영자 '포스 주문 확인' — 포스 화면에 안 보일 때 토스에 있는지 확인)
     getOrderByKey: (merchantId, orderKey) =>
       request('GET', `${m(merchantId)}/order/orders/by-order-key/${encodeURIComponent(String(orderKey))}`),
+    // 356차: 주문 목록 (커서 방식 — 문서 권장). from·to는 '결제가 마지막으로 바뀐 시각' 기준(ISO), 상태는 토스 기본값(COMPLETED·CANCELLED)
+    //   응답 { items: Order[], cursor: String? } — 커서가 없으면 끝. maxPages(×100건)까지만 읽고 more로 알려 줌
+    async listOrders(merchantId, { from, to, maxPages = 10 } = {}) {
+      const orders = [];
+      let cursor = null;
+      for (let p = 0; p < maxPages; p++) {
+        const got = await request('GET', `${m(merchantId)}/order/orders/by-cursor`, {
+          query: { from, to, size: 100, sortOrder: 'DESC', ...(cursor ? { cursor } : {}) },
+        });
+        const list = Array.isArray(got) ? got : (got && (got.items || got.content)) || [];
+        orders.push(...list);
+        cursor = got && !Array.isArray(got) && got.cursor ? String(got.cursor) : null;
+        if (!cursor || !list.length) return { orders, more: false };
+      }
+      return { orders, more: true };
+    },
   };
 }
 
@@ -148,6 +164,10 @@ function createFakeToss({ sandbox, now = () => Date.now() }) {
       return (await sandbox.merchant(merchantId)) || { id: merchantId, name: '가짜 포스' };
     },
     listCatalogItems: (merchantId) => sandbox.catalog(merchantId),
+    // 356차: 가짜 포스엔 직원이 포스에서 넣은 주문이 없음 → 빈 목록
+    async listOrders() {
+      return { orders: [], more: false };
+    },
     async createOrder(merchantId, body, { printOrderSheet = false } = {}) {
       const order = body && body.order;
       if (!order || !order.orderKey) throw fail('INVALID_REQUEST', 'orderKey가 없어요.');

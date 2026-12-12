@@ -81,6 +81,52 @@ const sha = (s) => crypto.createHash('sha256').update(String(s)).digest('hex');
 
 const FAKE_PREFIX = 'fake-';
 const CATALOG_CACHE_MS = 60 * 1000;
+
+// 356차: 관리자 웹 '주문 기록' — 포스 계산서(토스 Open API 주문 목록)를 화면용으로 줄임
+//   토스 주문 모델: lineItems[{ item{title}, itemPrice{priceValue}, optionChoices[{title, priceValue, quantity}], quantity }],
+//   chargePrice{ listPrice, discountAmount, totalAmount }, orderState, orderKey, orderNumber, source, createdAt·completedAt·cancelledAt·updatedAt
+//   ★테이블(방) 정보는 토스 주문 모델에 없음. 고도리가 만든 주문(orderKey 'godori-')에도 직원이 포스에서 덧붙인 줄이 섞일 수 있어
+//     숨기지 않고 표시만(godori). 패드 주문 문서의 tossPos.posOrderId와 같은 계산서인지는 화면에서 맞춰 봄
+const POS_ORDERS_CACHE_MS = 30 * 1000;
+const POS_ORDERS_MAX_RANGE_MS = 2 * 24 * 60 * 60 * 1000;
+const posNum = (v) => {
+  if (v && typeof v === 'object' && 'value' in v) return posNum(v.value);
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+function posOrderView(o) {
+  const lines = (Array.isArray(o && o.lineItems) ? o.lineItems : []).slice(0, 100).map((li) => {
+    const qty = posNum(li.quantity) || 1;
+    const choices = Array.isArray(li.optionChoices) ? li.optionChoices : [];
+    const unit = posNum(li.itemPrice && li.itemPrice.priceValue)
+      + choices.reduce((n, c) => n + posNum(c.priceValue) * (posNum(c.quantity) || 1), 0);
+    return {
+      name: String((li.item && li.item.title) || '이름 없음').slice(0, 80),
+      qty,
+      options: choices.map((c) => {
+        const t = String(c.title || '').slice(0, 40);
+        const q = posNum(c.quantity) || 1;
+        return q > 1 ? `${t}×${q}` : t;
+      }).filter(Boolean),
+      amount: unit * qty,
+    };
+  });
+  const cp = (o && o.chargePrice) || {};
+  const state = String((o && o.orderState) || '');
+  const at = (o && (state === 'CANCELLED' ? o.cancelledAt : o.completedAt)) || (o && (o.updatedAt || o.createdAt)) || null;
+  return {
+    id: String((o && o.id) || ''),
+    state,
+    number: o && o.orderNumber != null ? String(o.orderNumber).slice(0, 40) : '',
+    source: String((o && o.source) || ''),
+    godori: String((o && o.orderKey) || '').startsWith('godori-'),
+    at: at ? String(at) : null,
+    createdAt: o && o.createdAt ? String(o.createdAt) : null,
+    total: posNum(cp.totalAmount),
+    discount: posNum(cp.discountAmount),
+    lines,
+  };
+}
 const ORDER_EVENTS = {
   'order.order.accepted.v1': 'ACCEPTED',
   'order.order.declined.v1': 'DECLINED',
@@ -124,6 +170,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
 
   // 포스 상품 목록 — 같은 가맹점이면 1분 기억 (주문마다 토스를 부르지 않게). 가짜는 메뉴가 바로 반영되게 기억 안 함
   const catalogCache = new Map();
+  const posOrdersCache = new Map(); // 356차: 주문 기록 포스 계산서 (30초)
   async function catalogOf(cfg, { fresh = false } = {}) {
     const key = `${cfg.mode}:${cfg.merchantId}`;
     const hit = catalogCache.get(key);
@@ -1121,6 +1168,37 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       if (!on) await clearPosSoldOut(user.store, (await data.getConfig(user.store)) || {});
       return { ok: true, soldOutSync: on };
     }
+    // 356차: 관리자 웹 '주문 기록' [포스 계산서도 보기] — 버튼을 눌렀을 때만 토스 Open API에서 그 기간 포스 주문(완료·취소)을 읽음.
+    //   Firestore 읽기·쓰기 없음. 같은 매장·같은 기간은 30초 기억(새로 보기 연타 대비). 기간은 최대 2일, 최대 1,000건
+    if (path === '/api/toss/pos-orders' && req.method === 'GET') {
+      const q = req.query || {};
+      const from = Date.parse(String(q.from || ''));
+      const to = Date.parse(String(q.to || ''));
+      if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from || to - from > POS_ORDERS_MAX_RANGE_MS) {
+        throw httpError(400, 'INVALID_RANGE', '조회 기간이 올바르지 않아요. (최대 2일)');
+      }
+      const cfg = await linkedConfig(user.store);
+      const key = `${user.store}|${cfg.mode}:${cfg.merchantId}|${from}|${to}`;
+      const hit = posOrdersCache.get(key);
+      if (hit && now() - hit.at < POS_ORDERS_CACHE_MS) return hit.result;
+      let got;
+      try {
+        // 오늘을 보면 to가 내일 0시(미래) — 토스에 미래 시각을 넘기지 않게 지금으로 자름
+        const toQ = Math.max(from + 1000, Math.min(to, now()));
+        got = await clientFor(cfg).listOrders(cfg.merchantId, { from: new Date(from).toISOString(), to: new Date(toQ).toISOString() });
+      } catch (e) {
+        throw tossFail(e);
+      }
+      const result = {
+        ok: true,
+        mode: cfg.mode,
+        more: got.more === true,
+        orders: (got.orders || []).map(posOrderView).filter((o) => o.id),
+      };
+      if (posOrdersCache.size > 200) posOrdersCache.clear();
+      posOrdersCache.set(key, { at: now(), result });
+      return result;
+    }
     // 287차: 연결 점검 — 고도리 메뉴가 지워져 쓸모없어진 연결은 자동으로 지우고, 포스에서 사라진 상품·옵션은 목록으로 알려 줌
     if (path === '/api/toss/health' && req.method === 'GET') {
       const cfg = await linkedConfig(user.store);
@@ -1408,4 +1486,4 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
   return { route, opsRoute, sendOrder, clearCatalogCache: () => catalogCache.clear() };
 }
 
-module.exports = { createTossRoutes, FAKE_PREFIX };
+module.exports = { createTossRoutes, FAKE_PREFIX, posOrderView };

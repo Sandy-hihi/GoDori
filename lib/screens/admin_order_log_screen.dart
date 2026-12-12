@@ -7,6 +7,8 @@ import 'package:boardpad/services/room_settings_service.dart';
 import 'package:boardpad/models/order_flow.dart';
 import 'package:boardpad/models/staff_call_reason.dart';
 import 'package:boardpad/services/store_scope.dart';
+import 'package:boardpad/services/store_features.dart';
+import 'package:boardpad/services/toss_pos_service.dart';
 import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
@@ -16,6 +18,10 @@ import 'package:boardpad/widgets/admin_sidebar.dart';
 ///  - 읽기: 화면을 열 때·[새로 보기]·날짜를 바꿀 때 한 번씩 (실시간 구독 안 함 — 주문 수만큼 읽기)
 ///  - 275차: 관리자 패드에서 '삭제'한 주문도 기록에 남음('패드에서 지움' 표시) — 패드는 목록에서만 숨김(padHiddenAt).
 ///    주문 문서를 진짜 지우는 곳은 여기 [기록에서 지우기]뿐 (완료된 주문만, firestore.rules)
+///  - 356차: 토스 POS 연동 매장은 [포스 계산서도 보기] — 켜면 그날 포스 계산서(직원이 포스에서 넣은 메뉴 포함, 완료·취소)를
+///    서버가 토스 Open API에서 읽어 와 같이 보여 줌. Firestore는 서버가 연결 설정만 읽음(누를 때 약 2건), 토스 호출은 서버가 30초 기억. 켠 상태는 화면에만(저장 안 함)
+const Color _kPosBlue = Color(0xFF2B6CB0); // 356차: 포스 계산서 색
+
 class AdminOrderLogScreen extends StatefulWidget {
   const AdminOrderLogScreen({super.key});
 
@@ -27,7 +33,8 @@ class _LogEntry {
   final DateTime at;
   final bool isCall;
   final Map<String, dynamic> data;
-  _LogEntry(this.at, this.isCall, this.data);
+  final TossPosOrder? pos; // 356차: 포스 계산서 줄
+  _LogEntry(this.at, this.isCall, this.data, {this.pos});
 }
 
 class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
@@ -36,6 +43,15 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
   String? _error;
   List<_LogEntry> _entries = [];
   bool _showCalls = true;
+  // 356차: 포스 계산서 (토스 연동 매장만)
+  bool _showPos = false;
+  bool _posLoading = false;
+  String? _posError;
+  bool _posMore = false;
+  List<TossPosOrder> _pos = const [];
+  DateTime? _posDay; // 지금 _pos가 어느 날 것인지 (날짜를 넘긴 직후 '0건'이 잠깐 보이지 않게)
+  int _posSeq = 0; // 마지막 요청만 반영 (날짜를 빨리 넘겨도 로딩 표시가 멈추지 않게)
+  bool get _tossOn => StoreFeaturesService.last?.tossPos == true;
 
   static DateTime _koreaToday() {
     final k = DateTime.now().toUtc().add(const Duration(hours: 9));
@@ -60,6 +76,12 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
     super.initState();
     RoomNamesService.ensure(); // 224차: 방 이름 (읽히면 다시 그림)
     RoomNamesService.notifier.addListener(_onRoomNames);
+    // 356차: 바로 이 화면을 새로고침하면 매장 기능(토스 연동 여부)이 아직 없을 수 있음 → 읽히면 칩 보이게 다시 그림
+    if (StoreFeaturesService.last == null) {
+      StoreFeaturesService.watch().first.then((_) {
+        if (mounted) setState(() {});
+      }).catchError((_) {});
+    }
     _load();
   }
 
@@ -94,13 +116,60 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
         _entries = list;
         _loading = false;
       });
+      if (_showPos) _loadPos(); // 356차: 켜 둔 상태면 같은 날짜로 다시
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
         _error = '기록을 불러오지 못했어요: $e';
       });
+      if (_showPos) _loadPos(); // 356차: 패드 기록이 실패해도 포스 계산서는 따로
     }
+  }
+
+  /// 356차: 그날(한국 시간 0시~24시) 포스 계산서를 토스에서 — 날짜를 빨리 넘기면 늦게 온 답은 버림
+  Future<void> _loadPos() async {
+    final day = _day;
+    final seq = ++_posSeq;
+    setState(() {
+      _posLoading = true;
+      _posError = null;
+    });
+    try {
+      final r = await TossPosService.posOrders(_startUtc(day), _startUtc(day).add(const Duration(days: 1)));
+      if (!mounted || seq != _posSeq) return; // 더 나중 요청이 있음 — 그쪽이 로딩을 내림
+      setState(() {
+        _pos = r.orders;
+        _posDay = day;
+        _posMore = r.more;
+        _posLoading = false;
+        _posError = r.mode == 'fake' ? '가짜 포스(개발용)로 연결돼 있어서 포스 계산서가 없어요.' : null;
+      });
+    } catch (e) {
+      if (!mounted || seq != _posSeq) return;
+      setState(() {
+        _pos = const [];
+        _posDay = day;
+        _posMore = false;
+        _posLoading = false;
+        _posError = '포스 계산서를 불러오지 못했어요: ${e is TossPosException ? e.message : e}';
+      });
+    }
+  }
+
+  void _togglePos(bool on) {
+    setState(() {
+      _showPos = on;
+      if (!on) {
+        _posSeq++; // 오던 답은 버림
+        _posLoading = false;
+        _pos = const [];
+        _posDay = null;
+        _posError = null;
+        _posMore = false;
+      }
+    });
+    if (on) _loadPos();
   }
 
   /// 275차: 주문 문서를 진짜 지움 (되돌릴 수 없음 — 물어보고)
@@ -191,7 +260,15 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
   void _moveDay(int delta) {
     final next = _day.add(Duration(days: delta));
     if (next.isAfter(_koreaToday())) return;
-    setState(() => _day = next);
+    setState(() {
+      _day = next;
+      // 356차: 다른 날 계산서가 잠깐 섞여 보이지 않게 — 오던 답은 버리고, 새 날짜는 _load 뒤 _loadPos가 다시 읽음
+      _posSeq++;
+      _posLoading = false;
+      _pos = const [];
+      _posDay = null;
+      _posError = null;
+    });
     _load();
   }
 
@@ -217,7 +294,20 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
     final orders = _entries.where((e) => !e.isCall).toList();
     final calls = _entries.where((e) => e.isCall).length;
     final total = orders.fold<int>(0, (n, e) => n + _price(e.data['price']));
-    final shown = _showCalls ? _entries : orders;
+    // 356차: 포스 계산서 — 패드 주문이 들어간 계산서(패드 주문 문서 tossPos.posOrderId)면 표시 + 테이블 이름
+    final padPos = <String, String>{};
+    for (final e in orders) {
+      final t = e.data['tossPos'];
+      if (t is Map && '${t['posOrderId'] ?? ''}'.isNotEmpty) padPos['${t['posOrderId']}'] = '${t['tableTitle'] ?? ''}';
+    }
+    final posReady = _showPos && _posDay == _day; // 지금 날짜의 계산서를 받았을 때만 숫자·안내
+    final posShown = posReady ? _pos : const <TossPosOrder>[];
+    final posPaid = posShown.where((o) => !o.cancelled).toList();
+    final posTotal = posPaid.fold<int>(0, (n, o) => n + o.total);
+    final shown = [
+      ...(_showCalls ? _entries : orders),
+      for (final o in posShown) _LogEntry(o.at ?? DateTime.fromMillisecondsSinceEpoch(0), false, {'_padTable': padPos[o.id]}, pos: o),
+    ]..sort((a, b) => b.at.compareTo(a.at));
     final isToday = _day == _koreaToday();
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6F8),
@@ -275,8 +365,37 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
                         selectedColor: kAdminAccent.withValues(alpha: 0.15),
                         checkmarkColor: kAdminAccent,
                       ),
+                      // 356차: 토스 POS 연동 매장만
+                      if (_tossOn)
+                        FilterChip(
+                          avatar: _posLoading
+                              ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                              : null,
+                          label: const Text('포스 계산서도 보기'),
+                          tooltip: '직원이 포스에서 넣은 메뉴까지, 그날 포스에서 결제·취소된 계산서를 토스에서 불러와요',
+                          selected: _showPos,
+                          onSelected: _posLoading ? null : _togglePos,
+                          selectedColor: _kPosBlue.withValues(alpha: 0.15),
+                          checkmarkColor: _kPosBlue,
+                        ),
+                      if (posReady && !_posLoading && _posError == null) ...[
+                        _stat('포스 결제', '${posPaid.length}건'),
+                        _stat('포스 합계', _won(posTotal)),
+                      ],
                     ],
                   ),
+                  if (posReady && !_posLoading)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        _posError ??
+                            (_posMore
+                                ? '포스 계산서가 너무 많아 최근 1,000건만 불러왔어요.'
+                                : '포스 계산서는 결제(취소)된 시각 기준이에요. 패드 주문이 들어간 계산서엔 패드 주문 메뉴도 같이 들어 있어서, '
+                                    '\'합계\'(패드 주문)와 \'포스 합계\'는 겹칠 수 있어요. 아직 결제 전인 계산서는 안 보여요.'),
+                        style: TextStyle(fontSize: 13, color: _posError != null ? Colors.redAccent : Colors.black54),
+                      ),
+                    ),
                   const SizedBox(height: 12),
                   Expanded(child: _body(shown)),
                 ],
@@ -306,7 +425,79 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
       padding: const EdgeInsets.only(bottom: 32),
       itemCount: shown.length,
       separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, i) => shown[i].isCall ? _callRow(shown[i]) : _orderRow(shown[i]),
+      itemBuilder: (context, i) =>
+          shown[i].pos != null ? _posRow(shown[i]) : (shown[i].isCall ? _callRow(shown[i]) : _orderRow(shown[i])),
+    );
+  }
+
+  /// 356차: 포스 계산서 한 장 (토스에서 읽어 옴 — 읽기 전용)
+  Widget _posRow(_LogEntry e) {
+    final o = e.pos!;
+    final padTable = e.data['_padTable'] as String?; // 패드 주문이 들어간 계산서면 테이블 이름(없으면 '')
+    final withPad = o.godori || padTable != null;
+    final label = (padTable ?? '').isNotEmpty ? padTable! : '포스';
+    final muted = o.cancelled ? Colors.black38 : Colors.black87;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF1F6FF),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFC9DBF7)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(width: 56, child: Text(o.at == null ? '--:--' : _hm(o.at!), style: const TextStyle(fontWeight: FontWeight.bold))),
+          SizedBox(
+            width: 88,
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  const Icon(Icons.point_of_sale_rounded, size: 16, color: _kPosBlue),
+                  const SizedBox(width: 6),
+                  Text(o.number.isEmpty ? '포스 계산서' : '포스 계산서 #${o.number}',
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _kPosBlue)),
+                  if (withPad) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10)),
+                      child: const Text('패드 주문 포함', style: TextStyle(fontSize: 12, color: Colors.black54)),
+                    ),
+                  ],
+                ]),
+                const SizedBox(height: 4),
+                for (final l in o.lines)
+                  Text(
+                    '${l.name} x ${l.qty}${l.options.isEmpty ? '' : ' (${l.options.join(', ')})'}',
+                    style: TextStyle(fontSize: 15, color: muted, decoration: o.cancelled ? TextDecoration.lineThrough : null),
+                  ),
+                if (o.lines.isEmpty) const Text('메뉴 없음', style: TextStyle(fontSize: 14, color: Colors.black45)),
+                if (o.discount > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text('할인 -${_won(o.discount)}', style: const TextStyle(fontSize: 13, color: Colors.black54)),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(_won(o.total), style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: muted)),
+              const SizedBox(height: 2),
+              Text(o.cancelled ? '포스에서 취소' : '포스 결제 완료',
+                  style: TextStyle(fontSize: 13, color: o.cancelled ? Colors.redAccent : Colors.black54)),
+            ],
+          ),
+          const SizedBox(width: 40), // 휴지통 칸과 줄 맞춤 (포스 계산서는 여기서 못 지움)
+        ],
+      ),
     );
   }
 

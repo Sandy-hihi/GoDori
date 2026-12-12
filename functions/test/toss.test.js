@@ -1593,3 +1593,101 @@ test('271차 주차: 포스 테이블이 비면(퇴실) 그 방 차 10분 뒤 �
   assert.equal(data.parked.get('platform6/c5').autoOutAtMs, undefined);
   assert.ok(data.parked.get('platform6/c1').autoOutAtMs);
 });
+
+// ── 356차: 관리자 웹 '주문 기록' 포스 계산서 (토스 Open API 주문 목록) ──
+test('356차: 토스 클라이언트 주문 목록 — 커서로 이어 읽고 from·to를 넘김', async () => {
+  const calls = [];
+  const replies = [
+    { items: [{ id: '1' }, { id: '2' }], cursor: 'c2' },
+    { items: [{ id: '3' }], cursor: null },
+  ];
+  const fetchImpl = async (url) => {
+    calls.push(url);
+    return { status: 200, ok: true, headers: { get: () => null }, text: async () => JSON.stringify({ resultType: 'SUCCESS', success: replies.shift() }) };
+  };
+  const c = createTossClient({ accessKey: 'ak', secretKey: 'sk', fetchImpl, sleep: async () => {} });
+  const r = await c.listOrders(42, { from: '2026-12-12T15:00:00.000Z', to: '2026-12-13T15:00:00.000Z' });
+  assert.deepEqual(r.orders.map((o) => o.id), ['1', '2', '3']);
+  assert.equal(r.more, false);
+  const u0 = new URL(calls[0]);
+  assert.equal(u0.pathname, '/api-public/openapi/v1/merchants/42/order/orders/by-cursor');
+  assert.equal(u0.searchParams.get('from'), '2026-12-12T15:00:00.000Z');
+  assert.equal(u0.searchParams.get('size'), '100');
+  assert.equal(u0.searchParams.get('cursor'), null);
+  assert.equal(new URL(calls[1]).searchParams.get('cursor'), 'c2');
+  // 쪽수 한도를 넘으면 more
+  const many = createTossClient({ accessKey: 'a', secretKey: 's', sleep: async () => {},
+    fetchImpl: async () => ({ status: 200, ok: true, headers: { get: () => null }, text: async () => JSON.stringify({ resultType: 'SUCCESS', success: { items: [{ id: 'x' }], cursor: 'n' } }) }) });
+  const r2 = await many.listOrders(1, { maxPages: 2 });
+  assert.equal(r2.orders.length, 2);
+  assert.equal(r2.more, true);
+});
+
+test('356차: 주문 기록 포스 계산서 — 관리자만, 기간 검사, 화면용 모양, 30초 기억', async () => {
+  const { posOrderView } = require('../src/toss-routes');
+  let listCalls = 0;
+  const live = {
+    mode: 'live',
+    listCatalogItems: async () => [],
+    listOrders: async (mid, { from, to }) => {
+      listCalls++;
+      assert.equal(mid, '738910');
+      assert.ok(from < to);
+      return {
+        more: false,
+        orders: [
+          {
+            id: '777', orderState: 'COMPLETED', orderKey: 'pos-abc', orderNumber: '12', source: 'POS',
+            createdAt: '2026-12-12T10:00:00Z', completedAt: '2026-12-12T11:30:00Z',
+            chargePrice: { listPrice: 19000, discountAmount: 1000, totalAmount: 18000 },
+            lineItems: [
+              { item: { title: '게임 이용 요금' }, itemPrice: { priceValue: 4000 }, quantity: 3, optionChoices: [] },
+              { item: { title: '아메리카노' }, itemPrice: { priceValue: 3500 }, quantity: 2,
+                optionChoices: [{ title: 'ICE', priceValue: 0, quantity: 1 }, { title: '샷 추가', priceValue: 500, quantity: 2 }] },
+            ],
+          },
+          { id: '778', orderState: 'CANCELLED', orderKey: 'godori-platform6-o9', source: 'PLUGIN_123', cancelledAt: '2026-12-12T12:00:00Z',
+            chargePrice: { totalAmount: 0 }, lineItems: [] },
+        ],
+      };
+    },
+  };
+  const m = make({ live });
+  await m.call('POST', '/api/ops/toss/link', { token: 'ops', body: { storeId: 'platform6', mode: 'live', merchantId: '738910' } });
+  const query = { from: '2026-12-11T15:00:00.000Z', to: '2026-12-12T15:00:00.000Z' };
+  assert.equal((await m.call('GET', '/api/toss/pos-orders', { token: 'pad3', query })).status, 403);
+  assert.equal((await m.call('GET', '/api/toss/pos-orders', { token: 'admin', query: { from: 'x', to: query.to } })).status, 400);
+  assert.equal((await m.call('GET', '/api/toss/pos-orders', { token: 'admin', query: { from: '2026-12-01T00:00:00Z', to: query.to } })).status, 400); // 2일 넘음
+  const r = await m.call('GET', '/api/toss/pos-orders', { token: 'admin', query });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.orders.length, 2);
+  const a = r.body.orders[0];
+  assert.equal(a.total, 18000);
+  assert.equal(a.discount, 1000);
+  assert.equal(a.godori, false);
+  assert.equal(a.at, '2026-12-12T11:30:00Z');
+  assert.deepEqual(a.lines[0], { name: '게임 이용 요금', qty: 3, options: [], amount: 12000 });
+  assert.deepEqual(a.lines[1], { name: '아메리카노', qty: 2, options: ['ICE', '샷 추가×2'], amount: 9000 }); // (3500 + 500×2) × 2
+  assert.equal(r.body.orders[1].godori, true);
+  assert.equal(r.body.orders[1].at, '2026-12-12T12:00:00Z');
+  // 30초 안 같은 기간은 토스를 다시 안 부름
+  await m.call('GET', '/api/toss/pos-orders', { token: 'admin', query });
+  assert.equal(listCalls, 1);
+  m.tick(31 * 1000);
+  await m.call('GET', '/api/toss/pos-orders', { token: 'admin', query });
+  assert.equal(listCalls, 2);
+  // 모양이 조금 달라도({value}) 죽지 않음
+  assert.equal(posOrderView({ id: 1, lineItems: [{ quantity: { value: 2 }, itemPrice: { priceValue: 100 } }] }).lines[0].amount, 200);
+});
+
+test('356차: 주문 기록 포스 계산서 — 토스 연동 안 한 매장·가짜 포스', async () => {
+  const off = make({ tossOn: false });
+  const query = { from: '2026-12-11T15:00:00.000Z', to: '2026-12-12T15:00:00.000Z' };
+  assert.equal((await off.call('GET', '/api/toss/pos-orders', { token: 'admin', query })).body.error, 'TOSS_OFF');
+  const f = make();
+  await f.call('POST', '/api/ops/toss/link', { token: 'ops', body: { storeId: 'platform6', mode: 'fake' } });
+  const r = await f.call('GET', '/api/toss/pos-orders', { token: 'admin', query });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.mode, 'fake');
+  assert.deepEqual(r.body.orders, []);
+});
