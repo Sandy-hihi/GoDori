@@ -1451,6 +1451,21 @@ test('344차: 재고 쪽(onPosLines)이 있어도 stock 답은 그대로, 포스
   assert.deepEqual(data.posOrderLines.get('platform6/Q1'), [{ n: '포스 상품 42', q: 2, o: [] }]);
 });
 
+test('353차: 포스에 0원 메뉴만 있어도(줄이 있으면) 방 계산서를 남김 — 줄도 없으면 예전처럼 빼기', async () => {
+  const { data, ev } = await pluginSetup({ orders: {} });
+  await ev({ kind: 'bills', bills: [
+    { tableId: 1, tableTitle: '기본홀01', posOrderId: 'Z1', total: 0, paid: 0, unpaid: 0, lines: 1 },
+    { tableId: 2, tableTitle: '기본홀02', posOrderId: 'Z2', total: 0, paid: 0, unpaid: 0, lines: 0 },
+  ] });
+  assert.deepEqual(data.rooms.get('platform6/1').posBill.total, 0);
+  assert.deepEqual(data.rooms.get('platform6/1').posBill.ids, ['Z1']);
+  assert.equal(data.rooms.get('platform6/1').posBill.lines, undefined); // 줄 수는 저장 안 함
+  assert.equal(data.rooms.get('platform6/2'), undefined);
+  // 0원 줄을 지워 줄이 없어지면 방 비움
+  await ev({ kind: 'bills', bills: [{ tableId: 1, tableTitle: '기본홀01', posOrderId: 'Z1', total: 0, paid: 0, unpaid: 0, lines: 0 }] });
+  assert.equal(data.rooms.get('platform6/1').posBill, null);
+});
+
 test('252차: 방 비우기는 포스 계산서 표시도 지우고, 포스에 아직 열려 있으면 다음 계산서 신호에 다시 보임', async () => {
   const { call, data, ev } = await pluginSetup({ orders: {} });
   const bill = [{ tableId: 2, tableTitle: '기본홀02', posOrderId: '20', total: 7500, paid: 0, unpaid: 7500 }];

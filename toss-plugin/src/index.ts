@@ -45,6 +45,7 @@
 //        (godori.guessed — 상태 알림은 그대로 하려고 godori.mine에는 넣되, 추정이 틀려도 직원이 받은 주문에 구성품 줄이 붙지 않게)
 //     ② 줄 알림(kind 'lines')에 세트 구성품 줄 표시(set: true) — 서버 방 현황판 메뉴 이름에서 뺌(재고는 그대로 셈)
 //     ③ 버전 메모에 줄 알림 범위(이 포스의 모든 주문 — 직원이 직접 받은 주문 포함 · 재고 차감용 · 손님 정보 없음)를 적음
+//     ④ (353차) 계산서 신호 서명에 '줄이 있는지'도 — 0원 메뉴만 넣거나 지웠을 때도 다시 보냄(서버가 0원 방도 남김)
 //   319차 0.5.0(같은 버전, 검수 전): 자리 이동도 토스가 '원래 주문 취소 + 새 주문(새 줄 ID)'으로 처리해 고도리에 '포스에서 취소'로 뜨던 것 —
 //     줄 ID로 못 찾으면 내용으로 한 번 더 찾음(다른 테이블만, 후보가 딱 하나일 때만, 아니면 예전처럼 취소):
 //       ① 빈 테이블로 자리 이동 = 취소 전후 20초 안에 새로 생긴 주문(openedAt·createdAt)의 상품·옵션·수량이 취소된 주문과 똑같음
@@ -1001,7 +1002,8 @@ async function sendBills(tables: Obj[]) {
     })
     .sort((a, b) => a.tableId - b.tableId)
     .slice(0, 100);
-  const sig = bills.map((b) => `${b.tableId}:${b.posOrderId}:${b.total}:${b.paid}:${b.unpaid}`).join("|");
+  // 353차: 줄이 있는지(0원 메뉴만 있는 주문도 손님 있음 — 서버가 방을 남김)도 바뀌면 다시 보냄
+  const sig = bills.map((b) => `${b.tableId}:${b.posOrderId}:${b.total}:${b.paid}:${b.unpaid}:${b.lines > 0 ? 1 : 0}`).join("|");
   if (sig === lastBillSig) return;
   try {
     const { code } = await post("event", { ...who(), kind: "bills", bills });

@@ -841,7 +841,8 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     for (const b of list) {
       const room = roomFromTableTitle(cleanText(b && b.tableTitle, 40));
       if (room == null) continue;
-      const cur = byRoom.get(room) || { room, total: 0, paid: 0, unpaid: 0, tables: [], posOrderIds: [] };
+      const cur = byRoom.get(room) || { room, total: 0, paid: 0, unpaid: 0, tables: [], posOrderIds: [], lines: 0 };
+      cur.lines += Math.max(0, Math.round(Number(b && b.lines) || 0)); // 353차: 0원 메뉴만 있어도 열린 주문이면 방을 남김
       const pid = cleanText(b && b.posOrderId, 40); // 344차: 포스 주문 → 방 (메뉴 이름 표시용)
       if (POS_ORDER_ID.test(pid) && !cur.posOrderIds.includes(pid)) cur.posOrderIds.push(pid);
       cur.total += Math.max(0, Math.round(Number(b.total) || 0));
@@ -850,7 +851,8 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       cur.tables.push(cleanText(b.tableTitle, 40));
       byRoom.set(room, cur);
     }
-    const next = [...byRoom.values()].filter((b) => b.total > 0 || b.unpaid > 0).sort((a, b) => a.room - b.room);
+    // 353차: 0원 메뉴만 있는 포스 주문(줄이 있음)도 손님이 있는 방 — 예전엔 합계·결제 전이 0이면 빼서 '비어 있음'이 됐음
+    const next = [...byRoom.values()].filter((b) => b.total > 0 || b.unpaid > 0 || b.lines > 0).map(({ lines, ...b }) => b).sort((a, b) => a.room - b.room);
     const prev = Array.isArray(cfg.roomBills) ? cfg.roomBills : [];
     const key = (b) => `${b.room}:${b.total}:${b.paid}:${b.unpaid}:${(b.tables || []).join(',')}:${(b.posOrderIds || []).join(',')}`;
     const changes = {};

@@ -82,15 +82,13 @@ class PadNotice {
   static String oneLine(String s) => s.replaceAll(RegExp(r'\s*\n\s*'), ' ').trim();
 
   /// 223차: 토스 포스 연동 매장 — 그 방 roomStatus 문서로 '포스에 손님이 있음'
-  ///   posBill(포스 테이블에 열린 계산서 — 카운터에서 찍은 게임비·직원이 넣은 메뉴 포함, 117차 플러그인) 금액이 있거나
+  ///   posBill(포스 테이블에 열린 계산서 — 카운터에서 찍은 게임비·직원이 넣은 메뉴 포함, 117차 플러그인 · 353차 0원 메뉴만 있어도)이 있거나
   ///   open(포스로 보냈고 아직 결제 안 된 패드 주문)이 있으면 true. 문서가 없거나 둘 다 비면 false
   static bool posBusyOf(Map<String, dynamic>? roomStatus) {
     if (roomStatus == null) return false;
     final bill = roomStatus['posBill'];
-    if (bill is Map) {
-      final total = bill['total'], unpaid = bill['unpaid'];
-      if ((total is num && total > 0) || (unpaid is num && unpaid > 0)) return true;
-    }
+    // 353차: 서버는 포스 테이블에 열린 주문이 있을 때만 posBill을 씀(0원 메뉴만 있어도) → 있으면 손님 있음
+    if (bill is Map) return true;
     final open = roomStatus['open'];
     return open is List && open.isNotEmpty;
   }

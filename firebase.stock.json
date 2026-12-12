@@ -30,6 +30,15 @@
             "value": "no-cache"
           }
         ]
+      },
+      {
+        "source": "assets/assets/fonts/**",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "public, max-age=604800"
+          }
+        ]
       }
     ]
   }

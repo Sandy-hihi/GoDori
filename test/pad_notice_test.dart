@@ -64,7 +64,7 @@ void main() {
     expect(PadNotice.posBusyOf(null), isFalse);
     expect(PadNotice.posBusyOf({}), isFalse);
     expect(PadNotice.posBusyOf({'posBill': {'total': 12000, 'paid': 0, 'unpaid': 12000}}), isTrue);
-    expect(PadNotice.posBusyOf({'posBill': {'total': 0, 'unpaid': 0}}), isFalse);
+    expect(PadNotice.posBusyOf({'posBill': {'total': 0, 'unpaid': 0}}), isTrue); // 353차: 0원 메뉴만 있어도 포스에 열린 주문이 있으면 손님 있음
     expect(PadNotice.posBusyOf({'posBill': null, 'open': ['a']}), isTrue);
     expect(PadNotice.posBusyOf({'open': [], 'cycle': [{}]}), isFalse);
   });
