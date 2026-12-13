@@ -7,6 +7,7 @@ import 'package:boardpad/services/translation_overrides.dart';
 import 'package:boardpad/widgets/admin_busy_dialog.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
+import 'package:boardpad/widgets/unsaved_guard.dart';
 
 /// 관리자 웹: 번역 관리 (120차) — 자동 번역(83차)이 틀린 말을 사장님이 직접 고침
 ///
@@ -218,7 +219,7 @@ class _AdminTranslationScreenState extends State<AdminTranslationScreen> {
       backgroundColor: const Color(0xFFF4F6F8),
       body: Row(
         children: [
-          AdminSidebar(currentScreen: 'translate', onNavigate: (s) => AdminSidebar.go(context, s)),
+          AdminSidebar(currentScreen: 'translate', onNavigate: (s) => AdminSidebar.go(context, s), beforeLeave: () => UnsavedGuard.instance.confirmLeave(context)), // 372차
           Expanded(
             child: Padding(
               padding: adminPagePadding(context, bottom: false),
@@ -456,10 +457,12 @@ class _TrRowCardState extends State<_TrRowCard> {
     for (final c in _c.values) {
       c.addListener(() => setState(() {}));
     }
+    UnsavedGuard.instance.register(this, label: '번역 문구', isDirty: () => _dirty, save: _save); // 372차: 저장 안 하고 다른 탭으로 가면 물어봄
   }
 
   @override
   void dispose() {
+    UnsavedGuard.instance.unregister(this);
     for (final c in _c.values) {
       c.dispose();
     }

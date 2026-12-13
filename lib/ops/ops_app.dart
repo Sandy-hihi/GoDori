@@ -29,6 +29,7 @@ class OpsApp extends StatelessWidget {
       title: '고도리 운영자',
       theme: ThemeData(
         fontFamily: 'Pretendard',
+        fontFamilyFallback: const ['NotoSansSC', 'NotoSansJP'], // 371차: 한자·가나는 앱에 넣은 Noto 글꼴로(없으면 웹이 구글에서 늦게 받아 와 처음에 □로 깨짐)
         colorScheme: ColorScheme.fromSeed(seedColor: kAdminAccent),
         scaffoldBackgroundColor: kAdminPageBg,
       ),
@@ -68,6 +69,8 @@ class OpsPricing {
   static const hostingFreeGbPerMonth = 10.0, hostingEgressPerGb = 0.15;
   // Secret Manager: 비밀값 6개까지 무료, 넘는 개당 월 $0.06 — 지금 9개로 보고 월 $0.18 (메뉴얼 모음\서버 비용 총정리.md 1절)
   static const secretFixedPerMonth = 0.18;
+  /// 370차: Claude API 월 무료 크레딧(사용자가 정한 값, Max 플랜 월 API 크레딧 기준) — '이 기간 예상 합계(Claude 무료 적용)'에서 기간(일수/30)만큼 뺌
+  static const claudeFreePerMonth = 100.0;
 }
 
 String _n(num v) {
@@ -1088,6 +1091,10 @@ class _UsageTabState extends State<_UsageTab> {
     final ai = _aiCost(_sumTotals(stores, 'aiCalls'));
     final secret = OpsPricing.secretFixedPerMonth * _days / 30;
     final sum = fs + run + st + host + r2Period + ai + secret;
+    // 370차: Claude API 월 $100까지 무료로 본 합계 (기간이 30일이 아니면 일수/30으로 환산)
+    final claudeFree = OpsPricing.claudeFreePerMonth * _days / 30;
+    final aiFreed = ai < claudeFree ? ai : claudeFree;
+    final sumFree = sum - aiFreed;
     Color level(double v) => v >= 5 ? _red : (v >= 1 ? _orange : _green);
     return [
       OpsCardGrid(minWidth: 210, children: [
@@ -1099,6 +1106,8 @@ class _UsageTabState extends State<_UsageTab> {
         _tile('Claude API (게임 설명)', _usd(ai), color: level(ai), note: '추정 — 서버가 토큰 수를 안 세요'),
         _tile('Secret Manager', _usd(secret), note: '고정 (비밀값 6개 넘는 분)'),
         _tile('이 기간 예상 합계', _usd(sum), color: level(sum), note: '청구서와 다를 수 있음'),
+        _tile('합계 (Claude 월 \$${OpsPricing.claudeFreePerMonth.toStringAsFixed(0)} 무료 적용)', _usd(sumFree),
+            color: level(sumFree), note: 'Claude API ${_usd(ai)} 중 ${_usd(aiFreed)}를 무료로 뺌 (기간 ${_days}일 → 한도 ${_usd(claudeFree)})'),
       ]),
     ];
   }

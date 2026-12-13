@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:boardpad/widgets/unsaved_guard.dart';
 import 'package:flutter/services.dart';
 
 import 'package:boardpad/services/room_settings_service.dart';
@@ -40,6 +41,7 @@ class _RoomNamesCardState extends State<RoomNamesCard> {
   @override
   void initState() {
     super.initState();
+    UnsavedGuard.instance.register(this, label: '방 이름', isDirty: () => _dirty, save: _save); // 372차
     _countSub = RoomSettingsService.watchCount().listen((n) {
       if (mounted) {
         setState(() {
@@ -66,6 +68,7 @@ class _RoomNamesCardState extends State<RoomNamesCard> {
 
   @override
   void dispose() {
+    UnsavedGuard.instance.unregister(this);
     _countSub?.cancel();
     for (final c in [..._name.values, ..._en.values]) {
       c.dispose();

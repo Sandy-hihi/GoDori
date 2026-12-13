@@ -67,6 +67,9 @@ function pickGame(id, g, difficultyKey, sharedVideoIds = null) {
     const v = str(g[f]);
     if (v) out[f] = v;
   }
+  // 369차: 게임 위치(사장님이 쓴 글자 그대로, 번역 안 함 — TR_FIELDS에 넣지 않음). 비면 칸 자체를 안 만듦(예전 스냅샷과 똑같이)
+  const loc = str(g.location).slice(0, 60);
+  if (loc) out.location = loc;
   if (g.isRecommended === true) out.recommended = true;
   if (g.staffPick === true) {
     out.staffPick = true;

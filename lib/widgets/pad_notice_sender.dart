@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:boardpad/widgets/unsaved_guard.dart';
 import 'package:flutter/services.dart';
 
 import 'package:boardpad/l10n/guest_language.dart';
@@ -90,6 +91,8 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
   @override
   void initState() {
     super.initState();
+    // 372차: 쓰거나 고친 공지를 아직 안 보냈으면 관리자 웹에서 다른 탭으로 가기 전에 물어봄 (보내는 칸이라 '저장하고 나가기'는 없음)
+    UnsavedGuard.instance.register(this, label: '작성 중인 공지', isDirty: () => _preset < 0 ? _draft.text.trim().isNotEmpty : _edited);
     _draft.text = defaultPadNoticePresets.first.textWith(_minutes);
     _draftFocus.addListener(() {
       if (!_draftFocus.hasFocus && _editing && mounted) setState(() => _editing = false);
@@ -118,6 +121,7 @@ class _PadNoticePanelState extends State<PadNoticePanel> {
 
   @override
   void dispose() {
+    UnsavedGuard.instance.unregister(this);
     _featSub?.cancel();
     _posSub?.cancel();
     _draft.dispose();

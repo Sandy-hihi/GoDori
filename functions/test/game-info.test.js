@@ -252,3 +252,88 @@ test('크레딧 문제면 나머지는 AI 안 부름', async () => {
   assert.ok(out.results.every((x) => x.summary === 'failed' && x.aiBlocked === true && /크레딧/.test(x.reason)));
   assert.ok(out.results.every((x) => x.name === 'filled')); // 영어 이름은 계속
 });
+
+// 370차: AI 실패도 infoMiss(kind 'ai')로 남겨 skipMissed면 건너뜀 — 크레딧 문제는 안 남김
+test('AI 실패는 kind ai로 기록하고 skipMissed면 건너뜀, 크레딧 문제는 기록 안 함', async () => {
+  const data = createMemoryGameInfoData({ s: { a: { title: '가', geekId: '1' }, b: { title: '나', geekId: '2' } } });
+  const bgg = fakeBgg({ 1: { bggName: 'A', description: 'desc' }, 2: { bggName: 'B', description: 'desc' } });
+  let calls = 0;
+  const llm = async () => { calls++; return '이상한 답'; };
+  const r = createGameInfoRoutes({ data, bgg, llm, translator: fakeTranslator(), httpError });
+  const out = await r.fill('s', { gameIds: ['a'], skipMissed: true });
+  assert.equal(out.results[0].summary, 'failed');
+  assert.equal(data.games.s.a.infoMiss.kind, 'ai');
+  assert.equal(data.games.s.a.bggName, 'A');
+  const n = calls;
+  const out2 = await r.fill('s', { gameIds: ['a'], skipMissed: true });
+  assert.equal(out2.results[0].summary, 'missed');
+  assert.equal(calls, n);
+  // 다시 시도(skipMissed 없음)는 AI를 다시 부름
+  await r.fill('s', { gameIds: ['a'] });
+  assert.ok(calls > n);
+  // 크레딧 문제는 기록하지 않음
+  const llm2 = async () => { throw Object.assign(new Error('Your credit balance is too low'), { status: 400 }); };
+  const r2 = createGameInfoRoutes({ data, bgg, llm: llm2, translator: fakeTranslator(), httpError });
+  await r2.fill('s', { gameIds: ['b'] });
+  assert.equal(data.games.s.b.infoMiss, undefined);
+});
+
+// 370차: 게임 골라 다시 쓰기 — includeManual이면 사장님이 쓴 설명도, renewName이면 영어 이름도 다시
+test('includeManual·renewName: 골라서 다시 쓰기', async () => {
+  const data = createMemoryGameInfoData({ s: {
+    a: { title: '아줄', geekId: '230802', bggName: 'Old', description: '내가 쓴 설명', descriptionSource: 'manual' },
+    b: { title: '이름없음', bggName: 'Keep', description: 'x', descriptionSource: 'ai' },
+  } });
+  const bgg = fakeBgg({ 230802: { bggName: 'Azul', description: 'Introduced by the Moors...' } }, { '이름없음': [] });
+  const r = createGameInfoRoutes({ data, bgg, llm: async () => AI(), translator: fakeTranslator(), httpError });
+  // force만: 사장님이 쓴 설명은 그대로
+  const o1 = await r.fill('s', { gameIds: ['a'], force: true });
+  assert.equal(o1.results[0].summary, 'had');
+  assert.equal(data.games.s.a.bggName, 'Old');
+  // includeManual + renewName: 덮어씀
+  const o2 = await r.fill('s', { gameIds: ['a'], force: true, includeManual: true, renewName: true });
+  assert.deepEqual([o2.results[0].name, o2.results[0].summary], ['filled', 'filled']);
+  assert.equal(data.games.s.a.bggName, 'Azul');
+  assert.equal(data.games.s.a.descriptionSource, 'ai');
+  // renewName인데 BGG에서 못 찾으면 있던 이름 그대로, 못 찾음 기록도 안 남김
+  const o3 = await r.fill('s', { gameIds: ['b'], renewName: true, summaries: false });
+  assert.equal(o3.results[0].name, 'had');
+  assert.equal(data.games.s.b.bggName, 'Keep');
+  assert.equal(data.games.s.b.infoMiss, undefined);
+});
+
+// 370차: 붙여넣은 자료로 쓰기 — BGG 안 부름, 자료만 AI에 보냄, 영어 이름은 비었을 때만 AI가 채우고 표시
+test('sources: 자료로 설명 쓰기(BGG 안 부름), AI 영어 이름 표시, 자료 부족은 실패', async () => {
+  const data = createMemoryGameInfoData({ s: {
+    a: { title: '탐삭탐정단' },
+    b: { title: '머더 미스터리', bggName: 'Real Name' },
+    c: { title: '자료없음' },
+  } });
+  const bgg = fakeBgg({});
+  const seen = [];
+  const llm = async ({ system, user }) => {
+    seen.push({ system, user });
+    if (/EMPTY/.test(user)) return JSON.stringify({ error: '자료 부족' });
+    return AI({ nameEn: 'Tamsak Detective Agency' });
+  };
+  const r = createGameInfoRoutes({ data, bgg, llm, translator: fakeTranslator(), httpError });
+  const out = await r.fill('s', { gameIds: ['a', 'b', 'c'], force: true, sources: { a: '상자 뒷면: 탐정단이 되어 사건을 풀어요', b: '자료 글', c: 'EMPTY' } });
+  assert.equal(bgg.calls.search.length, 0);
+  assert.equal(bgg.calls.details.length, 0);
+  assert.ok(seen.every((x) => /자료에 있는 내용만/.test(x.system)));
+  assert.ok(/상자 뒷면/.test(seen[0].user));
+  assert.deepEqual([out.results[0].name, out.results[0].summary], ['aiNamed', 'filled']);
+  assert.equal(data.games.s.a.bggName, 'Tamsak Detective Agency');
+  assert.equal(data.games.s.a.bggNameAi, true);
+  assert.equal(data.games.s.a.descriptionSource, 'material');
+  // 영어 이름이 이미 있으면 덮지 않음
+  assert.equal(data.games.s.b.bggName, 'Real Name');
+  assert.equal(data.games.s.b.bggNameAi, undefined);
+  assert.equal(out.results[1].summary, 'filled');
+  // 자료 부족
+  assert.equal(out.results[2].summary, 'failed');
+  assert.match(out.results[2].reason, /자료/);
+  // 자료로 쓴 설명은 force만으로는 안 바뀜 (includeManual 있어야)
+  const out2 = await r.fill('s', { gameIds: ['a'], force: true });
+  assert.equal(out2.results[0].summary, 'had');
+});

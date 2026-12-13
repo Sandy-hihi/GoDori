@@ -139,6 +139,11 @@ const guestMessages = <String, List<String>> {
     "时长",
     "所要時間"
   ],
+  "위치": [
+    "Location",
+    "位置",
+    "場所"
+  ],
   "난이도": [
     "Difficulty",
     "难度",

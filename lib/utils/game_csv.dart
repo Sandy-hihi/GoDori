@@ -87,6 +87,7 @@ CsvLayout gameCsvLayout(Iterable<Map<String, dynamic>> games) {
         hint: '손님 패드가 외국어 화면에서 보여주는 글이에요. 아직 번역이 없으면 빈칸이에요.',
       ),
       CsvGroup('etc', '기타', [
+        col('location', '게임 위치', (g) => _s(g['location']), on: false),
         col('tags', '태그', (g) => _s(g['tags']), on: false),
         col('pickNote', '매장 추천 한마디', (g) => _s(g['pickNote']), on: false),
         col('staffPick', '알바 추천', (g) => g['staffPick'] == true, on: false),

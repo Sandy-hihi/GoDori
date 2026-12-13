@@ -288,6 +288,7 @@ function Detail({ g, t, lang, catalog, onClose }) {
             {g.players && <div><b>{t.players}</b><span>{playersText(g, lang)}</span></div>}
             {g.time && <div><b>{t.time}</b><span>{timeText(g, lang)}</span></div>}
             {diff && <div><b>{t.difficulty}</b><span><i class="dot" style={{ background: diff.color }} />{diff.name}</span></div>}
+            {g.location && <div><b>{t.location}</b><span>{g.location}</span></div>}
           </div>
           {(g.genres || []).length > 0 && <div class="tags">{g.genres.map((x) => <span class="tag soft">{genreName(catalog, x, lang)}</span>)}</div>}
           {g.staffPick && (g.staffNote || g.staffName) && (

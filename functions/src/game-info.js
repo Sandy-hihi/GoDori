@@ -13,7 +13,11 @@
 //   - translated: 사장님이 고친 설명 묶음이 바뀌었으면 translator(Claude, 안 되면 구글)로 영어·중국어·일본어
 //   skipMissed(205차): true면 예전에 BGG에서 못 찾은 게임(infoMiss.key == 지금 '이름|BGG 번호')은 BGG에 다시 묻지 않고
 //       name 'missed' · summary 'missed'로 돌려줌 — 관리자 웹 [채우기]가 기본으로 켬([못 찾은 게임도 다시 찾기]를 고르면 끔).
-//       못 찾으면 infoMiss {key, at}를 저장, 나중에 다 채워지면 지움. 이름이나 BGG 번호를 바꾸면 key가 달라져 다시 찾음.
+//       못 찾으면 infoMiss {key, at, kind 'bgg'|'ai'(370차: AI 실패도), reason?}를 저장, 나중에 다 채워지면 지움. 이름이나 BGG 번호를 바꾸면 key가 달라져 다시 찾음.
+//   includeManual·renewName(370차): 관리자 웹 [게임 골라서 다시 쓰기]용 — force와 같이 쓰면 사장님이 고친 설명도 덮어씀 / 영어 이름도 BGG에서 다시 받음
+//   sources(370차): { 게임id: 붙여넣은 자료(최대 6000자) } — BGG에 없는 게임용. 그 게임은 BGG를 안 부르고 자료에 있는 내용만으로 4개 언어 묶음을 씀
+//       (descriptionSource 'material' — 'manual'처럼 force로는 안 바뀜). 영어 이름이 비어 있으면 AI가 옮겨 bggName에 넣고 bggNameAi:true,
+//       결과 name 'aiNamed'. BGG 공식 이름이 나중에 들어오면 bggNameAi를 지움.
 //   names:false, summaries:false = 번역만 (관리자가 설명을 직접 고친 뒤 — game_edit_dialog.dart)
 //
 // 저장 (games/{id}): description(소개), howTo(간단 규칙 — 줄바꿈 3줄), goodFor(이런 분께), descriptionSource 'ai'|'manual',
@@ -47,6 +51,16 @@ const SUMMARY_SYSTEM =
   '5) nameZh·nameJa: alternateNames 목록 안에 있는 이름만 그대로 골라. nameZh = 중국어 간체 정식 이름(번체만 있으면 null), ' +
   'nameJa = 일본어 정식 이름(가나가 들어간 이름 또는 일본판 이름). 목록에 없으면 null. 절대 새로 만들지 마.\n' +
   '답은 JSON 하나만: {"ko":{"summary":"","howTo":["","",""],"goodFor":""},"en":{…},"zh":{…},"ja":{…},"nameZh":null,"nameJa":null}';
+
+// 370차: 사장님이 붙여넣은 자료(상자 뒷면·룰북·판매 페이지 글)로 쓰는 경우 — BGG에 없는 게임용. 자료에 없는 내용은 지어내지 않게
+const SRC_MAX = 6000;
+const SOURCE_SYSTEM =
+  '너는 한국 보드게임 카페 손님 패드에 들어갈 게임 안내를 쓰는 사람이야. 사장님이 붙여넣은 자료(상자 뒷면 글·룰북 일부·판매 페이지 글)와 게임 정보(JSON)를 받아서 아래를 써.\n' +
+  '★자료에 있는 내용만 써. 자료에 없는 규칙·숫자·구성물·이야기는 절대 지어내지 마. 자료가 게임 설명이 아니거나 너무 짧아 쓸 수 없으면 {"error":"자료 부족"} 이것만 답해.\n' +
+  SUMMARY_SYSTEM.slice(SUMMARY_SYSTEM.indexOf('1) summary'), SUMMARY_SYSTEM.indexOf('5) nameZh')) +
+  '5) nameEn: 이 게임의 영어 이름. 자료에 영어 이름이 있으면 그대로, 없으면 한국어 제목을 자연스러운 영어 제목으로 옮겨(뜻을 옮기고, 사람·지역 이름 같은 고유명사는 로마자로). 모르겠으면 null.\n' +
+  '6) nameZh·nameJa는 항상 null.\n' +
+  '답은 JSON 하나만: {"ko":{"summary":"","howTo":["","",""],"goodFor":""},"en":{…},"zh":{…},"ja":{…},"nameEn":null,"nameZh":null,"nameJa":null}';
 
 function parseJson(text) {
   const m = /\{[\s\S]*\}/.exec(String(text || ''));
@@ -87,6 +101,9 @@ function parseInfo(text, altNames = []) {
   // 목록에 있는 이름만 (지어낸 이름 막기) + 글자 모양 확인
   out.nameZh = zh && alts.has(zh) && hanRe.test(zh) && !kanaRe.test(zh) ? zh : null;
   out.nameJa = ja && alts.has(ja) && (kanaRe.test(ja) || hanRe.test(ja)) ? ja : null;
+  // 370차: 자료로 쓸 때만 쓰임 — AI가 옮긴 영어 이름 (영어 글자가 있고 한글·가나·한자가 없을 때만)
+  const en = str(j.nameEn);
+  out.nameEn = en && en.length >= 2 && en.length <= 80 && /[A-Za-z]/.test(en) && !/[\u3131-\uD7A3\u3040-\u30ff\u4e00-\u9fff]/.test(en) ? en : null;
   return out;
 }
 
@@ -169,6 +186,10 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
     const wantSummaries = body.summaries !== false;
     const force = body.force === true;
     const skipMissed = body.skipMissed === true; // 205차
+    const includeManual = body.includeManual === true; // 370차: 게임을 골라 다시 쓸 때만 — 사장님이 쓴 설명도 덮어씀
+    // 370차: sources { 게임id: 붙여넣은 자료 } — BGG에 없는 게임용. 있는 게임은 BGG를 안 부르고 그 글만으로 씀
+    const sources = (body.sources && typeof body.sources === 'object' && !Array.isArray(body.sources)) ? body.sources : {};
+    const renewName = body.renewName === true; // 370차: 영어 이름이 있어도 BGG에서 다시 받음 (못 찾으면 있던 이름 그대로)
 
     const games = [];
     for (const id of ids) {
@@ -179,13 +200,24 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
     // 1) BGG 번호 정하기 (geekId, 없으면 이름 검색 결과가 딱 1개일 때)
     let bggCalls = 0;
     for (const x of games) {
-      x.needName = wantNames && !str(x.g.bggName);
-      const manual = x.g.descriptionSource === 'manual';
-      x.needSummary = wantSummaries && (!str(x.g.description) || (force && !manual));
+      x.renewOnly = wantNames && renewName && !!str(x.g.bggName); // 370차
+      x.needName = wantNames && (!str(x.g.bggName) || renewName);
+      // 370차: 'material'(자료로 쓴 설명)도 사장님이 정한 글처럼 — 골라서 덮어쓰기(includeManual) 없이는 force로 안 바꿈
+      const manual = x.g.descriptionSource === 'manual' || x.g.descriptionSource === 'material';
+      x.needSummary = wantSummaries && (!str(x.g.description) || (force && (!manual || includeManual)));
+      // 370차: 자료로 쓰기 — 자료는 사장님이 일부러 준 것이라 직접 쓴 설명이 아니면 항상 새로 씀. 영어 이름은 비어 있을 때만 AI가 채움(BGG 이름을 덮지 않음)
+      const srcText = str(sources[x.id]).slice(0, SRC_MAX);
+      if (srcText && wantSummaries && (!manual || includeManual)) {
+        x.matSrc = srcText;
+        x.needSummary = true;
+        x.needName = wantNames && !str(x.g.bggName);
+        x.renewOnly = false;
+      }
       if (wantNames && !x.needName) x.result.name = 'had';
       if (wantSummaries && !x.needSummary) x.result.summary = 'had';
       if (!x.needName && !x.needSummary) continue;
       // 205차: 예전에 못 찾은 게임은 BGG에 다시 묻지 않음 (관리자가 '다시 찾기'를 고르면 skipMissed=false)
+      if (x.matSrc) continue; // 370차: 자료로 쓰는 게임은 BGG에 안 물음 (아래 3-2)
       if (skipMissed && missedBefore(x.g)) {
         if (x.needName) x.result.name = 'missed';
         if (x.needSummary) x.result.summary = 'missed';
@@ -205,7 +237,7 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
         }
       }
       if (!x.bggId) {
-        if (x.needName) x.result.name = 'notFound';
+        if (x.needName) x.result.name = x.renewOnly ? 'had' : 'notFound';
         if (x.needSummary) x.result.summary = 'noBgg';
       }
     }
@@ -221,38 +253,11 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
     // 3) 영어 이름 + AI (한 게임에 한 번 — 4개 언어 묶음 + 중국어·일본어 이름)
     let aiCalls = 0;
     let blocked = null; // 215차: 크레딧·키 문제 이유 (한 번 나오면 이 요청의 나머지 AI는 안 부름)
-    await pool(games.filter((x) => x.bggId), 3, async (x) => { // 163차: 동시 5 → 3 (Opus 요청 한도)
-      const d = details.get(x.bggId);
-      // 168차: 받은 김에 상세 화면용 고화질 사진 주소도 (없을 때만)
-      const hd = hdUrlOf(d);
-      if (hd && !hdFresh(x.g)) Object.assign(x.patch, { imageHd: hd, imageHdBase: str(x.g.imageUrl) });
-      if (x.needName) {
-        const name = d && str(d.bggName);
-        if (name) {
-          x.patch.bggName = name;
-          x.result.name = 'filled';
-        } else {
-          x.result.name = 'notFound';
-        }
-      }
-      if (!x.needSummary) return;
-      const desc = d && str(d.description);
-      if (!desc) { x.result.summary = 'noBgg'; return; }
-      if (!llm) { x.result.summary = 'noAi'; return; }
-      // 215차: 이 요청에서 이미 크레딧·키 문제로 막혔으면 나머지 게임은 AI를 부르지 않음
-      if (blocked) { x.result.summary = 'failed'; x.result.reason = blocked; x.result.aiBlocked = true; return; }
+    // 370차: AI 한 번 부르기 — BGG 설명으로 쓸 때와 붙여넣은 자료로 쓸 때(material) 같이 씀
+    async function aiWrite(x, system, user, altNames, material) {
       try {
         aiCalls++;
-        const altNames = (d && Array.isArray(d.altNames)) ? d.altNames : [];
-        const info = {
-          bggName: str(d.bggName) || x.result.title,
-          koreanName: x.result.title,
-          players: playersOf(x.g),
-          time: str(x.g.time),
-          weight: x.g.weight ?? d.weight ?? null,
-          alternateNames: altNames,
-        };
-        const ask = () => llm({ system: SUMMARY_SYSTEM, user: `게임 정보: ${JSON.stringify(info)}\n\nBGG 설명:\n${desc.slice(0, 3500)}`, store: storeId }); // 338차: store — 크레딧 계량
+        const ask = () => llm({ system, user, store: storeId }); // 338차: store — 크레딧 계량
         let text;
         // 163차: 요청 한도(429)·서버 바쁨(5xx·529)은 조금 기다렸다 다시 (최대 2번)
         for (let a = 0; ; a++) {
@@ -264,12 +269,24 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
             await sleep(retryDelays[a]);
           }
         }
+        if (material) {
+          const j = parseJson(text);
+          if (j && j.error) { x.result.summary = 'failed'; x.result.reason = '붙여넣은 자료로는 설명을 쓸 수 없어요 (게임 설명이 안 보이거나 너무 짧아요)'; return; }
+        }
         const r = parseInfo(text, altNames);
         if (!r) { x.result.summary = 'failed'; x.result.reason = 'AI 답 모양이 이상해요'; return; }
         Object.assign(x.patch, r.ko);
-        x.patch.descriptionSource = 'ai';
+        x.patch.descriptionSource = material ? 'material' : 'ai';
         if (r.nameZh) x.patch.nameZh = r.nameZh;
         if (r.nameJa) x.patch.nameJa = r.nameJa;
+        // 370차: 자료로 쓸 때 영어 이름이 비어 있으면 AI가 옮긴 이름을 넣고 'AI 번역 이름' 표시(bggNameAi)를 남김
+        if (material && x.needName) {
+          if (r.nameEn) {
+            x.patch.bggName = r.nameEn;
+            x.patch.bggNameAi = true;
+            x.result.name = 'aiNamed';
+          } // AI가 이름을 못 옮기면 'skipped' 그대로 (못 찾음 기록을 안 남김)
+        }
         // AI가 같이 쓴 언어는 그대로 저장, 빠진 언어는 아래 번역에서
         let all = true;
         for (const [c] of LANGS) {
@@ -290,6 +307,47 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
           x.result.aiBlocked = true;
         }
       }
+    }
+
+    await pool(games.filter((x) => x.bggId), 3, async (x) => { // 163차: 동시 5 → 3 (Opus 요청 한도)
+      const d = details.get(x.bggId);
+      // 168차: 받은 김에 상세 화면용 고화질 사진 주소도 (없을 때만)
+      const hd = hdUrlOf(d);
+      if (hd && !hdFresh(x.g)) Object.assign(x.patch, { imageHd: hd, imageHdBase: str(x.g.imageUrl) });
+      if (x.needName) {
+        const name = d && str(d.bggName);
+        if (name) {
+          x.patch.bggName = name;
+          if (x.g.bggNameAi) x.patch.bggNameAi = null; // 370차: BGG 공식 이름이 들어오면 'AI 번역 이름' 표시 지움
+          x.result.name = 'filled';
+        } else {
+          x.result.name = x.renewOnly ? 'had' : 'notFound';
+        }
+      }
+      if (!x.needSummary) return;
+      const desc = d && str(d.description);
+      if (!desc) { x.result.summary = 'noBgg'; return; }
+      if (!llm) { x.result.summary = 'noAi'; return; }
+      // 215차: 이 요청에서 이미 크레딧·키 문제로 막혔으면 나머지 게임은 AI를 부르지 않음
+      if (blocked) { x.result.summary = 'failed'; x.result.reason = blocked; x.result.aiBlocked = true; return; }
+      const altNames = (d && Array.isArray(d.altNames)) ? d.altNames : [];
+      const info = {
+        bggName: str(d.bggName) || x.result.title,
+        koreanName: x.result.title,
+        players: playersOf(x.g),
+        time: str(x.g.time),
+        weight: x.g.weight ?? d.weight ?? null,
+        alternateNames: altNames,
+      };
+      await aiWrite(x, SUMMARY_SYSTEM, `게임 정보: ${JSON.stringify(info)}\n\nBGG 설명:\n${desc.slice(0, 3500)}`, altNames, false);
+    });
+
+    // 3-2) 370차: 붙여넣은 자료로 쓰는 게임 (BGG를 안 부름)
+    await pool(games.filter((x) => x.matSrc), 3, async (x) => {
+      if (!llm) { x.result.summary = 'noAi'; return; }
+      if (blocked) { x.result.summary = 'failed'; x.result.reason = blocked; x.result.aiBlocked = true; return; }
+      const info = { koreanName: x.result.title, englishName: str(x.g.bggName) || null, players: playersOf(x.g), time: str(x.g.time), weight: x.g.weight ?? null };
+      await aiWrite(x, SOURCE_SYSTEM, `게임 정보: ${JSON.stringify(info)}\n\n사장님이 붙여넣은 자료:\n${x.matSrc}`, [], true);
     });
 
     // 4) 번역 (설명 묶음이 바뀐 것만 — 사장님이 고쳤거나 AI가 언어를 빠뜨린 것)
@@ -336,7 +394,10 @@ function createGameInfoRoutes({ data, bgg, llm = null, translator = null, httpEr
     for (const x of games) {
       if (x.missedSkip) continue;
       const miss = x.result.name === 'notFound' || x.result.summary === 'noBgg';
-      if (miss) x.patch.infoMiss = { key: missKeyOf(x.g), at: Date.now() };
+      // 370차: AI 실패(크레딧·키 문제는 빼고)도 기록 — 관리자 웹 [채우기]가 기본으로 건너뛰고 [실패한 게임 다시 시도]를 고르면 다시 함
+      const aiFail = !miss && x.result.summary === 'failed' && !x.result.aiBlocked;
+      if (miss) x.patch.infoMiss = { key: missKeyOf(x.g), at: Date.now(), kind: 'bgg' };
+      else if (aiFail) x.patch.infoMiss = { key: missKeyOf(x.g), at: Date.now(), kind: 'ai', reason: str(x.result.reason).slice(0, 80) };
       else if (x.g.infoMiss && (x.needName || x.needSummary)) x.patch.infoMiss = null;
     }
 

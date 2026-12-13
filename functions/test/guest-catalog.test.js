@@ -31,6 +31,14 @@ test('pickGame: 허용한 칸만 — 와이파이·메모·구매가 등은 안 
   assert.equal(g.staffName, '민수');
 });
 
+test('pickGame: 게임 위치(369차) — 쓴 그대로 나감(번역 안 함), 비면 칸 없음, 번역 칸에 있어도 무시', () => {
+  assert.equal(pickGame('a', { ...FULL_GAME, location: '  ㄱ선반 2층 ' }).location, 'ㄱ선반 2층');
+  assert.equal('location' in pickGame('a', FULL_GAME), false);
+  assert.equal('location' in pickGame('a', { ...FULL_GAME, location: '   ' }), false);
+  const g = pickGame('a', { ...FULL_GAME, location: 'A', translations: { en: { location: 'Shelf', description: 'd' } } });
+  assert.deepEqual(g.translations.en, { description: 'd' });
+});
+
 test('pickGame: 고화질은 사진이 안 바뀌었을 때만, https 아닌 사진 주소는 뺌', () => {
   assert.equal(pickGame('a', { ...FULL_GAME, imageHdBase: 'https://old.jpg' }).imageHd, undefined);
   assert.equal(pickGame('a', { ...FULL_GAME, imageUrl: 'http://insecure/a.jpg', imageHd: '' }).imageUrl, undefined);

@@ -838,6 +838,9 @@ class _GameListScreenState extends State<GameListScreen> {
                             _infoBox(Icons.schedule, '소요시간', (game['time'] ?? '').toString()),
                             _infoBox(Icons.signal_cellular_alt, '난이도', difficulty.isEmpty ? '' : difficultyName(context, difficulty),
                                 dot: difficulty.isEmpty ? null : difficultyColor(difficulty)),
+                            // 369차: 게임 위치 — 사장님이 쓴 글자 그대로(번역 안 함), 라벨 '위치'만 번역. 비어 있으면 칸 자체가 없음
+                            if ((game['location'] ?? '').toString().trim().isNotEmpty)
+                              _infoBox(Icons.place_outlined, '위치', (game['location']).toString().trim(), rawValue: true),
                           ],
                         ),
                         const SizedBox(height: 14),
@@ -1034,7 +1037,7 @@ class _GameListScreenState extends State<GameListScreen> {
     );
   }
 
-  Widget _infoBox(IconData icon, String label, String value, {Color? dot}) {
+  Widget _infoBox(IconData icon, String label, String value, {Color? dot, bool rawValue = false}) {
     return Container(
       width: 140,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -1055,10 +1058,15 @@ class _GameListScreenState extends State<GameListScreen> {
                 const SizedBox(width: 6),
               ],
               Flexible(
-                child: GuestText(value.isEmpty ? '-' : value,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kInk)),
+                child: rawValue
+                    ? Text(value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kInk))
+                    : GuestText(value.isEmpty ? '-' : value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kInk)),
               ),
             ],
           ),

@@ -22,6 +22,7 @@ import 'package:boardpad/services/store_info_service.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/widgets/admin_busy_dialog.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
+import 'package:boardpad/widgets/unsaved_guard.dart';
 import 'package:boardpad/widgets/store_features_card.dart';
 import 'package:boardpad/widgets/companion/companion_tools_card.dart';
 import 'package:boardpad/widgets/alert_sounds_card.dart'; // 312차
@@ -125,6 +126,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
 
   @override
   void dispose() {
+    UnsavedGuard.instance.unregister(this);
     _guestSub?.cancel();
     _scroll.dispose();
     super.dispose();
@@ -133,6 +135,8 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
   @override
   void initState() {
     super.initState();
+    // 372차: 저장 안 한 변경이 있으면 다른 탭으로 가기 전에 물어봄 (카드마다 자기 변경을 등록)
+    UnsavedGuard.instance.register(this, label: '방 개수', isDirty: () => _saved != null && _count != _saved, save: _save);
     _scroll.addListener(_onScroll);
     _guestSub = StoreFeaturesService.watch().listen((f) {
       final on = f.guestWeb || f.guestOrder;
@@ -241,7 +245,7 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
       backgroundColor: const Color(0xFFF4F6F8),
       body: Row(
         children: [
-          AdminSidebar(currentScreen: 'store', onNavigate: _navigate),
+          AdminSidebar(currentScreen: 'store', onNavigate: _navigate, beforeLeave: () => UnsavedGuard.instance.confirmLeave(context)), // 372차
           Expanded(
             child: _saved == null
                 ? const Center(child: CircularProgressIndicator())
@@ -1301,10 +1305,12 @@ class _PhoneCardState extends State<_PhoneCard> {
       if (mounted) setState(() => _saved ??= '');
     });
     _c.addListener(() => setState(() {}));
+    UnsavedGuard.instance.register(this, label: '매장 전화번호', isDirty: () => _saved != null && _c.text.trim() != _saved, save: _save); // 372차
   }
 
   @override
   void dispose() {
+    UnsavedGuard.instance.unregister(this);
     _sub?.cancel();
     _c.dispose();
     super.dispose();
@@ -1419,6 +1425,7 @@ class _ParkingSpacesCardState extends State<_ParkingSpacesCard> {
   @override
   void initState() {
     super.initState();
+    UnsavedGuard.instance.register(this, label: '주차 칸 수', isDirty: () => _saved != null && _value != _saved, save: _save); // 372차
     ParkedCarService.loadSpaces().then((n) {
       if (mounted) {
         setState(() {
@@ -1427,6 +1434,12 @@ class _ParkingSpacesCardState extends State<_ParkingSpacesCard> {
         });
       }
     });
+  }
+
+  @override
+  void dispose() {
+    UnsavedGuard.instance.unregister(this);
+    super.dispose();
   }
 
   Future<void> _save() async {
@@ -1548,6 +1561,7 @@ class _HoursCardState extends State<_HoursCard> {
     for (final c in [_open, _close, _last]) {
       c.addListener(() => setState(() {}));
     }
+    UnsavedGuard.instance.register(this, label: '영업 시간', isDirty: () => _loaded && _key != _savedKey, save: _save); // 372차
     _sub = StoreInfoService.watchHours().listen((h) async {
       if (!mounted) return;
       final first = !_loaded;
@@ -1599,6 +1613,7 @@ class _HoursCardState extends State<_HoursCard> {
 
   @override
   void dispose() {
+    UnsavedGuard.instance.unregister(this);
     _sub?.cancel();
     _open.dispose();
     _close.dispose();

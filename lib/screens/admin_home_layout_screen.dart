@@ -14,6 +14,7 @@ import 'package:boardpad/services/translate_sync.dart';
 import 'package:boardpad/utils/image_helper.dart';
 import 'package:boardpad/widgets/admin_dialog_width.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
+import 'package:boardpad/widgets/unsaved_guard.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:boardpad/widgets/app_network_image.dart';
@@ -67,11 +68,13 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
   @override
   void initState() {
     super.initState();
+    UnsavedGuard.instance.register(this, label: '홈 화면 배치', isDirty: () => _dirty, save: _save); // 372차
     _load();
   }
 
   @override
   void dispose() {
+    UnsavedGuard.instance.unregister(this);
     _narrowScroll.dispose();
     super.dispose();
   }
@@ -642,7 +645,7 @@ class _AdminHomeLayoutScreenState extends State<AdminHomeLayoutScreen> {
       backgroundColor: const Color(0xFFF4F6F8),
       body: Row(
         children: [
-          AdminSidebar(currentScreen: 'home', onNavigate: _navigate),
+          AdminSidebar(currentScreen: 'home', onNavigate: _navigate, beforeLeave: () => UnsavedGuard.instance.confirmLeave(context)), // 372차
           Expanded(
             child: _layout == null
                 ? const Center(child: CircularProgressIndicator())

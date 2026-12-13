@@ -37,7 +37,8 @@ class GodoriShellApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
         debugShowCheckedModeBanner: false,
         title: '고도리',
-        theme: ThemeData(fontFamily: 'Pretendard', colorSchemeSeed: const Color(0xFF2E3A8C)),
+        theme: ThemeData(fontFamily: 'Pretendard', fontFamilyFallback: const ['NotoSansSC', 'NotoSansJP'],  // 371차: 한자·가나는 앱에 넣은 Noto 글꼴로(없으면 웹이 구글에서 늦게 받아 와 처음에 □로 깨짐)
+        colorSchemeSeed: const Color(0xFF2E3A8C)),
         home: const ShellScreen(),
       );
 }

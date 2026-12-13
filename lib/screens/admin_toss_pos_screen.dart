@@ -11,6 +11,7 @@ import 'package:boardpad/services/toss_pos_service.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
 import 'package:boardpad/widgets/admin_page.dart'; // 351차
 import 'package:boardpad/widgets/admin_sidebar.dart'; // 351차: 사이드바 '토스 POS' 탭
+import 'package:boardpad/widgets/unsaved_guard.dart'; // 372차
 import 'admin_pos_import_dialog.dart';
 import 'admin_pos_sync_dialog.dart';
 
@@ -148,6 +149,8 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
 
   @override
   void dispose() {
+    UnsavedGuard.instance.unregister((this, 'menus'));
+    UnsavedGuard.instance.unregister((this, 'sets'));
     _queryCtrl.dispose();
     super.dispose();
   }
@@ -155,6 +158,8 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
   @override
   void initState() {
     super.initState();
+    UnsavedGuard.instance.register((this, 'menus'), label: '메뉴 연결', isDirty: () => _dirty, save: _save); // 372차
+    UnsavedGuard.instance.register((this, 'sets'), label: '세트 구성품', isDirty: () => _setsDirty, save: _saveSets);
     _load().then((_) {
       if (mounted && widget.jumpKind != null) _jumpTo(widget.jumpKind!, widget.jumpMenuId ?? '');
     });
@@ -1669,33 +1674,8 @@ class _AdminTossPosScreenState extends State<AdminTossPosScreen> {
   }
 
   // 352차: 저장 안 한 변경(메뉴 연결·세트 구성품)이 있으면 다른 탭·로그아웃 전에 물어봄 — 저장하고 나가기 / 저장 안 하고 나가기 / 머물기
-  Future<bool> _confirmLeave() async {
-    if (!_dirty && !_setsDirty) return true;
-    final parts = [if (_dirty) '메뉴 연결', if (_setsDirty) '세트 구성품'];
-    final r = await showDialog<String>(
-      context: context,
-      builder: (ctx) => ToolDialogShell(
-        icon: Icons.save_outlined,
-        title: '저장하지 않은 변경이 있어요',
-        width: 480,
-        children: [
-          Text('${parts.join(' · ')}에서 바꾼 내용을 아직 저장하지 않았어요.', style: const TextStyle(height: 1.5, fontWeight: FontWeight.w600)),
-          const ToolNotice(text: '저장하지 않고 나가면 바꾼 내용이 사라져요.', kind: ToolNoticeKind.warn),
-        ],
-        actions: [
-          ToolDialogButton(label: '머물기', onPressed: () => Navigator.pop(ctx, 'stay')),
-          ToolDialogButton(label: '저장 안 하고 나가기', onPressed: () => Navigator.pop(ctx, 'discard')),
-          ToolDialogButton(label: '저장하고 나가기', primary: true, onPressed: () => Navigator.pop(ctx, 'save')),
-        ],
-      ),
-    );
-    if (!mounted) return false;
-    if (r == 'discard') return true;
-    if (r != 'save') return false;
-    if (_dirty) await _save();
-    if (mounted && _setsDirty) await _saveSets();
-    return mounted && !_dirty && !_setsDirty; // 저장에 실패하면(오류 안내가 뜸) 그대로 머묾
-  }
+  // 372차: 묻는 창·저장 순서는 공용 UnsavedGuard로 옮김(번역 관리·홈 화면·매장 설정·패드 공지도 같이 씀). 여기선 두 칸을 등록만 함(initState).
+  Future<bool> _confirmLeave() => UnsavedGuard.instance.confirmLeave(context);
 
   // ───────────── 351차: 사이드바 탭 + 오른쪽 '지금 설정' 칸(매장 설정과 같은 모양) ─────────────
   void _scrollTo(GlobalKey k) {

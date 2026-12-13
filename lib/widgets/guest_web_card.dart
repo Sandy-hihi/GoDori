@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:boardpad/widgets/unsaved_guard.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:qr_flutter/qr_flutter.dart';
@@ -71,7 +72,14 @@ class _GuestWebCardState extends State<GuestWebCard> {
   @override
   void initState() {
     super.initState();
+    UnsavedGuard.instance.register(this, label: '손님 폰 주문 설정', isDirty: () => _order && _cfgLoaded && _cfgDirty, save: _saveSettings); // 372차
     _load();
+  }
+
+  @override
+  void dispose() {
+    UnsavedGuard.instance.unregister(this);
+    super.dispose();
   }
 
   Future<void> _load() async {

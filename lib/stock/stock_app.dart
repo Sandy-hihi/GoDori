@@ -48,6 +48,7 @@ class StockApp extends StatelessWidget {
         title: '고도리 재고',
         theme: ThemeData(
           fontFamily: 'Pretendard',
+          fontFamilyFallback: const ['NotoSansSC', 'NotoSansJP'], // 371차: 한자·가나는 앱에 넣은 Noto 글꼴로(없으면 웹이 구글에서 늦게 받아 와 처음에 □로 깨짐)
           colorScheme: ColorScheme.fromSeed(seedColor: kAdminAccent, primary: kAdminAccent),
           scaffoldBackgroundColor: _bg,
           appBarTheme: const AppBarTheme(backgroundColor: kAdminAccent, foregroundColor: Colors.white),

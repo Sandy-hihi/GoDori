@@ -93,6 +93,7 @@ class GameForm {
   final rank = TextEditingController();
   final time = TextEditingController();
   final tags = TextEditingController();
+  final location = TextEditingController(); // 369차: 게임 위치(자유 글자, 번역 안 함)
   final videoUrl = TextEditingController();
   final pickNote = TextEditingController();
   final englishName = TextEditingController(); // 159차: 영어 이름(bggName) — 외국어 손님 화면의 게임 이름
@@ -138,7 +139,7 @@ class GameForm {
   String? get difficulty => autoDifficulty ?? manualDifficulty;
 
   void clear() {
-    for (final c in [geekId, name, minPlayers, maxPlayers, recommended, weight, rank, time, tags, videoUrl, pickNote, englishName, description, howTo, goodFor, staffPickName, staffPickNote]) {
+    for (final c in [geekId, name, minPlayers, maxPlayers, recommended, weight, rank, time, tags, location, videoUrl, pickNote, englishName, description, howTo, goodFor, staffPickName, staffPickNote]) {
       c.clear();
     }
     _descriptionBefore = _descKey();
@@ -193,6 +194,7 @@ class GameForm {
     rank.text = r != null ? '$r' : '';
     time.text = (d['time'] ?? '').toString();
     tags.text = (d['tags'] ?? '').toString();
+    location.text = (d['location'] ?? '').toString();
     videoUrl.text = (d['videoUrl'] ?? '').toString();
     pickNote.text = (d['pickNote'] ?? '').toString();
     staffPick = d['staffPick'] == true; // 248차
@@ -264,6 +266,7 @@ class GameForm {
       'bggName': bggName,
       'time': time.text.trim(),
       'tags': tags.text.trim(),
+      'location': location.text.trim(),
       'videoUrl': videoUrl.text.trim(),
       'pickNote': pickNote.text.trim(),
       'staffPick': staffPick, // 248차: 알바 추천
@@ -308,7 +311,7 @@ class GameForm {
   }
 
   void dispose() {
-    for (final c in [geekId, name, minPlayers, maxPlayers, recommended, weight, rank, time, tags, videoUrl, pickNote, englishName, description, howTo, goodFor, staffPickName, staffPickNote]) {
+    for (final c in [geekId, name, minPlayers, maxPlayers, recommended, weight, rank, time, tags, location, videoUrl, pickNote, englishName, description, howTo, goodFor, staffPickName, staffPickNote]) {
       c.dispose();
     }
   }
@@ -637,6 +640,11 @@ class _GameFormFieldsState extends State<GameFormFields> {
           ],
         ),
         const SizedBox(height: 12),
+        TextField(
+          controller: f.location,
+          maxLength: 30,
+          decoration: adminInput('게임 위치 (선택)', hint: '예: ㄱ선반 2층 — 손님 화면에 쓴 그대로 나와요(번역 안 됨)'),
+        ),
         TextField(
           controller: f.videoUrl,
           decoration: adminInput('유튜브 룰 영상 링크 (선택)', hint: '매장에서 만든 영상이 있으면 그 영상이 먼저 나와요'),
