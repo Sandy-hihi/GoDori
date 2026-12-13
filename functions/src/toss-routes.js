@@ -693,6 +693,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       try {
         const r = await onPosLines(link.storeId, link.cfg.menuMap || {}, {
           posOrderId: cleanText(body.posOrderId, 40), orderState: cleanText(body.orderState, 20), unpaid: Math.max(0, Number(body.unpaid) || 0), lines,
+          setIds: Object.keys((link.cfg && link.cfg.setMap) || {}), // 369차: 세트 줄·구성품 줄이 같은 재고를 두 번 빼지 않게
         });
         stock = r && r.ok ? 'APPLIED' : (r && r.skipped) || 'NONE';
       } catch (e) {

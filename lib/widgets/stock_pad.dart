@@ -4,6 +4,7 @@ import 'package:boardpad/services/stock_live_service.dart';
 import 'package:boardpad/services/stock_service.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
+import 'package:boardpad/widgets/month_date_picker.dart'; // 374차: 월을 바로 고르는 날짜 창
 import 'package:boardpad/widgets/stock_board.dart';
 import 'package:boardpad/widgets/stock_item_picker.dart'; // 320차: 유통기한 ↔ 재고 품목 연결
 
@@ -286,7 +287,7 @@ class _ExpiryAddDialogState extends State<_ExpiryAddDialog> {
           ),
           onPressed: () async {
             final now = DateTime.now();
-            final d = await showDatePicker(
+            final d = await showMonthDatePicker(
               context: context,
               firstDate: now.subtract(const Duration(days: 30)),
               lastDate: now.add(const Duration(days: 3650)),

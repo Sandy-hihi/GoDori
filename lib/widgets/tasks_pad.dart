@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'package:boardpad/services/stock_live_service.dart';
 import 'package:boardpad/services/task_service.dart';
+import 'package:boardpad/widgets/month_date_picker.dart'; // 374차: 월을 바로 고르는 날짜 창
 import 'package:boardpad/widgets/period_logs.dart';
 
 /// 237차 매장용 패드(방 0) [업무] 탭 — 지금 타임의 할 일을 보고 [완료]
@@ -741,7 +742,7 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
                         ? null
                         : () async {
                             final now = DateTime.now();
-                            final d = await showDatePicker(
+                            final d = await showMonthDatePicker(
                               context: context,
                               firstDate: now.subtract(const Duration(days: 1)),
                               lastDate: now.add(const Duration(days: 3650)),

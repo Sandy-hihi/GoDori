@@ -79,8 +79,13 @@ const normName = (s) => String(s == null ? '' : s).toLowerCase().replace(/\([^)]
 //   links = [{ itemId(포스 상품), fixed: [{ optionId, choiceId }], uses: stockUse[] }] (고도리 메뉴 연결을 거꾸로)
 //   lines = [{ itemId, quantity, choices: [{ id, title? }] }]
 //   같은 포스 상품에 연결된 메뉴가 여럿이면 고정 옵션이 모두 맞는 것 중 가장 구체적인(고정 옵션 많은) 하나
-function posStockWanted(lines, links) {
-  const total = new Map();
+//   369차: 세트 줄(setIds에 든 포스 상품)과 그 구성품 줄(set:true)이 같은 재고를 다 연결해 두면 두 번 빠졌음
+//     → 품목마다 '세트 줄 합'과 '구성품 줄 합' 중 큰 쪽 한 번만. 한쪽에만 연결한 재고는 그대로. 세트 줄 아닌 줄(단품 등)은 그대로 더함
+function posStockWanted(lines, links, setIds) {
+  const total = new Map(); // 세트 줄도 구성품 줄도 아닌 줄
+  const setTotal = new Map(); // 세트 줄
+  const partTotal = new Map(); // 구성품 줄(set:true)
+  const setSet = new Set((Array.isArray(setIds) ? setIds : []).map(String));
   for (const line of (Array.isArray(lines) ? lines : []).slice(0, MAX_POS_LINES)) {
     if (!line || line.itemId == null) continue;
     const qty = Number(line.quantity);
@@ -94,6 +99,7 @@ function posStockWanted(lines, links) {
       if (!best || l.fixed.length > best.fixed.length) best = l;
     }
     if (!best) continue;
+    const bucket = line.set === true ? partTotal : (setSet.has(String(line.itemId)) ? setTotal : total);
     const titles = choices.map((c) => normName(c && c.title)).filter(Boolean);
     for (const u of best.uses) {
       if (!u || typeof u.item !== 'string' || !u.item || u.item.includes('/')) continue;
@@ -101,8 +107,11 @@ function posStockWanted(lines, links) {
       if (!Number.isFinite(per) || per <= 0 || per > 1000) continue;
       const w = u.when && typeof u.when === 'object' ? u.when : null;
       if (w && w.name && !titles.includes(normName(w.name))) continue;
-      total.set(u.item, (total.get(u.item) || 0) + per * qty);
+      bucket.set(u.item, (bucket.get(u.item) || 0) + per * qty);
     }
+  }
+  for (const k of new Set([...setTotal.keys(), ...partTotal.keys()])) {
+    total.set(k, (total.get(k) || 0) + Math.max(setTotal.get(k) || 0, partTotal.get(k) || 0));
   }
   const out = {};
   for (const [k, v] of total) if (v > 0) out[k] = round3(v);
@@ -267,7 +276,7 @@ function createStockLiveRoutes({ data, notify = async () => 0, httpError, now = 
     if (!cancelled) {
       if (!Array.isArray(body.lines)) return { skipped: 'NO_LINES' };
       const links = await posLinks(storeId, menuMap);
-      wanted = links.length ? posStockWanted(body.lines, links) : {};
+      wanted = links.length ? posStockWanted(body.lines, links, body.setIds) : {};
     }
     const at = now();
     const suffix = posOrderId.slice(-6);

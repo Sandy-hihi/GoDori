@@ -314,3 +314,24 @@ test('317차 업무 완료 알림: 제목 필수, 사장님 폰으로 푸시만'
   assert.equal(data.st.reports.length, 0);
   await assert.rejects(call(PAD, '/api/stock/task-notify', {}), /어느 업무/);
 });
+
+// 369차: 세트 줄·구성품 줄이 같은 재고를 둘 다 연결해 둬도 한 번만 빠짐
+test('포스 줄 재고: 세트 줄과 구성품 줄이 겹치면 큰 쪽 한 번만, 한쪽에만 있는 재고·단품은 그대로', () => {
+  const { posStockWanted } = require('../src/stock-live');
+  const links = [
+    { itemId: 'SET1', fixed: [], uses: [{ item: 'skin', qty: 1 }, { item: 'rice', qty: 1 }, { item: 'cheese', qty: 1, when: { name: '치즈 추가' } }] },
+    { itemId: 'SKIN', fixed: [], uses: [{ item: 'skin', qty: 1 }] },
+    { itemId: 'TTEOK', fixed: [], uses: [{ item: 'rice', qty: 1 }, { item: 'sauce', qty: 1 }] },
+  ];
+  const setLine = { itemId: 'SET1', quantity: 1, choices: [{ id: 'c1', title: '치즈 추가' }] };
+  const parts = [{ itemId: 'SKIN', quantity: 1, choices: [], set: true }, { itemId: 'TTEOK', quantity: 1, choices: [], set: true }];
+  // 세트 1개: 닭껍질·떡 겹침 → 1개씩, 소스(구성품에만)·치즈(세트에만)는 그대로
+  assert.deepEqual(posStockWanted([setLine, ...parts], links, ['SET1']), { skin: 1, rice: 1, sauce: 1, cheese: 1 });
+  // 세트 2개 + 닭껍질 단품 1개: 단품은 따로 더해짐
+  const two = [{ ...setLine, quantity: 2 }, { ...parts[0], quantity: 2 }, { ...parts[1], quantity: 2 }, { itemId: 'SKIN', quantity: 1, choices: [] }];
+  assert.deepEqual(posStockWanted(two, links, ['SET1']), { skin: 3, rice: 2, sauce: 2, cheese: 2 });
+  // 구성품 줄이 아직 안 붙은 주문(세트 줄만): 세트 줄 연결로 뺌 → 나중에 붙어도 같은 값
+  assert.deepEqual(posStockWanted([setLine], links, ['SET1']), { skin: 1, rice: 1, cheese: 1 });
+  // 세트 목록을 못 받은(옛 호출) 경우는 예전처럼 다 더함
+  assert.deepEqual(posStockWanted([setLine, ...parts], links), { skin: 2, rice: 2, sauce: 1, cheese: 1 });
+});
