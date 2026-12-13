@@ -73,8 +73,12 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
       final doable = [for (final s in shifts) if (widget.owner || (me?.shifts.contains(s.id) ?? false)) s];
       try {
         final lists = await Future.wait([for (final s in doable) TaskService.loadShiftLogs(_dateFor(s), s.id)]);
+        // 366차: 이번 주·N일 안에 하는 할 일은 앞선 날 완료도 같이 (할 일마다 몇 개 — 못 읽어도 오늘 것만 보임)
+        final prior = await Future.wait([
+          for (final s in doable) TaskService.loadPeriodLogs(s.tasks, _dateFor(s)).catchError((_) => <TaskLog>[]),
+        ]);
         for (var i = 0; i < doable.length; i++) {
-          done[doable[i].id] = TaskService.latestDone(lists[i], doable[i].id);
+          done[doable[i].id] = TaskService.latestDoneIn([...lists[i], ...prior[i]], doable[i], _dateFor(doable[i]));
         }
       } catch (_) {
         logsFailed = true; // 읽기만 가능한 예전 규칙이면 확인만 되게
@@ -284,6 +288,7 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
   static const _kindLabel = {TaskKind.confirm: '확인', TaskKind.number: '숫자 입력', TaskKind.expiry: '소분'};
 
   Widget _shiftCard(TaskShift s, {required bool initiallyOpen}) {
+    s = s.forDate(_dateFor(s)); // 368차: 그날 나오는 할 일만 (요일 고정·기간 지난 '이번만' 빼기)
     final active = s.activeDate(DateTime.now()) != null;
     final can = _canComplete(s);
     final doneMap = _done[s.id] ?? const <String, TaskLog>{};
@@ -360,13 +365,19 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
                   decoration: BoxDecoration(color: const Color(0xFFEEF2F6), borderRadius: BorderRadius.circular(6)),
                   child: Text(kind, style: const TextStyle(fontSize: 11.5, color: Colors.black54, fontWeight: FontWeight.w600)),
                 ),
+              if (t.periodic)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(color: const Color(0xFFFFF1E0), borderRadius: BorderRadius.circular(6)),
+                  child: Text(t.periodLabel, style: const TextStyle(fontSize: 11.5, color: Color(0xFFB45F06), fontWeight: FontWeight.w600)),
+                ),
             ]),
             if (t.memo.isNotEmpty) Padding(padding: const EdgeInsets.only(top: 2), child: Text(t.memo, style: const TextStyle(color: Colors.black54, height: 1.4))),
             if (log != null)
               Padding(
                 padding: const EdgeInsets.only(top: 3),
                 child: Text(
-                  '✓ ${log.doneBy} · ${_hm(log.doneAt)}${log.summary.isEmpty ? '' : ' · ${log.summary}'}',
+                  '✓ ${log.doneBy} · ${log.date != _dateFor(shift) && log.date.length >= 10 ? '${int.parse(log.date.substring(5, 7))}/${int.parse(log.date.substring(8, 10))} ' : ''}${_hm(log.doneAt)}${log.summary.isEmpty ? '' : ' · ${log.summary}'}',
                   style: const TextStyle(fontSize: 13.5, color: green, fontWeight: FontWeight.w600, height: 1.35),
                 ),
               ),

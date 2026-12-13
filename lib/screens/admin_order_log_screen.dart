@@ -173,11 +173,18 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
       _posError = null;
     });
     try {
-      final r = await TossPosService.posOrders(_startUtc(day), _startUtc(day).add(const Duration(days: 1)));
+      // 365차: 날짜는 '포스에 주문이 들어간(입력) 시각' 기준 — 전날 밤에 들어와 0시 넘어 결제된 계산서도 들어온 날로 셈.
+      //   토스는 '결제가 마지막으로 바뀐 시각'으로만 거를 수 있어서 이틀치(그날 0시~모레 0시)를 받아 입력 시각이 그날인 것만 남김
+      final r = await TossPosService.posOrders(_startUtc(day), _startUtc(day).add(const Duration(days: 2)));
+      final dayStart = _startUtc(day), dayEnd = dayStart.add(const Duration(days: 1));
+      final mine = [
+        for (final o in r.orders)
+          if (o.enteredAt != null && !o.enteredAt!.isBefore(dayStart) && o.enteredAt!.isBefore(dayEnd)) o,
+      ];
       if (StoreScope.isSet) TossPosLogPref.save(StoreScope.id, r.off); // 357차: 다음에 열 때 바로 맞는 칸
       if (!mounted || seq != _posSeq) return; // 더 나중 요청이 있음 — 그쪽이 로딩을 내림
       setState(() {
-        _pos = r.orders;
+        _pos = mine;
         _posDay = day;
         _posOff = r.off; // 357차: 토스 POS 탭에서 꺼 둠 → 오른쪽 칸 숨김
         _posMore = r.more;
@@ -465,7 +472,7 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
       list = const Center(child: Text('이날 포스 계산서가 없어요.', style: TextStyle(color: Colors.black54, fontSize: 16)));
     } else {
       final epoch = DateTime.fromMillisecondsSinceEpoch(0);
-      final sorted = [...shown]..sort((a, b) => (b.at ?? epoch).compareTo(a.at ?? epoch));
+      final sorted = [...shown]..sort((a, b) => (b.enteredAt ?? epoch).compareTo(a.enteredAt ?? epoch));
       list = ListView.separated(
         padding: const EdgeInsets.only(bottom: 32),
         itemCount: sorted.length,
@@ -486,7 +493,7 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
             if (_showSales) _stat('포스 합계 (매출)', ok ? _won(paidTotal) : '-'),
             if (ok && _posMore) _stat('불러온 계산서', '최근 1,000건만'),
             const Tooltip(
-              message: '포스에서 결제·취소된 계산서예요(결제 시각 기준, 직원이 포스에서 넣은 메뉴 포함).\n'
+              message: '포스에서 결제·취소된 계산서예요(포스에 주문이 들어간 시각 기준 — 전날 밤에 들어와 0시 넘어 결제돼도 들어온 날로 셈, 직원이 포스에서 넣은 메뉴 포함).\n'
                   '패드 주문도 계산서 안에 들어 있으니 왼쪽 합계와 더하지 마세요. 매출은 \'포스 합계\'예요.\n'
                   '결제 전 계산서는 안 보여요.',
               child: Icon(Icons.info_outline, size: 20, color: Colors.black38),
@@ -537,7 +544,7 @@ class _AdminOrderLogScreenState extends State<AdminOrderLogScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(width: 56, child: Text(o.at == null ? '--:--' : _hm(o.at!), style: const TextStyle(fontWeight: FontWeight.bold))),
+          SizedBox(width: 56, child: Text(o.enteredAt == null ? '--:--' : _hm(o.enteredAt!), style: const TextStyle(fontWeight: FontWeight.bold))),
           SizedBox(
             width: 88,
             child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),

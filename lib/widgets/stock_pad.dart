@@ -289,7 +289,7 @@ class _ExpiryAddDialogState extends State<_ExpiryAddDialog> {
             final d = await showDatePicker(
               context: context,
               firstDate: now.subtract(const Duration(days: 30)),
-              lastDate: now.add(const Duration(days: 730)),
+              lastDate: now.add(const Duration(days: 3650)),
               initialDate: _date ?? now.add(const Duration(days: 3)),
               helpText: '유통기한',
             );
@@ -329,12 +329,35 @@ class _StockReportDialog extends StatefulWidget {
 
 class _StockReportDialogState extends State<_StockReportDialog> {
   late final Future<List<StockItem>> _items = StockService.loadItems(activeOnly: true);
+  // 328차: 이미 신고돼 사장님이 알고 있는 품목(품목 ID → 가장 먼저 한 신고). 못 읽으면 표시만 없음
+  Map<String, StockReport> _open = const {};
   final _search = TextEditingController();
   final _text = TextEditingController();
   final _who = TextEditingController();
   StockItem? _picked;
   bool _busy = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    StockLiveService.loadOpenReports().then((list) {
+      if (!mounted) return;
+      final m = <String, StockReport>{};
+      for (final r in list) {
+        if (r.itemId.isEmpty) continue;
+        final prev = m[r.itemId];
+        if (prev == null || (r.at ?? DateTime(3000)).isBefore(prev.at ?? DateTime(3000))) m[r.itemId] = r;
+      }
+      setState(() => _open = m);
+    }).catchError((_) {});
+  }
+
+  static String _hm(DateTime? t) {
+    if (t == null) return '';
+    final k = t.toUtc().add(const Duration(hours: 9));
+    return '${k.hour}:${k.minute.toString().padLeft(2, '0')}';
+  }
 
   Future<void> _send() async {
     if (_picked == null && _text.text.trim().isEmpty) {
@@ -396,8 +419,19 @@ class _StockReportDialogState extends State<_StockReportDialog> {
                       selected: sel,
                       selectedTileColor: const Color(0xFFFFF1E0),
                       leading: Icon(sel ? Icons.check_circle : Icons.circle_outlined, color: sel ? _orange : Colors.black26),
-                      title: Text(e.name),
-                      subtitle: Text('${e.categoryLabel} · 지금 ${stockNum(e.qty)}${e.qty == null ? '' : e.unit}'),
+                      title: Row(children: [
+                        Flexible(child: Text(e.name)),
+                        if (_open[e.id] != null)
+                          Container(
+                            margin: const EdgeInsets.only(left: 8),
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(color: const Color(0xFFFFE0B2), borderRadius: BorderRadius.circular(10)),
+                            child: const Text('이미 신고됨', style: TextStyle(fontSize: 12, color: _orange, fontWeight: FontWeight.bold)),
+                          ),
+                      ]),
+                      subtitle: Text(
+                          '${e.categoryLabel} · 지금 ${stockNum(e.qty)}${e.qty == null ? '' : e.unit}'
+                          '${_open[e.id] != null ? '\n사장님이 알고 계세요 — ${_open[e.id]!.by.isEmpty ? '' : '${_open[e.id]!.by} · '}${_hm(_open[e.id]!.at)} 신고, 아직 처리 전' : ''}'),
                       onTap: _busy ? null : () => setState(() => _picked = sel ? null : e),
                     );
                   },
@@ -418,6 +452,11 @@ class _StockReportDialogState extends State<_StockReportDialog> {
             maxLength: 20,
             decoration: const InputDecoration(labelText: '이름 (선택)', border: OutlineInputBorder(), isDense: true),
           ),
+          if (_picked != null && _open[_picked!.id] != null)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 4),
+              child: Text('이 품목은 이미 신고돼서 사장님이 알고 계세요. 꼭 다시 알려야 할 때만 보내 주세요.', style: TextStyle(color: _orange, fontWeight: FontWeight.w600)),
+            ),
           if (_error != null) Text(_error!, style: const TextStyle(color: _red)),
         ]),
       ),
@@ -429,7 +468,7 @@ class _StockReportDialogState extends State<_StockReportDialog> {
           icon: _busy
               ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
               : const Icon(Icons.send),
-          label: const Text('사장님께 알리기'),
+          label: Text(_picked != null && _open[_picked!.id] != null ? '그래도 다시 알리기' : '사장님께 알리기'),
         ),
       ],
     );

@@ -194,6 +194,12 @@ class TaskKind {
   };
 }
 
+/// 366차: 할 일 주기 — 'day' 그날 하루(기본) · 'week' 이번 주(월~일) 안에 한 번 · 'days' 오늘 포함 최근 N일 안에 한 번
+class TaskPeriod {
+  static const day = 'day', week = 'week', days = 'days';
+  static const minDays = 2, maxDays = 31;
+}
+
 class TaskItem {
   final String id;
   final String title;
@@ -212,6 +218,11 @@ class TaskItem {
   final String typeIcon;
   final List<TaskField> fields;
   final bool notify; // custom — 완료하면 사장님 폰 알림
+  final String period; // 366차: TaskPeriod
+  final int periodDays; // period == days 일 때 2~31
+  final List<int> weekdays; // 368차: 이 요일에만 나옴 (1월~7일, 비면 타임의 모든 요일)
+  final bool repeat; // 368차: false = 반복 안 함(이번만) — startDate부터 한 번의 주기 동안만 나옴
+  final String startDate; // repeat == false 일 때 시작 날짜 'YYYY-MM-DD'(저장한 날)
 
   const TaskItem({
     required this.id,
@@ -231,7 +242,68 @@ class TaskItem {
     this.typeIcon = 'star',
     this.fields = const [],
     this.notify = false,
+    this.period = TaskPeriod.day,
+    this.periodDays = 7,
+    this.weekdays = const [],
+    this.repeat = true,
+    this.startDate = '',
   });
+
+  /// 366차: 주기가 있는 할 일인지 (이번 주·N일 안에)
+  bool get periodic => period != TaskPeriod.day;
+
+  /// 366차: 업무 날짜 [date]('YYYY-MM-DD') 기준으로 '이번 주기'가 시작된 날짜 (하루짜리는 그날)
+  String windowStart(String date) {
+    final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(date);
+    if (m == null || !periodic) return date;
+    final d = DateTime.utc(int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!));
+    final back = period == TaskPeriod.week ? d.weekday - 1 : periodDays - 1;
+    return dateKey(d.subtract(Duration(days: back)));
+  }
+
+  static DateTime? _parseDay(String d) {
+    final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(d);
+    return m == null ? null : DateTime.utc(int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!));
+  }
+
+  /// 368차: 반복 안 함(이번만)일 때 마지막으로 나오는 날 — 하루짜리는 시작한 날, 이번 주는 그 주 일요일, N일은 시작일 포함 N일째. 반복이면 null
+  String? get lastDate {
+    if (repeat) return null;
+    final s = _parseDay(startDate);
+    if (s == null) return null;
+    final end = switch (period) {
+      TaskPeriod.week => s.add(Duration(days: 7 - s.weekday)),
+      TaskPeriod.days => s.add(Duration(days: periodDays - 1)),
+      _ => s,
+    };
+    return dateKey(end);
+  }
+
+  /// 368차: 그 업무 날짜([date])에 목록에 나오는 할 일인지 — 요일 고정·반복 안 함(기간 지나면 사라짐)
+  bool visibleOn(String date) {
+    final d = _parseDay(date);
+    if (d == null) return true;
+    if (weekdays.isNotEmpty && !weekdays.contains(d.weekday)) return false;
+    if (!repeat && startDate.isNotEmpty) {
+      if (date.compareTo(startDate) < 0) return false;
+      final end = lastDate;
+      if (end != null && date.compareTo(end) > 0) return false;
+    }
+    return true;
+  }
+
+  /// 368차: 반복 안 함인데 기간이 이미 지났는지 (패드에는 안 나오고, 관리자 목록엔 '기간 지남'으로 남아 지울 수 있게)
+  bool expiredOn(String date) {
+    final end = lastDate;
+    return end != null && date.compareTo(end) > 0;
+  }
+
+  /// 366차: 화면에 보일 주기 이름
+  String get periodLabel => switch (period) {
+        TaskPeriod.week => '이번 주 안에',
+        TaskPeriod.days => '$periodDays일 안에',
+        _ => '매일',
+      };
 
   /// 317차: 직접 만든 유형인지
   bool get isCustom => kind == TaskKind.custom;
@@ -259,6 +331,16 @@ class TaskItem {
       typeIcon: TaskType.iconKeys.contains(s(m['typeIcon'])) ? s(m['typeIcon']) : 'star',
       fields: (m['fields'] is List) ? [for (final f in m['fields'] as List) if (f is Map) TaskField.fromMap(f)] : const [],
       notify: m['notify'] == true,
+      weekdays: [
+        for (final w in (m['weekdays'] is List ? m['weekdays'] as List : const []))
+          if (w is int && w >= 1 && w <= 7) w,
+      ]..sort(),
+      repeat: m['repeat'] != false,
+      startDate: s(m['startDate']),
+      period: switch (s(m['period'])) { 'week' => TaskPeriod.week, 'days' => TaskPeriod.days, _ => TaskPeriod.day },
+      periodDays: m['periodDays'] is int && (m['periodDays'] as int) >= TaskPeriod.minDays && (m['periodDays'] as int) <= TaskPeriod.maxDays
+          ? m['periodDays'] as int
+          : 7,
       confirmText: s(m['confirmText']),
       question: s(m['question']),
       unit: s(m['unit']),
@@ -281,6 +363,10 @@ class TaskItem {
         'title': title,
         if (memo.isNotEmpty) 'memo': memo,
         'kind': kind,
+        if (weekdays.isNotEmpty) 'weekdays': weekdays,
+        if (!repeat) ...{'repeat': false, 'startDate': startDate},
+        if (periodic) 'period': period,
+        if (period == TaskPeriod.days) 'periodDays': periodDays,
         if (kind == TaskKind.custom) ...{
           'typeId': typeId,
           'typeLabel': typeLabel,
@@ -304,6 +390,7 @@ class TaskItem {
       };
 
   TaskItem copyWith({
+    String? id,
     String? title,
     String? memo,
     String? kind,
@@ -320,9 +407,14 @@ class TaskItem {
     String? typeIcon,
     List<TaskField>? fields,
     bool? notify,
+    String? period,
+    int? periodDays,
+    List<int>? weekdays,
+    bool? repeat,
+    String? startDate,
   }) =>
       TaskItem(
-        id: id,
+        id: id ?? this.id,
         title: title ?? this.title,
         memo: memo ?? this.memo,
         kind: kind ?? this.kind,
@@ -339,6 +431,11 @@ class TaskItem {
         typeIcon: typeIcon ?? this.typeIcon,
         fields: fields ?? this.fields,
         notify: notify ?? this.notify,
+        period: period ?? this.period,
+        periodDays: periodDays ?? this.periodDays,
+        weekdays: weekdays ?? this.weekdays,
+        repeat: repeat ?? this.repeat,
+        startDate: startDate ?? this.startDate,
       );
 
   /// 화면에 보일 유형 이름 (직접 만든 유형은 만든 이름)
@@ -368,6 +465,17 @@ class TaskShift {
   });
 
   static const dayNames = ['월', '화', '수', '목', '금', '토', '일'];
+
+  /// 368차: 그 업무 날짜에 나오는 할 일만 남긴 타임 (요일 고정·기간 지난 '이번만' 할 일 빼기) — 화면이 이걸로 개수·목록을 셈
+  TaskShift forDate(String date) => TaskShift(
+        id: id,
+        name: name,
+        days: days,
+        start: start,
+        end: end,
+        order: order,
+        tasks: [for (final t in tasks) if (t.visibleOn(date)) t],
+      );
 
   factory TaskShift.fromMap(String id, Map<String, dynamic> m) {
     String s(Object? v, String d) => v is String && TaskShift.timeOk(v) ? v : d;
@@ -643,6 +751,7 @@ class TaskService {
   }) =>
       {
         'date': date,
+        'pkey': '${task.id}|$date', // 366차: 주기 있는 할 일의 지난 완료를 색인 없이 찾는 키
         'shiftId': shift.id,
         'shiftName': shift.name,
         'taskId': task.id,
@@ -662,6 +771,40 @@ class TaskService {
         'doneAt': FieldValue.serverTimestamp(),
         'status': 'done',
       };
+
+  /// 366차: 주기 있는 할 일(이번 주·N일 안에)의 '앞선 날' 완료 기록 — 할 일마다 pkey 범위로 한 번(색인 필요 없음, 몇 개뿐)
+  ///   오늘 기록은 실시간 구독(또는 loadShiftLogs)이 이미 가져오므로 빼고 읽음. 못 읽으면 호출한 쪽이 '없음'으로 처리
+  static Future<List<TaskLog>> loadPeriodLogs(Iterable<TaskItem> tasks, String date) async {
+    final ps = [for (final t in tasks) if (t.periodic) t];
+    if (ps.isEmpty) return const [];
+    final snaps = await Future.wait([
+      for (final t in ps)
+        _logs
+            .where('pkey', isGreaterThanOrEqualTo: '${t.id}|${t.windowStart(date)}')
+            .where('pkey', isLessThan: '${t.id}|$date')
+            .limit(40)
+            .get()
+            .metered(),
+    ]);
+    return [for (final s in snaps) for (final d in s.docs) TaskLog.fromMap(d.id, d.data())];
+  }
+
+  /// 366차: 타임의 할 일마다 '이번 주기' 안의 마지막 완료 기록 (취소 빼고). logs = 그날 기록 + loadPeriodLogs 결과
+  ///   하루짜리 할 일은 그 업무 날짜 기록만, 주기 있는 할 일은 시작일~그 업무 날짜 기록. 할 일 ID로만 맞춤(다른 타임으로 옮겨도 이어짐)
+  static Map<String, TaskLog> latestDoneIn(List<TaskLog> logs, TaskShift shift, String date) {
+    final out = <String, TaskLog>{};
+    for (final t in shift.tasks) {
+      final from = t.windowStart(date);
+      TaskLog? best;
+      for (final l in logs) {
+        if (!l.done || l.taskId != t.id) continue;
+        if (l.date.compareTo(from) < 0 || l.date.compareTo(date) > 0) continue;
+        if (best == null || (l.doneAt ?? DateTime(3000)).isAfter(best.doneAt ?? DateTime(3000))) best = l;
+      }
+      if (best != null) out[t.id] = best;
+    }
+    return out;
+  }
 
   /// 326차: 재고 앱 [내 업무] — 한 타임의 그 업무 날짜 기록을 한 번만 읽기(실시간 리스너 없이). 같음 조건 둘이라 색인 필요 없음
   static Future<List<TaskLog>> loadShiftLogs(String date, String shiftId) async {

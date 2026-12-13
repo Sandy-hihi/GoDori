@@ -11,6 +11,7 @@ import 'package:boardpad/services/task_service.dart';
 import 'package:boardpad/utils/csv_export.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart';
+import 'package:boardpad/widgets/period_logs.dart';
 import 'package:boardpad/widgets/stock_item_picker.dart';
 import 'package:boardpad/widgets/task_kind_manager.dart';
 import 'package:boardpad/widgets/admin_sidebar.dart';
@@ -133,7 +134,11 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
     final date = dateKey(day);
     return StreamBuilder<List<TaskLog>>(
       stream: _sideLogsFor(date),
-      builder: (context, snap) {
+      builder: (context, snap) => PeriodLogsBuilder(
+        shifts: shifts,
+        date: date,
+        logs: snap.data ?? const <TaskLog>[],
+        builder: (context, merged) {
         final logs = snap.data ?? const <TaskLog>[];
         final todays = shifts.where((s) => s.days.contains(day.weekday)).toList();
         final done = logs.where((l) => l.done).toList()
@@ -147,14 +152,14 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
         final dayText = '${day.month}월 ${day.day}일 (${TaskShift.dayNames[day.weekday - 1]})';
         const muted = TextStyle(color: kAdminMuted);
         return ListView(padding: const EdgeInsets.only(bottom: 24), children: [
-          _nowCard(cur?.$1, logs),
+          _nowCard(cur?.$1.forDate(date), merged, date),
           AdminPanel(
             icon: Icons.today_rounded,
             title: '$dayText 타임',
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
             child: todays.isEmpty
                 ? const Text('이 요일에 정해진 타임이 없어요.', style: muted)
-                : Column(children: [for (final s in todays) _miniProgress(s, logs, s.id == cur?.$1.id)]),
+                : Column(children: [for (final s in todays) _miniProgress(s, merged, s.id == cur?.$1.id, date)]),
           ),
           AdminPanel(
             icon: Icons.people_alt_outlined,
@@ -210,12 +215,13 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
                   ]),
           ),
         ]);
-      },
+        },
+      ),
     );
   }
 
   /// 245차: 지금 타임 — 진행·남은 일
-  Widget _nowCard(TaskShift? s, List<TaskLog> logs) {
+  Widget _nowCard(TaskShift? s, List<TaskLog> logs, String date) {
     if (s == null) {
       return const AdminPanel(
         icon: Icons.schedule_rounded,
@@ -224,7 +230,7 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
         child: Text('지금은 정해진 타임이 없어요.', style: TextStyle(color: kAdminMuted)),
       );
     }
-    final done = TaskService.latestDone(logs, s.id);
+    final done = TaskService.latestDoneIn(logs, s, date);
     final left = s.tasks.where((t) => !done.containsKey(t.id)).toList();
     final count = s.tasks.length - left.length;
     final all = s.tasks.isNotEmpty && left.isEmpty;
@@ -274,8 +280,9 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
   }
 
   /// 245차: 타임 한 줄 진행 막대 (지금 타임은 굵게)
-  Widget _miniProgress(TaskShift s, List<TaskLog> logs, bool now) {
-    final done = TaskService.latestDone(logs, s.id);
+  Widget _miniProgress(TaskShift s, List<TaskLog> logs, bool now, String date) {
+    s = s.forDate(date);
+    final done = TaskService.latestDoneIn(logs, s, date);
     final count = s.tasks.where((t) => done.containsKey(t.id)).length;
     final all = s.tasks.isNotEmpty && count == s.tasks.length;
     return Padding(
@@ -332,14 +339,19 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
     final isToday = _day == _todayKst();
     return StreamBuilder<List<TaskLog>>(
       stream: _logsFor(date),
-      builder: (context, snap) {
+      builder: (context, snap) => PeriodLogsBuilder(
+        shifts: shown,
+        date: date,
+        logs: snap.data ?? const <TaskLog>[],
+        builder: (context, merged) {
         final logs = snap.data ?? const <TaskLog>[];
         // 241차: 고른 날 요약 (보이는 타임 기준)
         var total = 0, done = 0;
         for (final s in shown) {
-          final d = TaskService.latestDone(logs, s.id);
-          total += s.tasks.length;
-          done += s.tasks.where((t) => d.containsKey(t.id)).length;
+          final sv = s.forDate(date);
+          final d = TaskService.latestDoneIn(merged, sv, date);
+          total += sv.tasks.length;
+          done += sv.tasks.where((t) => d.containsKey(t.id)).length;
         }
         final people = {for (final l in logs) if (l.doneBy.isNotEmpty) l.doneBy};
         return ListView(padding: const EdgeInsets.only(top: 16, bottom: 24), children: [
@@ -415,15 +427,17 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
                 padding: EdgeInsets.only(bottom: 10),
                 child: AdminBadge('이 요일에 정해진 타임이 없어서 모든 타임을 보여 줘요.', color: kAdminMuted, icon: Icons.info_outline),
               ),
-            for (final s in shown) _shiftBoard(s, logs),
+            for (final s in shown) _shiftBoard(s, merged, date),
           ],
         ]);
-      },
+        },
+      ),
     );
   }
 
-  Widget _shiftBoard(TaskShift s, List<TaskLog> logs) {
-    final done = TaskService.latestDone(logs, s.id);
+  Widget _shiftBoard(TaskShift s, List<TaskLog> logs, String date) {
+    s = s.forDate(date);
+    final done = TaskService.latestDoneIn(logs, s, date);
     final count = s.tasks.where((t) => done.containsKey(t.id)).length;
     final all = count == s.tasks.length && count > 0;
     final ratio = s.tasks.isEmpty ? 0.0 : count / s.tasks.length;
@@ -597,6 +611,13 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
                   Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                     Text(s.tasks[j].title, style: const TextStyle(fontWeight: FontWeight.w700)),
                     AdminBadge(s.tasks[j].isCustom ? s.tasks[j].kindLabel : _kinds.labelOf(s.tasks[j].kind), color: _kindColor(s.tasks[j].kind)),
+                    if (s.tasks[j].periodic) AdminBadge(s.tasks[j].periodLabel, color: kAdminInfo, icon: Icons.date_range_outlined),
+                    if (s.tasks[j].weekdays.isNotEmpty)
+                      AdminBadge('${[for (final d in s.tasks[j].weekdays) TaskShift.dayNames[d - 1]].join('·')}요일만', color: kAdminInfo, icon: Icons.event_repeat_outlined),
+                    if (!s.tasks[j].repeat)
+                      s.tasks[j].expiredOn(dateKey(_todayKst()))
+                          ? const AdminBadge('기간 지남 · 패드에서 사라짐 (지워도 돼요)', color: kAdminMuted, icon: Icons.history_toggle_off_rounded)
+                          : AdminBadge('이번만${s.tasks[j].lastDate == null ? '' : ' (~${int.parse(s.tasks[j].lastDate!.substring(5, 7))}/${int.parse(s.tasks[j].lastDate!.substring(8, 10))})'}', color: kAdminWarn, icon: Icons.looks_one_outlined),
                     if (s.tasks[j].isCustom && s.tasks[j].notify) const AdminBadge('사장님 알림', color: kAdminWarn, icon: Icons.notifications_active_outlined),
                     if (s.tasks[j].linksStock)
                       AdminBadge('재고 ${s.tasks[j].stockName} ${s.tasks[j].stockMode == 'set' ? '수량으로' : '빼기'}',
@@ -644,6 +665,13 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
               icon: Icons.add_circle_outline_rounded,
               label: '할 일 추가',
               onPressed: s.tasks.length >= TaskService.maxTasks ? null : () => _editTask(s, null),
+            ),
+            AdminToolButton(
+              icon: Icons.move_down_rounded,
+              label: '다른 타임에서 가져오기',
+              onPressed: s.tasks.length >= TaskService.maxTasks || (_shifts ?? const <TaskShift>[]).where((o) => o.id != s.id && o.tasks.isNotEmpty).isEmpty
+                  ? null
+                  : () => _importTasks(s),
             ),
           ]),
         ),
@@ -723,6 +751,32 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
       ),
     );
     if (s != null) await _guard(() => TaskService.saveShift(s), old == null ? '타임을 만들었어요. 이제 할 일을 추가해 주세요.' : '저장했어요.');
+  }
+
+  /// 366차: 다른 타임의 할 일을 이 타임으로 — 옮기기(원래 타임에서 사라짐, 같은 할 일이라 주기 완료도 이어짐) 또는 복사(둘 다 남음, 따로 완료)
+  Future<void> _importTasks(TaskShift target) async {
+    final shifts = _shifts ?? const <TaskShift>[];
+    final others = [for (final o in shifts) if (o.id != target.id && o.tasks.isNotEmpty) o];
+    final r = await showDialog<_ImportPick>(
+      context: context,
+      builder: (_) => _ImportTasksDialog(target: target, others: others, room: TaskService.maxTasks - target.tasks.length),
+    );
+    if (r == null || r.picks.isEmpty) return;
+    await _guard(() async {
+      final added = [
+        for (final list in r.picks.values)
+          for (final t in list) r.move ? t : t.copyWith(id: TaskService.newId()),
+      ];
+      // 먼저 이 타임에 넣고, 그다음 원래 타임에서 뺌 (중간에 끊겨도 할 일이 사라지지는 않게)
+      await TaskService.saveShift(target.copyWith(tasks: [...target.tasks, ...added]));
+      if (r.move) {
+        for (final o in others) {
+          final ids = {for (final t in r.picks[o.id] ?? const <TaskItem>[]) t.id};
+          if (ids.isEmpty) continue;
+          await TaskService.saveShift(o.copyWith(tasks: [for (final t in o.tasks) if (!ids.contains(t.id)) t]));
+        }
+      }
+    }, r.move ? '${r.count}개를 \'${target.name}\' 타임으로 옮겼어요.' : '${r.count}개를 \'${target.name}\' 타임에 복사했어요.');
   }
 
   Future<void> _editTask(TaskShift s, int? index) async {
@@ -1012,6 +1066,98 @@ class _ShiftDialogState extends State<_ShiftDialog> {
 }
 
 /// 317차: 할 일 추가 창의 유형 카드 한 장
+/// 366차: 다른 타임에서 가져오기 — 고른 할 일(타임 ID → 할 일들)과 옮기기/복사
+class _ImportPick {
+  final bool move;
+  final Map<String, List<TaskItem>> picks;
+  const _ImportPick(this.move, this.picks);
+  int get count => picks.values.fold(0, (a, b) => a + b.length);
+}
+
+class _ImportTasksDialog extends StatefulWidget {
+  final TaskShift target;
+  final List<TaskShift> others;
+  final int room; // 이 타임에 더 넣을 수 있는 개수
+  const _ImportTasksDialog({required this.target, required this.others, required this.room});
+
+  @override
+  State<_ImportTasksDialog> createState() => _ImportTasksDialogState();
+}
+
+class _ImportTasksDialogState extends State<_ImportTasksDialog> {
+  bool _move = true;
+  final Set<String> _sel = {}; // '타임ID|할일ID'
+
+  @override
+  Widget build(BuildContext context) {
+    return ToolDialogShell(
+      icon: Icons.move_down_rounded,
+      title: '\'${widget.target.name}\' 타임으로 가져오기',
+      subtitle: '가져올 할 일을 골라 주세요. (최대 ${widget.room}개 더 넣을 수 있어요)',
+      width: 560,
+      children: [
+        ToolSegment<bool>(
+          value: _move,
+          onChanged: (v) => setState(() => _move = v),
+          options: const [(true, '옮기기', null), (false, '복사', null)],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _move
+              ? '원래 타임에서는 사라지고 이 타임으로 이사해요. 이미 한 완료 기록과 이번 주 완료도 그대로 이어져요.'
+              : '원래 타임에도 남고, 이 타임에 같은 할 일이 하나 더 생겨요. 완료는 따로따로 해요.',
+          style: const TextStyle(fontSize: 12.5, color: kAdminMuted, height: 1.4),
+        ),
+        const SizedBox(height: 10),
+        for (final o in widget.others) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 8, bottom: 2),
+            child: Text('${o.name}  ${o.start}~${o.end}', style: const TextStyle(fontWeight: FontWeight.w800)),
+          ),
+          for (final t in o.tasks)
+            CheckboxListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: _sel.contains('${o.id}|${t.id}'),
+              onChanged: (v) => setState(() {
+                final k = '${o.id}|${t.id}';
+                if (v == true) {
+                  if (_sel.length < widget.room) _sel.add(k);
+                } else {
+                  _sel.remove(k);
+                }
+              }),
+              title: Text(t.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                [if (t.periodic) t.periodLabel, _AdminTasksScreenState._taskDetail(t)].where((e) => e.isNotEmpty).join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+        ],
+      ],
+      actions: [
+        ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context)),
+        ToolDialogButton(
+          label: _sel.isEmpty ? '고르세요' : (_move ? '${_sel.length}개 옮기기' : '${_sel.length}개 복사'),
+          primary: true,
+          onPressed: _sel.isEmpty
+              ? null
+              : () {
+                  final picks = <String, List<TaskItem>>{};
+                  for (final o in widget.others) {
+                    final list = [for (final t in o.tasks) if (_sel.contains('${o.id}|${t.id}')) t];
+                    if (list.isNotEmpty) picks[o.id] = list;
+                  }
+                  Navigator.pop(context, _ImportPick(_move, picks));
+                },
+        ),
+      ],
+    );
+  }
+}
+
 class _KindEntry {
   final String kind; // plain·confirm·number·expiry·custom
   final String typeId; // custom일 때만
@@ -1046,6 +1192,10 @@ class _TaskDialogState extends State<_TaskDialog> {
   late final _confirm = TextEditingController(text: widget.task.confirmText);
   late final _question = TextEditingController(text: widget.task.question);
   late final _unit = TextEditingController(text: widget.task.unit);
+  late String _period = widget.task.period; // 366차: 매일 | 이번 주 안에 | N일 안에
+  late final _periodDays = TextEditingController(text: '${widget.task.periodDays}');
+  late final Set<int> _weekdays = {...widget.task.weekdays}; // 368차: 이 요일에만 나옴 (비면 타임의 모든 요일)
+  late bool _repeat = widget.task.repeat; // 368차: false = 이번만(지금부터 한 번의 주기 동안만)
   late String _kind = widget.task.kind;
   late String _typeId = widget.task.typeId; // 317차: kind == custom 일 때 고른 직접 만든 유형
   late TaskKindConfig _config = widget.config;
@@ -1064,7 +1214,7 @@ class _TaskDialogState extends State<_TaskDialog> {
 
   @override
   void dispose() {
-    for (final c in [_title, _memo, _confirm, _question, _unit]) {
+    for (final c in [_title, _memo, _confirm, _question, _unit, _periodDays]) {
       c.dispose();
     }
     for (final d in _portions) {
@@ -1347,6 +1497,18 @@ class _TaskDialogState extends State<_TaskDialog> {
     final drafts = [for (final d in _portions) if (d.name.text.trim().isNotEmpty) d];
     final names = drafts.map((d) => d.name.text.trim()).toList();
     if (_kind == TaskKind.expiry && names.toSet().length != names.length) return setState(() => _error = '같은 소분 품목 이름이 두 번 있어요.');
+    final days = int.tryParse(_periodDays.text.trim());
+    // 368차: '이번만'은 저장한 날부터 세기 시작 (이미 이번만이고 주기가 안 바뀌었으면 처음 날짜 그대로)
+    final kNow = kst(DateTime.now());
+    final todayKey = dateKey(DateTime.utc(kNow.year, kNow.month, kNow.day));
+    final keepStart = !widget.task.repeat &&
+        widget.task.startDate.isNotEmpty &&
+        widget.task.period == _period &&
+        (_period != TaskPeriod.days || widget.task.periodDays == days);
+    final startDate = keepStart ? widget.task.startDate : todayKey;
+    if (_period == TaskPeriod.days && (days == null || days < TaskPeriod.minDays || days > TaskPeriod.maxDays)) {
+      return setState(() => _error = '며칠 안에 할지 ${TaskPeriod.minDays}~${TaskPeriod.maxDays} 사이 숫자로 써 주세요.');
+    }
     Navigator.pop(
       context,
       widget.task.copyWith(
@@ -1358,6 +1520,11 @@ class _TaskDialogState extends State<_TaskDialog> {
         typeIcon: type?.icon ?? widget.task.typeIcon,
         fields: _kind == TaskKind.custom ? (type?.fields ?? widget.task.fields) : const [],
         notify: _kind == TaskKind.custom ? (type?.notify ?? widget.task.notify) : false,
+        period: _period,
+        periodDays: _period == TaskPeriod.days ? days! : widget.task.periodDays,
+        weekdays: _repeat ? (_weekdays.toList()..sort()) : const <int>[],
+        repeat: _repeat,
+        startDate: _repeat ? '' : startDate,
         confirmText: _confirm.text.trim(),
         question: _question.text.trim(),
         unit: _unit.text.trim(),
@@ -1386,6 +1553,70 @@ class _TaskDialogState extends State<_TaskDialog> {
         const SizedBox(height: 14),
         const ToolFieldLabel('설명 (선택)'),
         TextField(controller: _memo, maxLength: 100, decoration: deco('예: 냉장고 2번 칸, 소분 통에 날짜 스티커')),
+        const SizedBox(height: 14),
+        const ToolFieldLabel('반복'),
+        ToolSegment<bool>(
+          value: _repeat,
+          onChanged: (v) => setState(() => _repeat = v),
+          options: const [(true, '반복', null), (false, '이번만 (한 번)', null)],
+        ),
+        const SizedBox(height: 14),
+        ToolFieldLabel(_repeat ? '얼마나 자주 해야 하나요?' : '언제까지 하면 되나요?'),
+        ToolSegment<String>(
+          value: _period,
+          onChanged: (v) => setState(() => _period = v),
+          options: _repeat
+              ? const [(TaskPeriod.day, '매일', null), (TaskPeriod.week, '매주 한 번', null), (TaskPeriod.days, 'N일마다 한 번', null)]
+              : const [(TaskPeriod.day, '오늘 하루만', null), (TaskPeriod.week, '이번 주 안에', null), (TaskPeriod.days, 'N일 안에', null)],
+        ),
+        if (_period == TaskPeriod.days) ...[
+          const SizedBox(height: 8),
+          Row(children: [
+            SizedBox(
+              width: 90,
+              child: TextField(
+                controller: _periodDays,
+                keyboardType: TextInputType.number,
+                maxLength: 2,
+                decoration: deco('예: 3'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(_repeat ? '일마다 (오늘 포함)' : '일 안에 (오늘 포함)'),
+          ]),
+        ],
+        const SizedBox(height: 6),
+        Text(
+          _repeat
+              ? switch (_period) {
+                  TaskPeriod.week => '매주 월~일 중 아무 때나 한 번 완료하면 그 주는 \'완료\'로 보이고, 다음 월요일에 다시 나와요.',
+                  TaskPeriod.days => '한 번 완료하면 오늘 포함 N일 동안 \'완료\'로 보이고, 그 뒤엔 다시 나와요.',
+                  _ => '매일 새로 시작해요 — 전날 완료는 이어지지 않아요. 그만하려면 지우세요.',
+                }
+              : switch (_period) {
+                  TaskPeriod.week => '저장한 날이 있는 이번 주(일요일까지)에만 나오고, 지나면 패드에서 사라져요.',
+                  TaskPeriod.days => '저장한 날부터 N일 동안만 나오고, 지나면 패드에서 사라져요.',
+                  _ => '저장한 날 하루만 나오고, 지나면 패드에서 사라져요.',
+                },
+          style: const TextStyle(fontSize: 12.5, color: kAdminMuted, height: 1.4),
+        ),
+        if (_repeat) ...[
+          const SizedBox(height: 14),
+          const ToolFieldLabel('나오는 요일 (선택)'),
+          Wrap(spacing: 8, runSpacing: 6, children: [
+            for (var d = 1; d <= 7; d++)
+              FilterChip(
+                label: Text(TaskShift.dayNames[d - 1]),
+                selected: _weekdays.contains(d),
+                onSelected: (v) => setState(() => v ? _weekdays.add(d) : _weekdays.remove(d)),
+              ),
+          ]),
+          const SizedBox(height: 4),
+          Text(
+            _weekdays.isEmpty ? '고르지 않으면 이 타임이 있는 요일마다 나와요.' : '고른 요일에만 나와요. (타임이 없는 요일은 어차피 안 나와요)',
+            style: const TextStyle(fontSize: 12.5, color: kAdminMuted, height: 1.4),
+          ),
+        ],
         const SizedBox(height: 18),
         const ToolFieldLabel('[완료]를 누르면'),
         _kindCards(),

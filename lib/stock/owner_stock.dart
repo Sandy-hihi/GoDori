@@ -5,6 +5,7 @@ import 'package:boardpad/services/stock_live_service.dart';
 import 'package:boardpad/services/stock_service.dart';
 import 'package:boardpad/services/task_service.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
+import 'package:boardpad/widgets/period_logs.dart';
 import 'package:boardpad/widgets/stock_order_undo.dart';
 import 'package:boardpad/widgets/stock_pad.dart';
 
@@ -708,10 +709,14 @@ class _OwnerTasksScreenState extends State<OwnerTasksScreen> {
                         stream: _logsFor(dateKey(day)),
                         builder: (context, ls) {
                           if (ls.hasError) return Center(child: Text('읽지 못했어요: ${ls.error}', style: const TextStyle(color: _red)));
-                          final logs = ls.data ?? const <TaskLog>[];
-                          return ListView(padding: const EdgeInsets.fromLTRB(12, 4, 12, 20), children: [
-                            for (final s in todays) _shiftCard(s, logs, now: cur != null && cur.$1.id == s.id && cur.$2 == day),
-                          ]);
+                          return PeriodLogsBuilder(
+                            shifts: todays,
+                            date: dateKey(day),
+                            logs: ls.data ?? const <TaskLog>[],
+                            builder: (context, merged) => ListView(padding: const EdgeInsets.fromLTRB(12, 4, 12, 20), children: [
+                              for (final s in todays) _shiftCard(s, merged, dateKey(day), now: cur != null && cur.$1.id == s.id && cur.$2 == day),
+                            ]),
+                          );
                         },
                       ),
               ),
@@ -720,8 +725,9 @@ class _OwnerTasksScreenState extends State<OwnerTasksScreen> {
         ),
       );
 
-  Widget _shiftCard(TaskShift s, List<TaskLog> logs, {required bool now}) {
-    final done = TaskService.latestDone(logs, s.id);
+  Widget _shiftCard(TaskShift s, List<TaskLog> logs, String date, {required bool now}) {
+    s = s.forDate(date);
+    final done = TaskService.latestDoneIn(logs, s, date);
     final total = s.tasks.length;
     final n = s.tasks.where((t) => done.containsKey(t.id)).length;
     return Card(

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'package:boardpad/services/stock_live_service.dart';
 import 'package:boardpad/services/task_service.dart';
+import 'package:boardpad/widgets/period_logs.dart';
 
 /// 237차 매장용 패드(방 0) [업무] 탭 — 지금 타임의 할 일을 보고 [완료]
 ///   [완료] → 한 사람 이름 고르기 + 유형별 입력(그냥·확인 문구·숫자·유통기한) → 완료 기록(taskLogs)
@@ -29,6 +30,7 @@ class _TasksPadPanelState extends State<TasksPadPanel> {
   String? _picked; // 직원이 고른 타임 (null = 지금 타임 자동)
   String? _logDate;
   Stream<List<TaskLog>>? _logs;
+  int _periodRefresh = 0; // 366차: 앞선 날 완료를 취소했을 때 주기 기록을 다시 읽게
   Timer? _tick;
   List<String> _staffNames = const [];
   StreamSubscription? _staffSub;
@@ -97,6 +99,7 @@ class _TasksPadPanelState extends State<TasksPadPanel> {
     if (ok != true) return;
     try {
       await TaskService.cancel(log.id);
+      if (mounted && log.date != _logDate) setState(() => _periodRefresh++); // 366차: 앞선 날 기록이면 주기 기록 다시 읽기
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('취소하지 못했어요: $e')));
     }
@@ -121,6 +124,23 @@ class _TasksPadPanelState extends State<TasksPadPanel> {
       ]),
     );
   }
+
+  /// 366차: 이번 주·N일 안에 하는 할 일 표시 ('매일'은 안 보임)
+  Widget _periodBadge(TaskItem t) {
+    if (!t.periodic) return const SizedBox.shrink();
+    return Container(
+      margin: const EdgeInsets.only(left: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(color: const Color(0xFFFFF1E0), borderRadius: BorderRadius.circular(10)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        const Icon(Icons.date_range_outlined, size: 14, color: Color(0xFFB45F06)),
+        const SizedBox(width: 4),
+        Text(t.periodLabel, style: const TextStyle(fontSize: 13, color: Color(0xFFB45F06), fontWeight: FontWeight.w600)),
+      ]),
+    );
+  }
+
+  static String _md(String d) => d.length >= 10 ? '${int.parse(d.substring(5, 7))}/${int.parse(d.substring(8, 10))}' : d;
 
   Widget _taskCard(int i, TaskShift shift, String date, TaskItem t, TaskLog? log) {
     final done = log != null;
@@ -153,6 +173,7 @@ class _TasksPadPanelState extends State<TasksPadPanel> {
                     )),
               ),
               _kindBadge(t),
+              _periodBadge(t),
             ]),
             if (t.memo.isNotEmpty)
               Padding(
@@ -163,7 +184,7 @@ class _TasksPadPanelState extends State<TasksPadPanel> {
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
-                  '✓ ${log.doneBy} · ${_hm(log.doneAt)}${log.summary.isEmpty ? '' : ' · ${log.summary}'}',
+                  '✓ ${log.doneBy} · ${log.date != date ? '${_md(log.date)} ' : ''}${_hm(log.doneAt)}${log.summary.isEmpty ? '' : ' · ${log.summary}'}',
                   style: const TextStyle(fontSize: 15, color: _green, fontWeight: FontWeight.w600),
                 ),
               ),
@@ -212,15 +233,21 @@ class _TasksPadPanelState extends State<TasksPadPanel> {
           }
           final now = DateTime.now();
           final current = TaskService.currentShift(shifts, now);
-          final shift = shifts.where((s) => s.id == _picked).firstOrNull ?? current?.$1 ?? shifts.first;
-          final active = shift.activeDate(now);
+          final picked = shifts.where((s) => s.id == _picked).firstOrNull ?? current?.$1 ?? shifts.first;
+          final active = picked.activeDate(now);
           final k = kst(now);
           final day = active ?? DateTime.utc(k.year, k.month, k.day);
           final date = dateKey(day);
+          final shift = picked.forDate(date); // 368차: 그날 나오는 할 일만 (요일 고정·기간 지난 '이번만' 빼기)
           return StreamBuilder<List<TaskLog>>(
             stream: _logsFor(date),
-            builder: (context, logSnap) {
-              final done = TaskService.latestDone(logSnap.data ?? const [], shift.id);
+            builder: (context, logSnap) => PeriodLogsBuilder(
+              shifts: [shift],
+              date: date,
+              logs: logSnap.data ?? const [],
+              refresh: _periodRefresh,
+              builder: (context, merged) {
+              final done = TaskService.latestDoneIn(merged, shift, date);
               final count = shift.tasks.where((t) => done.containsKey(t.id)).length;
               return ListView(padding: const EdgeInsets.all(20), children: [
                 Center(
@@ -286,7 +313,8 @@ class _TasksPadPanelState extends State<TasksPadPanel> {
                   ),
                 ),
               ]);
-            },
+              },
+            ),
           );
         },
       ),
@@ -716,7 +744,7 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
                             final d = await showDatePicker(
                               context: context,
                               firstDate: now.subtract(const Duration(days: 1)),
-                              lastDate: now.add(const Duration(days: 730)),
+                              lastDate: now.add(const Duration(days: 3650)),
                               initialDate: r.expires ?? now.add(const Duration(days: 3)),
                               helpText: '유통기한',
                             );

@@ -318,6 +318,12 @@ class StockLiveService {
       .metered()
       .map((s) => [for (final d in s.docs) StockReport.fromMap(d.id, d.data())]);
 
+  /// 328차: 아직 처리 안 된(open) 신고 — 신고 창이 '이미 신고된 품목'을 보여 주려고 한 번만 읽음(색인 필요 없음, 최대 50개)
+  static Future<List<StockReport>> loadOpenReports() async {
+    final s = await _reports.where('status', isEqualTo: 'open').limit(50).get().metered();
+    return [for (final d in s.docs) StockReport.fromMap(d.id, d.data())];
+  }
+
   static Future<void> resolveReport(String id) =>
       _reports.doc(id).update({'status': 'done', 'doneAt': FieldValue.serverTimestamp()});
 

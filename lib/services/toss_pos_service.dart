@@ -280,6 +280,7 @@ class TossPosOrder {
   final String number; // 포스 주문 번호 (없을 수 있음)
   final bool godori; // 고도리가 만든 주문(패드 주문으로 시작한 계산서)
   final DateTime? at; // 결제 완료(취소) 시각
+  final DateTime? createdAt; // 365차: 포스에 주문이 처음 들어간(입력) 시각 — 주문 기록 날짜·매출은 이 시각 기준
   final int total;
   final int discount;
   final List<TossPosLine> lines;
@@ -289,10 +290,14 @@ class TossPosOrder {
     required this.number,
     required this.godori,
     required this.at,
+    this.createdAt,
     required this.total,
     required this.discount,
     required this.lines,
   });
+
+  /// 365차: 날짜를 가를 때 쓰는 시각 — 입력 시각(없으면 결제 시각)
+  DateTime? get enteredAt => createdAt ?? at;
 
   bool get cancelled => state == 'CANCELLED';
 
@@ -304,6 +309,7 @@ class TossPosOrder {
         number: '${j['number'] ?? ''}',
         godori: j['godori'] == true,
         at: DateTime.tryParse('${j['at'] ?? ''}'),
+        createdAt: DateTime.tryParse('${j['createdAt'] ?? ''}'),
         total: _int(j['total']),
         discount: _int(j['discount']),
         lines: [for (final l in (j['lines'] as List? ?? const [])) if (l is Map) TossPosLine.fromJson(Map<String, dynamic>.from(l))],
