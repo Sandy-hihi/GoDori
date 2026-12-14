@@ -1340,9 +1340,11 @@ test('115차: 1번·2번 손님 자리 맞교환 — 각자 주문이 서로 바
   assert.ok(data.rooms.get('platform6/1').settledAt && data.rooms.get('platform6/2').settledAt); // 두 패드 처음 화면
   // 관리자 방 현황판 '결제 대기 비우기'
   assert.equal((await call('POST', '/api/toss/room-clear', { token: 'pad3', body: { room: 2 } })).status, 403);
+  data.rooms.get('platform6/2').stay = { v: 1, groups: [{ at: 1, people: { g: 2 } }] }; // 384차: 입실 기록이 있는 방
   const c = await call('POST', '/api/toss/room-clear', { token: 'admin', body: { room: 2 } });
   assert.equal(c.body.cleared, 1);
   assert.equal(c.body.orders, 1); // 116차: 진행 중 주문(a)도 완료로
+  assert.equal(data.rooms.get('platform6/2').stay, null); // 384차: 방 비우기는 입실 기록도 지움
   assert.deepEqual(data.rooms.get('platform6/2').open, []);
   assert.equal((await data.getOrder('platform6', 'a')).status, 'completed');
   assert.ok(data.rooms.get('platform6/2').settledAt);

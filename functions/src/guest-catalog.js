@@ -196,6 +196,7 @@ function buildCatalog({ store, name, games, genres, storeInfo, nowMs, sharedVide
 // ── 메뉴 스냅샷 (334차, 4단계) ──
 // 손님 폰이 주문 화면에서 보는 메뉴. 게임 목록과 따로 파일(menu-{v}.json)로 만들어 둠 — 메뉴 읽기는 문서 수만큼이라 한 시간에 한 번만 새로 만듦.
 // 허용한 칸만: 이름·카테고리·가격·사진·품절·옵션(이름·가격·필수·최대 개수·품절)·번역. 가격은 보여주기용 — 진짜 가격은 주문 때 서버가 메뉴 문서로 다시 계산.
+const { padVisible } = require('./menu-visibility');
 const MENU_LANGS = ['en', 'zh', 'ja'];
 
 function trOf(src, field) {
@@ -263,7 +264,7 @@ function buildMenu({ store, menus, categories, nowMs }) {
   const order = new Map(list.map((n, i) => [n, i]));
   const items = [];
   for (const m of menus || []) {
-    if (!m) continue;
+    if (!m || !padVisible(m)) continue; // 392차: 포스 전용 메뉴는 손님 폰에 안 보임
     const it = pickMenu(m.id, m);
     if (!it.name || !order.has(it.category)) continue; // 매장 카테고리에 없는 메뉴는 손님 패드에도 안 보임
     items.push(it);

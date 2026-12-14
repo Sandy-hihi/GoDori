@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:boardpad/services/store_features.dart';
+import 'package:boardpad/utils/menu_visibility.dart';
 import 'package:boardpad/services/translate_sync.dart';
 import 'admin_store_settings_screen.dart';
 import 'admin_home_layout_screen.dart';
@@ -693,6 +694,13 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
       text: isEditMode ? existingMenu['price'].toString() : '',
     );
 
+    // 392차: PC 포스 연동 매장(features.pcPos)에서만 보이는 칸 — 노출 범위·포스용 이름. 꺼진 매장은 이 칸을 건드리지도 않음
+    final bool pcOn = StoreFeaturesService.last?.pcPos == true;
+    String menuVisibility = isEditMode ? menuVisibilityOf(existingMenu) : 'both';
+    final TextEditingController posNameController = TextEditingController(
+      text: isEditMode && existingMenu['posName'] is String ? existingMenu['posName'] as String : '',
+    );
+
     Uint8List? selectedImageBytes;
     String currentImageUrl = isEditMode ? (existingMenu['imageUrl'] ?? '') : '';
     bool isUploading = false;
@@ -841,6 +849,24 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                             decoration: toolInput(label: '기본 가격 (원)'),
                             keyboardType: TextInputType.number,
                           ),
+                          if (pcOn) ...[
+                            const SizedBox(height: 16),
+                            DropdownButtonFormField<String>(
+                              initialValue: menuVisibility,
+                              decoration: toolInput(label: '노출 범위'),
+                              items: const [
+                                DropdownMenuItem(value: 'both', child: Text('패드·포스 둘 다 (기본)')),
+                                DropdownMenuItem(value: 'pos', child: Text('포스에만 (손님 패드·폰에 안 보임)')),
+                                DropdownMenuItem(value: 'pad', child: Text('패드에만 (포스 목록에 안 나옴)')),
+                              ],
+                              onChanged: (value) => setState(() => menuVisibility = value ?? 'both'),
+                            ),
+                            const SizedBox(height: 16),
+                            TextField(
+                              controller: posNameController,
+                              decoration: toolInput(label: '포스용 이름 (영수증·주방주문서, 비우면 메뉴 이름)'),
+                            ),
+                          ],
                           const SizedBox(height: 24),
                           const Divider(height: 1),
                           const SizedBox(height: 16),
@@ -1100,6 +1126,20 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                                   ),
                                 };
 
+                                // 392차: 값이 기본(둘 다·이름 비움)이면 칸을 아예 안 둠 — 예전 메뉴와 똑같은 모양
+                                if (pcOn) {
+                                  final posName = posNameController.text.trim();
+                                  if (menuVisibility != 'both') {
+                                    menuData['visibility'] = menuVisibility;
+                                  } else if (isEditMode) {
+                                    menuData['visibility'] = FieldValue.delete();
+                                  }
+                                  if (posName.isNotEmpty) {
+                                    menuData['posName'] = posName;
+                                  } else if (isEditMode) {
+                                    menuData['posName'] = FieldValue.delete();
+                                  }
+                                }
                                 if (isEditMode) {
                                   // 다른 카테고리로 옮기면 그 카테고리 맨 뒤로 (예전 카테고리의 순서 번호는 버림)
                                   if (existingMenu['category'] != category) {

@@ -165,6 +165,7 @@ function createHandler({
   guest = null, // 327차: 손님 폰 게임 목록(src/guest-catalog.js) — 없으면 /api/guest/* 는 503
   credits = null, // 338차: AI 크레딧 계량(src/credits.js) — 운영자 페이지 월 한도·사용량. 없으면 /api/ops/credits 는 빈 값
   stay = null, // 377차: 방 입실·인원 추가·퇴실 + 시간 요금(src/stay-routes.js) — 없으면 /api/stay/* 는 503
+  pcpos = null, // 392차: PC 포스 연동(src/pcpos-routes.js) — /api/pcpos/*(포스 기기)·/api/ops/pcpos/*(운영자). 없으면 503
 }) {
   const limit = createLimiter(now);
 
@@ -630,7 +631,8 @@ function createHandler({
     // 59차: 매장 기능 켜기·끄기 { storeId, adminDashboard?, tossPos? }
     if (path === '/api/ops/store-features' && req.method === 'POST') {
       const storeId = cleanStoreId(body.storeId);
-      const fields = cleanFeatures(body);
+      let fields = cleanFeatures(body);
+      if (pcpos && pcpos.beforeFeatureChange) fields = await pcpos.beforeFeatureChange(storeId, fields); // 392차: pcPos 켜면 토스 연결 확인 + 앱 표시용 tossPos 같이
       const prevToss = Object.prototype.hasOwnProperty.call(fields, 'tossPos') && toss && toss.onTossOff ? ((await stores.getAccount(storeId)) || {}).features : null;
       const features = await stores.setFeatures(storeId, fields);
       // 358차: 토스 연동을 켜져 있다가 끄면 포스에서 따라온 품절 표시·방 포스 흔적을 지움 (처음부터 꺼져 있던 매장은 아무것도 안 읽음)
@@ -1011,6 +1013,16 @@ function createHandler({
         rate('ops', 120, MIN, '운영자 요청');
         if (!insights) throw httpError(503, 'NO_INSIGHTS', '매장 통계가 서버에 연결되지 않았어요.');
         return reply(200, await insights.opsRoute(req, path));
+      }
+      if (path.startsWith('/api/ops/pcpos/')) { // 392차
+        await requireOps(req);
+        rate('ops', 120, MIN, '운영자 요청');
+        if (!pcpos) throw httpError(503, 'NO_PCPOS', 'PC 포스 연동이 서버에 연결되지 않았어요.');
+        return reply(200, await pcpos.opsRoute(req, path));
+      }
+      if (path.startsWith('/api/pcpos/')) { // 392차: 로그인 없음 — 포스 기기 열쇠(deviceId·token)로 확인
+        if (!pcpos) throw httpError(503, 'NO_PCPOS', 'PC 포스 연동이 서버에 연결되지 않았어요.');
+        return reply(200, await pcpos.route(req, path, { rate, ip: clientIp(req.headers) }));
       }
       if (path.startsWith('/api/ops/toss/')) {
         await requireOps(req);

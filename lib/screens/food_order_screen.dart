@@ -1,3 +1,4 @@
+import 'package:boardpad/utils/menu_visibility.dart';
 import 'package:boardpad/l10n/guest_language.dart';
 import 'dart:async';
 import 'package:boardpad/services/room_settings_service.dart';
@@ -617,6 +618,7 @@ class _FoodOrderScreenState extends State<FoodOrderScreen> {
             final byCategory = <String, List<Map<String, dynamic>>>{};
             for (final doc in menuSnap.data?.docs ?? const <QueryDocumentSnapshot>[]) {
               final data = doc.data() as Map<String, dynamic>;
+              if (!padVisibleMenu(data)) continue; // 392차: 포스 전용 메뉴는 손님 패드에 안 보임 (칸이 없는 메뉴는 그대로)
               data['_id'] = doc.id; // 포스용 메뉴 ID (64차)
               byCategory.putIfAbsent((data['category'] ?? '').toString(), () => []).add(data);
             }

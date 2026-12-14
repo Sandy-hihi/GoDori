@@ -1,3 +1,4 @@
+import 'package:boardpad/utils/menu_visibility.dart';
 import 'package:boardpad/l10n/guest_language.dart';
 import 'dart:math';
 
@@ -457,7 +458,7 @@ class _PartyScreenState extends State<PartyScreen> {
         SoldOutSchedule.load().then(
           (rules) => StoreScope.col('menus').get().then(
                 (snapshot) => snapshot.docs
-                    .where((doc) => !SoldOutSchedule.menuSoldOut(doc.data(), doc.id, rules))
+                    .where((doc) => padVisibleMenu(doc.data()) && !SoldOutSchedule.menuSoldOut(doc.data(), doc.id, rules)) // 392차: 포스 전용 메뉴 제외
                     .map((doc) => {...doc.data(), 'id': doc.id})
                     .toList(),
               ),

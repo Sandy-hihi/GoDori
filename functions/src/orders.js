@@ -28,6 +28,7 @@ const ROOM_COLOR = 0xFFC2365A; // 예전 패드 주문과 같은 색
 const MENU_ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
 
 // 손님 패드에 보이는 문구 — lib/l10n/guest_messages.dart 에 같은 글자로 번역이 있어야 함
+const { padVisible } = require('./menu-visibility');
 const MSG = {
   invalid: '주문 내용이 올바르지 않아요. 장바구니를 비우고 다시 담아 주세요.',
   changed: '메뉴가 바뀌었어요. 장바구니를 비우고 다시 담아 주세요.',
@@ -59,6 +60,7 @@ function seoulTime(ms) {
 function priceLine(raw, menu, err) {
   const quantity = raw.quantity;
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_QTY) throw err(400, 'INVALID_ORDER', MSG.invalid);
+  if (!padVisible(menu)) throw err(409, 'MENU_CHANGED', MSG.changed); // 392차: 포스 전용 메뉴는 패드·손님 폰으로 주문 못 함
   if (isTrue(menu.isSoldOut) || menu.posSoldOut === true) throw err(409, 'SOLD_OUT', MSG.soldOut);
   const name = str(menu.name).trim() || '이름 없음';
   const base = Math.max(0, toInt(menu.price));

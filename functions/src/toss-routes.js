@@ -154,7 +154,7 @@ const roomOf = (order) => {
 };
 
 // data: src/toss-data.js   live: 진짜 토스 클라이언트(키 없으면 null)   webhookSecret: 웹훅 비밀값(없으면 웹훅 503)
-function createTossRoutes({ data, stores, live = null, webhookSecret = '', now = () => Date.now(), httpError, onPosLines = null, onSettled = null }) {
+function createTossRoutes({ data, stores, live = null, webhookSecret = '', now = () => Date.now(), httpError, onPosLines = null, onSettled = null, blockLink = null }) {
   const fake = createFakeToss({
     now,
     sandbox: {
@@ -1328,6 +1328,10 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     if (path === '/api/ops/toss/link' && req.method === 'POST') {
       const storeId = cleanStoreId(body.storeId);
       if (!(await stores.exists(storeId))) throw httpError(404, 'NO_STORE', '없는 매장이에요.');
+      if (blockLink) { // 392차: PC 포스 연동이 켜진 매장엔 토스를 같이 연결하지 않음 (blockLink가 없으면 예전과 똑같이)
+        const why = await blockLink(storeId);
+        if (why) throw httpError(409, 'PCPOS_ON', why);
+      }
       const before = (await data.getConfig(storeId)) || {};
       let cfg;
       if (body.mode === 'fake') {

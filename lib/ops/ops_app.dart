@@ -552,7 +552,7 @@ class _StoresTabState extends State<_StoresTab> {
     try {
       final f = await OpsService.setFeatures(id, {key: on});
       s['features'] = f;
-      const labels = {'tossPos': '토스 POS 연동', 'adminDashboard': '패드 관리자 대시보드', 'stock': '재고관리', 'p6Sync': '월 정액권 앱 게임 연동', 'tasks': '업무 분배', 'parking': '주차 관리', 'guestWeb': '손님 폰(QR) 게임 목록', 'guestOrder': '손님 폰 주문(QR)', 'qrOnly': 'QR 전용 매장', 'aiGameInfo': '게임 설명 AI', 'aiTranslate': '자동 번역(Claude)', 'googleTranslate': '구글 번역'}; // 148차 재고관리 · 149차 정액권 연동 · 232차 업무·주차
+      const labels = {'tossPos': '토스 POS 연동', 'adminDashboard': '패드 관리자 대시보드', 'stock': '재고관리', 'p6Sync': '월 정액권 앱 게임 연동', 'tasks': '업무 분배', 'parking': '주차 관리', 'guestWeb': '손님 폰(QR) 게임 목록', 'guestOrder': '손님 폰 주문(QR)', 'qrOnly': 'QR 전용 매장', 'pcPos': 'PC 포스 연동', 'aiGameInfo': '게임 설명 AI', 'aiTranslate': '자동 번역(Claude)', 'googleTranslate': '구글 번역'}; // 148차 재고관리 · 149차 정액권 연동 · 232차 업무·주차
       if (mounted) _toast(context, '$id: ${labels[key] ?? key} ${on ? '켬' : '끔'}');
     } on OpsException catch (e) {
       if (mounted) _toast(context, e.message);
@@ -574,6 +574,7 @@ class _StoresTabState extends State<_StoresTab> {
     ('aiGameInfo', '게임 설명 AI(Claude)', '게임 정보 채우기의 AI 요약·4개 언어 설명을 켜요. 끄면 이 매장은 AI를 안 불러요(BGG 영어 이름 채우기는 그대로). 쓴 만큼 아래 AI 크레딧에서 빠져요.', true), // 338차
     ('aiTranslate', '자동 번역(Claude)', '메뉴·공지·이벤트·장르·룰 영상 목차 등을 Claude(Sonnet)가 영어·중국어·일본어로 번역해요. 끄면 Claude는 안 부르고 아래 \'구글 번역\'으로만 번역해요(구글도 끄면 새 글이 번역되지 않아 외국어 패드에는 한국어로 보여요). 쓴 만큼 아래 AI 크레딧에서 빠져요.', true), // 338차
     ('googleTranslate', '구글 번역', '번역을 구글 번역으로 해요. Claude 번역이 꺼졌거나 한도가 끝났거나 실패했을 때의 대체이기도 해요. 월 50만 자까지는 구글에서 무료(프로젝트 전체)이고 그 위는 100만 자에 \$20이에요. 쓴 글자는 아래 AI 크레딧에서 1글자 0.02크레딧으로 세요.', true), // 341차
+    ('pcPos', 'PC 포스 연동', '다른 회사 단말기 대신 고도리 PC 포스 프로그램과 연동하는 매장이에요. 켜면 관리자 웹 메뉴에 \'노출 범위\'(패드·포스)와 \'포스용 이름\' 칸이 보여요. 토스 POS 연동과 한 매장에 같이 쓰지 않아요. 기존 패드 매장(플랫폼6)은 켜지 마세요.', false), // 392차
     ('qrOnly', 'QR 전용 매장(패드 없음)', '패드 없이 QR만 쓰는 새 매장이에요. 켜면 관리자 웹에서 이벤트 관리·공지 관리·홈 화면 꾸미기·패드 공지 보내기·방 현황판 탭이 숨겨져요(음식 메뉴·보드게임·번역·주문 기록 등은 그대로). 끄면 바로 다시 보여요. 기존 패드 매장은 켜지 마세요.', false), // 330차
   ];
 

@@ -279,7 +279,7 @@ class AdminSidebar extends StatelessWidget {
 bool _stockOn(StoreFeatures f) => f.stockOn;
 bool _parkingOn(StoreFeatures f) => f.parkingOn; // 233차
 bool _tasksOn(StoreFeatures f) => f.tasksOn; // 237차
-bool _tossOn(StoreFeatures f) => f.tossPos; // 351차: 운영자가 토스 POS 연동을 켠 매장만 '토스 POS' 탭
+bool _tossOn(StoreFeatures f) => f.tossPos && !f.pcPos; // 351차: 운영자가 토스 POS 연동을 켠 매장만 '토스 POS' 탭 (392차: PC 포스 매장은 숨김 — 토스 화면이 필요 없음)
 bool _guestOrderOn(StoreFeatures f) => f.guestOrder; // 330차: 운영자가 '손님 폰 주문(QR)'을 켠 매장만 '주문 받기' 탭
 /// 330차: QR 전용(패드 없는) 매장(features.qrOnly, 운영자만 켬)에선 패드용 탭을 숨김. 이벤트·공지는 QR 페이지에 그 기능이 생기면 _eventNoticeOn만 true로 바꾸면 다시 보임
 bool _padOn(StoreFeatures f) => !f.qrOnly;

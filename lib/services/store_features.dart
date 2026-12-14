@@ -13,6 +13,7 @@ import 'package:boardpad/services/store_scope.dart';
 ///     useStock 기본 true — 예전부터 재고관리를 쓰던 매장은 그대로 보이게
 ///   guestWeb·guestOrder  329차: 손님 폰(QR) 게임 목록·주문 — 운영자 페이지에서만 켬(기본 꺼짐). 꺼진 매장의 관리자 웹엔 카드·요약·칩이 안 보이고 읽기도 안 함
 ///   qrOnly          330차: QR 전용(패드 없는) 새 매장 — 운영자만 켬(기본 꺼짐). 켜면 관리자 웹에서 패드용 탭(이벤트·공지·홈 화면 꾸미기·패드 공지·방 현황판)이 숨겨짐(번역·메뉴·게임은 그대로)
+///   pcPos           392차: PC 포스 연동 매장 — 운영자만 켬(기본 꺼짐). 꺼진 매장엔 메뉴 '노출 범위'·'포스용 이름' 칸이 안 보임
 ///   autoUpdate      240차: 매장 태블릿 앱 새 버전을 손님이 없는 빈 시간에 설치 창으로 띄움 (사장님이 켬, 기본 꺼짐)
 /// 서버 쪽 기본값·검사는 functions/src/stores.js FEATURE_DEFAULTS 와 같아야 함
 class StoreFeatures {
@@ -29,6 +30,7 @@ class StoreFeatures {
   final bool guestWeb;
   final bool guestOrder;
   final bool qrOnly; // 330차: QR 전용(패드 없는) 매장 — 운영자 페이지에서만 켬(기본 꺼짐)
+  final bool pcPos; // 392차: PC 포스 연동 매장 — 운영자만(기본 꺼짐). 켜면 관리자 웹 메뉴에 '노출 범위'·'포스용 이름' 칸이 보임
 
   const StoreFeatures({
     this.adminDashboard = true,
@@ -44,6 +46,7 @@ class StoreFeatures {
     this.guestWeb = false,
     this.guestOrder = false,
     this.qrOnly = false,
+    this.pcPos = false,
   });
 
   /// 232차: 허용 && 사용
@@ -71,6 +74,7 @@ class StoreFeatures {
       guestWeb: b('guestWeb', defaults.guestWeb),
       guestOrder: b('guestOrder', defaults.guestOrder),
       qrOnly: b('qrOnly', defaults.qrOnly),
+      pcPos: b('pcPos', defaults.pcPos),
     );
   }
 }

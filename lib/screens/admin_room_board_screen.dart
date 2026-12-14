@@ -458,7 +458,8 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
                         style: const TextStyle(color: Colors.black54)),
                   ),
         ],
-        actions: [
+        // 384차: 방 비우기는 창 왼쪽 아래 (닫기와 멀리 — 잘못 누르지 않게)
+        leftActions: [
           // 115차: 운영자 페이지에만 있던 '방 결제 대기 비우기'를 관리자도 → 116차 '방 비우기'(손님이 나간 방 정리)
           //   결제 대기·주문 내역 + 진행 중 주문은 완료로 + 확인 안 한 호출은 확인으로 + 그 방 패드 처음 화면
           if (e.state != RoomBoardState.empty)
@@ -469,6 +470,7 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
                   if (e.openCount > 0) '결제 대기 ${e.openCount}건',
                   if (e.orders.isNotEmpty) '진행 중 주문 ${e.orders.length}건 → 완료',
                   if (e.calls.isNotEmpty) '직원 호출 ${e.calls.length}건 → 확인',
+                  if (e.stay != null) '입실 기록 → 지움(요금 계산 없이)', // 384차
                 ];
                 final ok = await showBusyConfirm(
                   ctx,
@@ -484,6 +486,8 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
                 if (ok && ctx.mounted) Navigator.pop(ctx);
               },
             ),
+        ],
+        actions: [
           ToolDialogButton(label: '닫기', primary: true, onPressed: () => Navigator.pop(ctx)),
         ],
       ),

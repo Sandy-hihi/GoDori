@@ -106,6 +106,7 @@ function glossaryStale(t, fields, fx = glossaryOf) {
   return false;
 }
 
+const { padVisible } = require('./menu-visibility');
 // 번역할 칸 하나 묶음(unit): { obj(새로 만든 사본 — 여기에 translations를 씀), fields: { 칸: 원문 } }
 function addUnit(units, obj, raw, fx = glossaryOf) {
   const fields = {};
@@ -128,6 +129,7 @@ function addUnit(units, obj, raw, fx = glossaryOf) {
 function planMenu(menu, fx = glossaryOf) {
   const doc = { translations: menu.translations };
   const units = [];
+  if (!padVisible(menu)) return { doc, units }; // 392차: 포스 전용 메뉴는 손님 화면에 안 나가서 번역 안 함(기존 번역은 그대로 둠)
   addUnit(units, doc, { name: menu.name }, fx);
   if (Array.isArray(menu.optionGroups)) {
     doc.optionGroups = menu.optionGroups.map((g) => {

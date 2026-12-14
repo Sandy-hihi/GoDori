@@ -100,6 +100,8 @@ function getHandle() {
   const { createTossClient } = require('./src/toss');
   const { createTossRoutes } = require('./src/toss-routes');
   const { createFirestoreTossData } = require('./src/toss-data');
+  const { createPcposRoutes } = require('./src/pcpos-routes');
+  const { createFirestorePcposData } = require('./src/pcpos-data');
   const { createFirestoreInsights, createInsightRoutes } = require('./src/insights');
   const { createTranslateRoutes, createGoogleTranslator, createFirestoreTranslateData } = require('./src/translate');
   const { createOrderRoutes, createFirestoreOrders } = require('./src/orders');
@@ -167,6 +169,7 @@ function getHandle() {
 
   // 329차: 손님 폰 주문 — 토스 정산(onSettled)이 세션을 닫으려고 먼저 자리만 잡고 아래에서 만듦
   let guestOrderApi = null;
+  let pcposRoutes = null; // 392차: PC 포스 연동 — 아래 토스 다음에 만듦(토스 연결 막기가 이걸 부름)
   // 토스 POS 연동 (64차) — 204차: orders(주문 만들기)에서도 sendOrder를 쓰려고 밖으로 꺼냄
   const tossRoutes = createTossRoutes({
     data: createFirestoreTossData(db),
@@ -175,6 +178,7 @@ function getHandle() {
       ? createTossClient({ accessKey: TOSS_ACCESS_KEY.value().trim(), secretKey: TOSS_SECRET_KEY.value().trim() })
       : null,
     webhookSecret: TOSS_ENABLED ? TOSS_WEBHOOK_SECRET.value().trim() : '',
+    blockLink: (storeId) => (pcposRoutes ? pcposRoutes.blockToss(storeId) : null), // 392차: PC 포스가 켜진 매장엔 토스를 안 붙임
     httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
     // 313차: 포스 주문 줄 신호 → 재고 차감·취소 복구
     onPosLines: (storeId, menuMap, body) => stockLiveRoutes.applyPosLines(storeId, menuMap, body),
@@ -182,6 +186,16 @@ function getHandle() {
     onSettled: (storeId, room, order) => (guestOrderApi && order && order.origin === 'guest' ? guestOrderApi.closeTable(storeId, room) : null),
   });
   const httpErr = (status, code, message) => Object.assign(new Error(message), { status, code });
+  // 392차: PC 포스 연동 (src/pcpos-routes.js) — 주문·방 상태 저장소는 토스와 같은 것을 씀. 스위치(features.pcPos)가 꺼진 매장은 아무것도 안 함
+  pcposRoutes = createPcposRoutes({
+    data: createFirestorePcposData(db),
+    tossData: createFirestoreTossData(db),
+    stores: storesData,
+    httpError: httpErr,
+    onSettled: (storeId, room, order) => (guestOrderApi && order && order.origin === 'guest' ? guestOrderApi.closeTable(storeId, room) : null),
+  });
+  // 주문 보내기: pcPos 켠 매장은 PC 포스로, 아니면 예전 그대로(토스)
+  const sendToPos = (user, orderId) => pcposRoutes.sendOrder(user, orderId, () => tossRoutes.sendOrder(user, orderId));
   const insightApi = createInsightRoutes({
     data: createFirestoreInsights(db),
     stores: storesData,
@@ -220,7 +234,7 @@ function getHandle() {
     orderData: createFirestoreOrders(db),
     // 334차: 손님 토큰은 세션 번호(g1.매장.세션) — 커스텀 토큰을 안 만듦
     // 수락(또는 첫 주문 수락 뒤 자동 접수) 때만 포스 전송·재고 차감 — 패드 주문과 같은 함수
-    afterCreate: (user, orderId) => tossRoutes.sendOrder(user, orderId),
+    afterCreate: sendToPos,
     onCreated: (storeId, orderId, doc, menus) => stockLiveRoutes.deductOrder(storeId, orderId, doc, menus),
     // 332차: 접수된 손님 폰 주문을 매출 통계에 셈(패드 주문은 패드가 /api/stats/order를 부름) — 한 주문 한 번만
     onAccepted: (storeId, orderId) => insightApi.countServerOrder(storeId, orderId),
@@ -241,6 +255,7 @@ function getHandle() {
     stores: storesData,
     // 토스 POS 연동 (64차): 키가 없으면 가짜 포스만 (204차: 주문 만들기에서도 쓰려고 밖에서 만듦)
     toss: tossRoutes,
+    pcpos: pcposRoutes, // 392차: PC 포스 연동(/api/pcpos/*·/api/ops/pcpos/*)
     // 377차: 방 입실·인원 추가·퇴실 + 시간 요금 — 포스 연동(플러그인) 매장은 퇴실 때 그 방 포스 테이블에 시간 요금 줄
     stay: (() => {
       const { createStayRoutes, createFirestoreStayData } = require('./src/stay-routes');
@@ -276,7 +291,7 @@ function getHandle() {
     orders: createOrderRoutes({
       data: createFirestoreOrders(db),
       // 204차: 주문을 만든 바로 뒤 서버가 포스로 보냄(토스 연동 매장만 — 아니면 TOSS_OFF로 조용히 넘어감)
-      afterCreate: (user, orderId) => tossRoutes.sendOrder(user, orderId),
+      afterCreate: sendToPos,
       // 292차: 주문을 만든 뒤 연결된 재고 자동 차감(매장이 켠 경우만 — src/stock-live.js)
       onCreated: (storeId, orderId, doc, menus) => stockLiveRoutes.deductOrder(storeId, orderId, doc, menus),
       httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
@@ -691,6 +706,26 @@ exports.gameSyncStamp = onDocumentWritten(
       .set({ ids: { [gameId]: at }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   }
 );
+
+// 392차: 메뉴 문서가 바뀌면(관리자 웹·포스 품절·가져오기 등 어디서든) PC 포스 연동을 켠 매장의 '우편함' 메뉴 번호를 +1 → 포스가 다음 poll에서 메뉴를 새로 받음
+//   꺼진 매장은 스위치 확인 1번(5분 기억)만 하고 끝남 — 쓰기 0. 메뉴 1개 바뀔 때 = 함수 1번 (+ 켠 매장은 읽기 0~1·쓰기 1)
+exports.pcposMenuStamp = onDocumentWritten(
+  { region: REGION, document: 'stores/{storeId}/menus/{menuId}', memory: '256MiB', maxInstances: 3, retry: false },
+  async (event) => {
+    const { createPcposRoutes } = require('./src/pcpos-routes');
+    const { createFirestorePcposData } = require('./src/pcpos-data');
+    const { createFirestoreStores } = require('./src/stores');
+    const db = getDb();
+    if (!pcposStampApi) {
+      pcposStampApi = createPcposRoutes({
+        data: createFirestorePcposData(db), tossData: null, stores: createFirestoreStores(db),
+        httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
+      });
+    }
+    await pcposStampApi.onMenuWritten(event.params.storeId);
+  }
+);
+let pcposStampApi = null;
 
 // 197차: 인기 보드게임 순위 — 매시간 운영 중인 매장마다 최근 30일 상세 열람·검색·룰 영상 재생으로 계산
 //   → stores/{매장}/settings/popularGames (src/popular.js). 매장 하나에 읽기 약 100번 × 하루 24번

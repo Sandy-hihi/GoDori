@@ -446,6 +446,7 @@ function createFirestoreTossData(db) {
         open: [], cycle: [], paidInCycle: false, posPayment: null, movedTo: null, settledAt: atIso, updatedAt: FieldValue.serverTimestamp(),
         posBill: null, // 252차: 포스 계산서 표시도 지움(플러그인이 끊겨 있으면 예전 값이 남아 방이 안 비워졌음)
         posItems: null, // 344차
+        stay: null, // 384차: 입실 기록도 지움(요금 계산 없이) — 입실만 한 방은 주문이 없어 예전엔 눌러도 '이용 중'이 그대로였음
       }, { merge: true });
       const mine = orders.docs.filter((o) => o.data().room === `#${Number(room)}`);
       for (const o of mine) batch.update(o.ref, { status: 'completed', clearedByRoomResetAt: atIso });
@@ -846,7 +847,7 @@ function createMemoryTossData({ menus = {}, orders = {} } = {}) {
     async resetRoom(s, r, atIso) {
       const k = `${s}/${r}`;
       const cur = rooms.get(k) || {};
-      rooms.set(k, { ...cur, open: [], cycle: [], paidInCycle: false, posPayment: null, movedTo: null, settledAt: atIso, posBill: null, posItems: null });
+      rooms.set(k, { ...cur, open: [], cycle: [], paidInCycle: false, posPayment: null, movedTo: null, settledAt: atIso, posBill: null, posItems: null, stay: null });
       let n = 0;
       for (const [key, o] of ordersMap.entries()) {
         if (key.startsWith(`${s}/`) && o.room === `#${Number(r)}` && ['pending', 'preparing', 'ready'].includes(o.status)) {
