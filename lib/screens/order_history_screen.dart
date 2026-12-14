@@ -232,7 +232,7 @@ class _OrderCard extends StatelessWidget {
       for (final s in entry.items) {
         rows.add(Padding(
           padding: const EdgeInsets.only(bottom: 6),
-          child: Text(s, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: ink)),
+          child: GuestText(s, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: ink)), // 377차: '이용 요금' 등 번역
         ));
       }
     }

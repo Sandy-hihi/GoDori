@@ -38,6 +38,7 @@ class AdminOrderScreen extends StatefulWidget {
 class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProviderStateMixin {
   static List<String> _keysFor(StoreFeatures? f) => [
         'orders',
+        'rooms', // 377차: 방 현황판(입실·인원 추가·퇴실) — 예전엔 위 [방 현황판] 버튼으로 새 화면
         'notice',
         if (f?.tasksOn ?? false) 'tasks',
         if (f?.stockOn ?? false) 'stock',
@@ -68,6 +69,14 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
       _tabs = _makeTabs(keys.contains(current) ? keys.indexOf(current) : 0);
       WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
     });
+  }
+
+  // 377차: 아래 IndexedStack 화면 순서 = 주문 목록 · 패드 공지 · 나머지(탭 순서대로)
+  List<String> get _stackRest => [for (final k in _tabKeys) if (k != 'orders' && k != 'notice') k];
+  int get _stackIndex {
+    final order = ['orders', 'notice', ..._stackRest];
+    final i = order.indexOf(_tabKey);
+    return i < 0 ? 0 : i;
   }
 
   bool get _noticeOpened => _opened.contains('notice'); // 223차: 패드 공지 탭을 한 번이라도 열었는지
@@ -411,6 +420,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
             for (final k in _tabKeys)
               switch (k) {
                 'orders' => _tabLabel(Icons.receipt_long_rounded, '주문 목록', alert: _newWhileAway),
+                'rooms' => _tabLabel(Icons.meeting_room_outlined, '방 현황판'),
                 'notice' => _tabLabel(Icons.campaign_rounded, '패드 공지'),
                 'tasks' => _tabLabel(Icons.checklist_rounded, '업무'),
                 'stock' => _tabLabel(Icons.inventory_2_outlined, '재고'),
@@ -422,16 +432,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
         actions: [
           // 212차: 새 버전이 있을 때만 [업데이트] (안드로이드 패드 앱) — 로그아웃 안 하고 바로 설치
           const AppUpdateButton.bar(),
-          // 112차: 방 현황판 (방마다 이용 중·주문·결제 대기 — 읽기 전용, 뒤로 가기로 돌아옴)
-          TextButton.icon(
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => adminPadTextSize(const AdminRoomBoardScreen(pad: true))),
-            ),
-            icon: const Icon(Icons.meeting_room_outlined, color: Colors.white),
-            label: const Text('방 현황판', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          ),
-          const SizedBox(width: 8),
+          // 112차 [방 현황판] 버튼 → 377차부터 탭(입실·퇴실까지)
           // 지금 매장의 음식 수령 방식 (관리자 웹 '매장 설정'에서 바꿈). 이미 들어온 주문은 주문할 때의 방식대로
           StreamBuilder<OrderFlow>(
             stream: _flowView, // 238차
@@ -461,7 +462,7 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
       body: ParkingWatcher(
         enabled: _tabKeys.contains('parking'),
         child: IndexedStack(
-        index: _tabs.index.clamp(0, _tabKeys.length - 1),
+        index: _stackIndex, // 377차: 탭 순서(주문 목록·방 현황판·패드 공지…)와 아래 화면 순서(주문 목록·패드 공지·나머지)가 달라서 이름으로
         sizing: StackFit.expand,
         children: [
       Column(
@@ -768,8 +769,13 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
               ? const ColoredBox(color: Color(0xFFF4F6F8), child: SafeArea(top: false, child: PadNoticePanel()))
               : const SizedBox.shrink(),
           // 232차: 업무·재고·주차 탭 (처음 누를 때 만듦)
-          for (final k in _tabKeys.skip(2))
-            _opened.contains(k) ? AdminPadFeatureTab(feature: k) : const SizedBox.shrink(),
+          // 377차 방 현황판 탭: 이 탭을 보고 있을 때만 만듦 — 다른 탭으로 가면 방 상태·주문·호출 구독을 끊음(읽기 아끼기)
+          for (final k in _stackRest)
+            k == 'rooms'
+                ? (_tabKey == 'rooms' ? adminPadTextSize(const AdminRoomBoardScreen(pad: true, embedded: true)) : const SizedBox.shrink())
+                : !_opened.contains(k)
+                    ? const SizedBox.shrink()
+                    : AdminPadFeatureTab(feature: k),
         ],
       ),
       ),

@@ -1,3 +1,4 @@
+import 'package:boardpad/screens/admin_time_pricing_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:boardpad/screens/admin_web_login_screen.dart';
 import 'package:boardpad/screens/admin_menu_manage_screen.dart';
@@ -37,7 +38,7 @@ class AdminSidebar extends StatelessWidget {
 
   const AdminSidebar({super.key, required this.currentScreen, required this.onNavigate, this.beforeLeave});
 
-  static const _selfOpened = {'toss', 'guestOrders', 'staff', 'tasks', 'parking', 'rooms', 'translate', 'stock', 'orderLog', 'padNotice', 'suggest'}; // suggest = 건의함(221차) // padNotice = 패드 공지 보내기(220차 — 창 → 탭) // orderLog = 주문 기록(159차)
+  static const _selfOpened = {'pricing', 'toss', 'guestOrders', 'staff', 'tasks', 'parking', 'rooms', 'translate', 'stock', 'orderLog', 'padNotice', 'suggest'}; // suggest = 건의함(221차) // padNotice = 패드 공지 보내기(220차 — 창 → 탭) // orderLog = 주문 기록(159차)
 
   /// 관리자 웹 화면 바꾸기 (애니메이션 없이 바꿔 끼움)
   static void go(BuildContext context, String screen) {
@@ -59,6 +60,7 @@ class AdminSidebar extends StatelessWidget {
       'staff' => const AdminStaffScreen(), // 256차
       'guestOrders' => const AdminGuestOrdersScreen(), // 330차 주문 받기
       'toss' => const AdminTossPosScreen(), // 351차
+      'pricing' => const AdminTimePricingScreen(), // 377차 이용 요금
       _ => null,
     };
     if (target == null) return;
@@ -144,6 +146,7 @@ class AdminSidebar extends StatelessWidget {
               const Divider(color: Colors.white24),
               _StockGate(test: _padOn, child: _buildItem(Icons.campaign_rounded, '패드 공지 보내기', 'padNotice')), // 206차
               _StockGate(test: _padOn, child: _buildItem(Icons.meeting_room_outlined, '방 현황판', 'rooms')),
+              _StockGate(test: _padOn, child: _buildItem(Icons.timer_outlined, '이용 요금', 'pricing')), // 377차
               _StockGate(test: _guestOrderOn, child: _buildItem(Icons.notifications_active_outlined, '주문 받기', 'guestOrders')), // 330차
               _buildItem(Icons.receipt_long_outlined, '주문 기록', 'orderLog'), // 159차
               _StockGate(test: _tossOn, child: _buildItem(Icons.point_of_sale_outlined, '토스 POS', 'toss')), // 351차
@@ -228,6 +231,7 @@ class AdminSidebar extends StatelessWidget {
                   const Divider(color: Colors.white24, height: 1),
                   _StockGate(test: _padOn, child: item(Icons.campaign_rounded, '패드 공지 보내기', 'padNotice')), // 206차
                   _StockGate(test: _padOn, child: item(Icons.meeting_room_outlined, '방 현황판', 'rooms')),
+                  _StockGate(test: _padOn, child: item(Icons.timer_outlined, '이용 요금', 'pricing')), // 377차
                   _StockGate(test: _guestOrderOn, child: item(Icons.notifications_active_outlined, '주문 받기', 'guestOrders')), // 330차
                   item(Icons.receipt_long_outlined, '주문 기록', 'orderLog'), // 159차
                   _StockGate(test: _tossOn, child: item(Icons.point_of_sale_outlined, '토스 POS', 'toss')), // 351차

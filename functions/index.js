@@ -241,6 +241,16 @@ function getHandle() {
     stores: storesData,
     // 토스 POS 연동 (64차): 키가 없으면 가짜 포스만 (204차: 주문 만들기에서도 쓰려고 밖에서 만듦)
     toss: tossRoutes,
+    // 377차: 방 입실·인원 추가·퇴실 + 시간 요금 — 포스 연동(플러그인) 매장은 퇴실 때 그 방 포스 테이블에 시간 요금 줄
+    stay: (() => {
+      const { createStayRoutes, createFirestoreStayData } = require('./src/stay-routes');
+      const { FieldValue } = require('firebase-admin/firestore');
+      return createStayRoutes({
+        data: createFirestoreStayData(db, { FieldValue }),
+        toss: tossRoutes,
+        httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
+      });
+    })(),
     // 매장 통계 (65차): 패드 주문·게임 상세 조회를 stores/{매장}/statsDaily 에 셈 → 운영자 페이지 '매장 통계'
     //   332차: 손님 폰 주문도 세려고 위(insightApi)에서 만든 것을 같이 씀
     insights: insightApi,

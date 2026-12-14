@@ -2228,5 +2228,10 @@ const guestMessages = <String, List<String>> {
     "Spread two fingers to zoom in",
     "用两根手指张开即可放大",
     "2本の指で広げるともっと大きく見られます"
+  ],
+  "이용 요금": [
+    "Time charge",
+    "计时费用",
+    "利用料金"
   ]
 };

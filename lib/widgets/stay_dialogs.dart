@@ -1,0 +1,378 @@
+import 'package:flutter/material.dart';
+
+import 'package:boardpad/services/room_settings_service.dart';
+import 'package:boardpad/services/stay_service.dart';
+import 'package:boardpad/widgets/admin_colors.dart';
+import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
+
+/// 377차: 방 현황판(관리자 패드 탭·관리자 웹)의 입실·인원 추가·고치기·퇴실 창
+///  - 입실/인원 추가: 손님 구분(이용 요금 설정)마다 인원 + '몇 분 전에 왔어요'
+///  - 퇴실: 서버가 계산(지금 시각) → 내역·합계 → [포스로 보내고 퇴실](포스 플러그인 매장) 또는 [퇴실 — 포스에 직접 입력]
+///    계산 창에서 본 시각·인원 그대로 퇴실함(그사이 인원이 바뀌면 다시 계산하라고 함)
+
+String _hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+void _toast(BuildContext context, String m) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(m)));
+
+/// 입실(빈 방)·인원 추가(입실한 방)·묶음 고치기([edit]) — 성공하면 true
+Future<bool> showStayPeopleDialog(BuildContext context, {required int room, StayGroup? edit, bool adding = false}) async {
+  List<StayGuestType> types;
+  try {
+    types = await StayService.guestTypes(fresh: true); // 관리자 웹에서 바꾼 손님 구분 바로 반영 (설정 문서 읽기 1)
+  } catch (e) {
+    if (context.mounted) _toast(context, '이용 요금 설정을 읽지 못했어요: $e');
+    return false;
+  }
+  if (!context.mounted) return false;
+  if (types.isEmpty) {
+    _toast(context, "이용 요금 설정이 아직 없어요. 관리자 웹 '이용 요금'에서 요금제와 손님 구분을 먼저 만들어 주세요.");
+    return false;
+  }
+  final r = await showDialog<bool>(
+    context: context,
+    builder: (_) => _PeopleDialog(room: room, types: types, edit: edit, adding: adding),
+  );
+  return r == true;
+}
+
+class _PeopleDialog extends StatefulWidget {
+  final int room;
+  final List<StayGuestType> types;
+  final StayGroup? edit;
+  final bool adding;
+  const _PeopleDialog({required this.room, required this.types, this.edit, this.adding = false});
+
+  @override
+  State<_PeopleDialog> createState() => _PeopleDialogState();
+}
+
+class _PeopleDialogState extends State<_PeopleDialog> {
+  late final Map<String, int> _n = {for (final t in widget.types) t.id: widget.edit?.people[t.id] ?? 0};
+  int? _ago; // null = 그대로(고치기) / 0 = 지금
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _ago = widget.edit == null ? 0 : null;
+  }
+
+  int get _total => _n.values.fold(0, (s, n) => s + n);
+
+  Future<void> _submit({bool remove = false}) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final people = remove ? <String, int>{} : {for (final e in _n.entries) if (e.value > 0) e.key: e.value};
+      if (widget.edit != null) {
+        await StayService.editGroup(widget.room, widget.edit!.id, people, minutesAgo: _ago);
+      } else {
+        await StayService.checkin(widget.room, people, minutesAgo: _ago ?? 0);
+      }
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = '$e';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final roomName = RoomNamesService.current.label(widget.room);
+    final title = widget.edit != null
+        ? '$roomName · ${_hm(widget.edit!.at)}에 온 손님 고치기'
+        : widget.adding
+            ? '$roomName · 인원 추가'
+            : '$roomName · 입실';
+    return ToolDialogShell(
+      icon: widget.adding ? Icons.person_add_alt_1 : Icons.login_rounded,
+      title: title,
+      subtitle: widget.adding ? '늦게 온 인원은 지금(또는 고른 시각)부터 따로 계산해요.' : '손님 구분마다 인원을 넣어 주세요.',
+      width: 520,
+      leftActions: [
+        if (widget.edit != null)
+          ToolDialogButton(label: '이 손님 빼기', onPressed: _busy ? null : () => _submit(remove: true)),
+      ],
+      actions: [
+        ToolDialogButton(label: '닫기', onPressed: _busy ? null : () => Navigator.pop(context, false)),
+        ToolDialogButton(
+          label: _busy ? '저장 중…' : (widget.edit != null ? '고치기' : widget.adding ? '추가' : '입실'),
+          primary: true,
+          onPressed: _busy || _total == 0 ? null : _submit,
+        ),
+      ],
+      children: [
+        for (final t in widget.types)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(children: [
+              Expanded(child: Text(t.name, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600))),
+              IconButton.filledTonal(
+                iconSize: 28,
+                onPressed: (_n[t.id] ?? 0) > 0 && !_busy ? () => setState(() => _n[t.id] = _n[t.id]! - 1) : null,
+                icon: const Icon(Icons.remove),
+              ),
+              SizedBox(
+                width: 64,
+                child: Text('${_n[t.id] ?? 0}명', textAlign: TextAlign.center, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+              ),
+              IconButton.filledTonal(
+                iconSize: 28,
+                onPressed: !_busy && (_n[t.id] ?? 0) < 99 ? () => setState(() => _n[t.id] = (_n[t.id] ?? 0) + 1) : null,
+                icon: const Icon(Icons.add),
+              ),
+            ]),
+          ),
+        const Divider(height: 24),
+        Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          const Text('온 시각', style: TextStyle(fontWeight: FontWeight.w600)),
+          if (widget.edit != null) ToolChip(label: '그대로 (${_hm(widget.edit!.at)})', selected: _ago == null, onTap: _busy ? null : () => setState(() => _ago = null)),
+          for (final m in const [0, 5, 10, 15, 20, 30, 45, 60])
+            ToolChip(label: m == 0 ? '지금' : '$m분 전', selected: _ago == m, onTap: _busy ? null : () => setState(() => _ago = m)),
+        ]),
+        if (_error != null)
+          Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: const TextStyle(color: Colors.redAccent))),
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Text('모두 $_total명', style: const TextStyle(color: Colors.black54)),
+        ),
+      ],
+    );
+  }
+}
+
+/// 퇴실 — 계산 → 확인 → 포스로 보내기/직접 입력
+Future<void> showStayCheckoutDialog(BuildContext context, int room) async {
+  await showDialog<void>(context: context, builder: (_) => _CheckoutDialog(room: room));
+}
+
+class _CheckoutDialog extends StatefulWidget {
+  final int room;
+  const _CheckoutDialog({required this.room});
+
+  @override
+  State<_CheckoutDialog> createState() => _CheckoutDialogState();
+}
+
+class _CheckoutDialogState extends State<_CheckoutDialog> {
+  StayQuote? _q;
+  String? _error;
+  bool _busy = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _quote();
+  }
+
+  Future<void> _quote() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final q = await StayService.quote(widget.room);
+      if (mounted) setState(() => _q = q);
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _checkout(bool send) async {
+    final q = _q;
+    if (q == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await StayService.checkout(q, widget.room, send: send);
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      Navigator.pop(context);
+      messenger?.showSnackBar(SnackBar(
+        content: Text(send
+            ? '${RoomNamesService.current.label(widget.room)} 퇴실 — ${stayWon(q.total)}을 포스 계산서에 넣고 있어요. (몇 초 걸려요)'
+            : '${RoomNamesService.current.label(widget.room)} 퇴실 — ${stayWon(q.total)}을 포스에 직접 입력해 주세요.'),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = '$e';
+      });
+      if (e is StayException && (e.code == 'CHANGED' || e.code == 'STALE_QUOTE')) _quote(); // 다시 계산
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _q;
+    final roomName = RoomNamesService.current.label(widget.room);
+    final plugin = q?.posMode == 'plugin';
+    return ToolDialogShell(
+      icon: Icons.logout_rounded,
+      title: '$roomName · 퇴실',
+      subtitle: q == null ? '이용 요금을 계산하고 있어요…' : '${_hm(DateTime.fromMillisecondsSinceEpoch(q.atMs))} 기준으로 계산했어요. 확인하고 퇴실해 주세요.',
+      width: 600,
+      leftActions: [
+        ToolDialogButton(label: '다시 계산', onPressed: _busy ? null : _quote),
+      ],
+      actions: [
+        ToolDialogButton(label: '닫기', onPressed: _busy ? null : () => Navigator.pop(context)),
+        if (q != null && plugin && q.canSend) ...[
+          ToolDialogButton(label: '포스에 직접 넣고 퇴실', onPressed: _busy ? null : () => _checkout(false)),
+          ToolDialogButton(label: '포스로 보내고 퇴실', primary: true, onPressed: _busy ? null : () => _checkout(true)),
+        ] else if (q != null)
+          ToolDialogButton(label: '퇴실 (포스에 직접 입력)', primary: true, onPressed: _busy ? null : () => _checkout(false)),
+      ],
+      children: [
+        if (q == null && _busy) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
+        if (q != null) ...[
+          for (final g in q.groups) ...[
+            Text('${_hm(g.at)} 입실 · ${stayDuration(g.elapsedMin)} 이용',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+            for (final x in g.items)
+              Padding(
+                padding: const EdgeInsets.only(left: 8, top: 4),
+                child: Text(
+                  '• ${x.guestName}${x.planName != x.guestName ? ' (${x.planName})' : ''} ${x.qty}명'
+                  '${x.billed != null ? ' · ${stayDuration(x.billed!)}' : ''}'
+                  '${x.capped ? ' · ${x.capFrom} → ${x.planName}' : ''}'
+                  ' · 1인 ${stayWon(x.unitAmount)} = ${stayWon(x.amount)}',
+                  style: const TextStyle(fontSize: 15),
+                ),
+              ),
+            const SizedBox(height: 10),
+          ],
+          const Divider(),
+          Text('합계 ${stayWon(q.total)}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: kAdminAccent)),
+          const SizedBox(height: 10),
+          if (q.posLines.isNotEmpty) ...[
+            Text(plugin && q.canSend ? '포스 계산서에 들어갈 줄' : '포스에 넣을 것', style: const TextStyle(fontWeight: FontWeight.w600)),
+            for (final l in q.posLines) Text('  $l', style: const TextStyle(fontSize: 14)),
+          ],
+          if (q.posTotal != null && q.posAmountOk == false)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text("⚠ 포스 값으로는 ${stayWon(q.posTotal!)}이에요 — 포스는 포스 값으로 결제해요. 관리자 웹 '이용 요금'에서 [포스 가격 불러오기]로 맞춰 주세요.",
+                  style: const TextStyle(color: Color(0xFFC0392B), fontSize: 13)),
+            ),
+          if (q.posReason.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(plugin ? '⚠ 포스로 보낼 수 없어요: ${q.posReason}' : q.posReason,
+                  style: TextStyle(color: plugin ? const Color(0xFFC0392B) : Colors.black54, fontSize: 13)),
+            ),
+        ],
+        if (_error != null)
+          Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: const TextStyle(color: Colors.redAccent))),
+      ],
+    );
+  }
+}
+
+/// 입실 취소(요금 없이) — 확인 후
+Future<void> confirmStayCancel(BuildContext context, int room) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => ToolDialogShell(
+      icon: Icons.undo_rounded,
+      title: '${RoomNamesService.current.label(room)} 입실 취소',
+      subtitle: '잘못 넣은 입실이면 지워요. 요금은 계산하지 않고, 포스에도 아무것도 안 들어가요.',
+      children: const [],
+      actions: [
+        ToolDialogButton(label: '닫기', onPressed: () => Navigator.pop(ctx, false)),
+        ToolDialogButton(label: '입실 취소', primary: true, onPressed: () => Navigator.pop(ctx, true)),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  try {
+    await StayService.cancel(room);
+  } catch (e) {
+    if (context.mounted) _toast(context, '취소하지 못했어요: $e');
+  }
+}
+
+/// 방 자세히 창 안 '입실' 부분 — 손님 묶음(시각·인원·이용 시간) + 버튼. 버튼을 누르면 [onAction] 뒤 창을 닫음(방 현황판이 바뀐 값을 다시 그림)
+class StaySection extends StatelessWidget {
+  final int room;
+  final RoomStay? stay;
+  final Map<String, String> guestNames;
+  final VoidCallback closeParent;
+  const StaySection({super.key, required this.room, required this.stay, required this.guestNames, required this.closeParent});
+
+  String _people(Map<String, int> p) =>
+      p.entries.map((e) => '${guestNames[e.key] ?? '손님'} ${e.value}명').join(', ');
+
+  @override
+  Widget build(BuildContext context) {
+    final s = stay;
+    final now = DateTime.now();
+    Future<void> act(Future<void> Function(BuildContext) f) async {
+      final nav = Navigator.of(context);
+      final host = nav.context;
+      closeParent();
+      if (host.mounted) await f(host);
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Padding(
+        padding: EdgeInsets.only(top: 4, bottom: 6),
+        child: Text('입실', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+      ),
+      if (s == null)
+        const Text('입실 기록이 없어요.', style: TextStyle(color: Colors.black45))
+      else
+        for (final g in s.groups)
+          InkWell(
+            onTap: () => act((c) => showStayPeopleDialog(c, room: room, edit: g)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(children: [
+                Expanded(
+                  child: Text('• ${_hm(g.at)} ${_people(g.people)} · ${stayDuration(now.difference(g.at).inMinutes)}째',
+                      style: const TextStyle(fontSize: 15)),
+                ),
+                const Icon(Icons.edit_outlined, size: 18, color: Colors.black38),
+              ]),
+            ),
+          ),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        if (s == null)
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: kAdminAccent, minimumSize: const Size(120, 48)),
+            onPressed: () => act((c) => showStayPeopleDialog(c, room: room)),
+            icon: const Icon(Icons.login_rounded),
+            label: const Text('입실', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          )
+        else ...[
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(120, 48)),
+            onPressed: () => act((c) => showStayPeopleDialog(c, room: room, adding: true)),
+            icon: const Icon(Icons.person_add_alt_1),
+            label: const Text('인원 추가', style: TextStyle(fontSize: 16)),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE67E22), minimumSize: const Size(140, 48)),
+            onPressed: () => act((c) => showStayCheckoutDialog(c, room)),
+            icon: const Icon(Icons.logout_rounded),
+            label: const Text('퇴실 · 요금 계산', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          ),
+          TextButton(onPressed: () => act((c) => confirmStayCancel(c, room)), child: const Text('입실 취소')),
+        ],
+      ]),
+    ]);
+  }
+}

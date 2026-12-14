@@ -266,7 +266,7 @@ function createFirestoreTossData(db) {
             callsMoved++;
           }
         }
-        return { emptied: r.emptied, moved: r.moved, orders: moving.length, calls: callsMoved };
+        return { emptied: r.emptied, moved: r.moved, orders: moving.length, calls: callsMoved, stayKept: r.stayKept };
       });
     },
     // 271차 주차: 방 퇴실(포스 테이블 비움·관리자 방 비우기) → 그 방에 주차 중인 차에 'autoOutAt = 퇴실 + 10분'
@@ -544,7 +544,8 @@ function cycleEntry(orderId, order, atIso) {
     id: String(orderId),
     at: String(atIso || ''),
     price: String(o.price == null ? '' : o.price),
-    items: (Array.isArray(o.items) ? o.items : []).slice(0, 50).map(String),
+    // 377차: 퇴실 이용 요금은 손님 패드 '주문 내역'에 '이용 요금' 한 줄만 (4개 언어 번역 — 자세한 한국어 계산 글은 안 보임)
+    items: o.kind === 'stay' ? ['이용 요금'] : (Array.isArray(o.items) ? o.items : []).slice(0, 50).map(String),
     lines,
     state: 'open',
   };
@@ -590,7 +591,20 @@ function moveRoom(from, to, ids, atIso, toRoom, { resetFrom = false } = {}) {
   const fromUpdate = emptied
     ? { open: [], cycle: [], paidInCycle: false, posPayment: null, settledAt: atIso, movedTo: toRoom == null ? null : Number(toRoom), movedAt: atIso }
     : { open: restOpen, cycle: fCycle.filter((e) => !(e && idset.has(String(e.id)))), ...(resetFrom ? { settledAt: atIso } : {}) };
-  return { fromUpdate, toUpdate, emptied, moved: moving.length + movingCycle.length };
+  // 377차: 방 통째로 옮길 때(포스 자리이동) 입실 기록도 같이 — 옮겨 갈 방이 비어 있을 때만.
+  // 옮겨 갈 방에 입실 기록이 이미 있으면(맞교환·합석) 합치지 않고 그대로 둠: 맞교환 신호 두 번에 한 방이 두 팀 요금을 내는 일 막기
+  // → 직원이 방 현황판에서 입실 기록을 고침
+  let stayKept = false;
+  if (resetFrom && from.stay && Array.isArray(from.stay.groups) && from.stay.groups.length) {
+    const toHas = to.stay && Array.isArray(to.stay.groups) && to.stay.groups.length;
+    if (toHas) {
+      stayKept = true;
+    } else {
+      toUpdate.stay = { ...from.stay, v: (Number(from.stay.v) || 0) + 1 };
+      fromUpdate.stay = null;
+    }
+  }
+  return { fromUpdate, toUpdate, emptied, moved: moving.length + movingCycle.length, stayKept };
 }
 
 // 115차: 방 옮기기 때 같이 옮길 주문 — 원래 방(room '#N')에 있고, 이 포스 주문의 고도리 주문(want)이거나 포스로 안 간 주문
@@ -889,7 +903,7 @@ function createMemoryTossData({ menus = {}, orders = {} } = {}) {
         o.room = `#${Number(toRoom)}`;
         o.tossPos = { ...(o.tossPos || {}), movedFromRoom: Number(fromRoom), movedRoomAt: atIso };
       }
-      return { emptied: r.emptied, moved: r.moved, orders: moving.length, calls: 0 };
+      return { emptied: r.emptied, moved: r.moved, orders: moving.length, calls: 0, stayKept: r.stayKept };
     },
     async setRoomBills(s, changes) {
       for (const r of Object.keys(changes)) {

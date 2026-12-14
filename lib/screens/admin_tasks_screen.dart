@@ -543,7 +543,15 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
             message: '예: 주말 오픈(토·일 11:00~17:00), 주말 마감(토·일 17:00~02:00), 평일 마감(월~금 18:00~01:00)',
           ),
         ),
-      for (var i = 0; i < shifts.length; i++) _shiftCard(shifts, i),
+      // 376차: 왼쪽 손잡이(⋮⋮)를 끌어서 타임 순서 바꾸기 — 바로 저장
+      ReorderableListView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        buildDefaultDragHandles: false,
+        itemCount: shifts.length,
+        onReorderItem: (from, to) => _reorderShifts(shifts, from, to),
+        itemBuilder: (context, i) => KeyedSubtree(key: ValueKey(shifts[i].id), child: _shiftCard(shifts, i)),
+      ),
     ]);
   }
 
@@ -553,6 +561,16 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
       padding: const EdgeInsets.fromLTRB(22, 18, 14, 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
+          ReorderableDragStartListener(
+            index: i,
+            child: const MouseRegion(
+              cursor: SystemMouseCursors.grab,
+              child: Tooltip(
+                message: '끌어서 순서 바꾸기',
+                child: Padding(padding: EdgeInsets.only(right: 8, top: 8, bottom: 8), child: Icon(Icons.drag_indicator_rounded, color: kAdminMuted)),
+              ),
+            ),
+          ),
           Container(
             width: 40,
             height: 40,
@@ -571,22 +589,16 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
               ]),
             ]),
           ),
-          IconButton(
-            tooltip: '위로',
-            onPressed: i == 0 ? null : () => _swapShift(shifts, i, i - 1),
-            icon: const Icon(Icons.arrow_upward_rounded),
-          ),
-          IconButton(
-            tooltip: '아래로',
-            onPressed: i == shifts.length - 1 ? null : () => _swapShift(shifts, i, i + 1),
-            icon: const Icon(Icons.arrow_downward_rounded),
-          ),
-          AdminToolGroup(children: [AdminToolButton(icon: Icons.edit_outlined, label: '타임 수정', onPressed: () => _editShift(s, i))]),
-          IconButton(
-            tooltip: '타임 지우기',
-            onPressed: () => _deleteShift(s),
-            icon: const Icon(Icons.delete_outline_rounded, color: kAdminDanger),
-          ),
+          // 376차: 휴지통 대신 글자 버튼 — 타임 지우기는 [타임 수정] 창 안으로 옮김
+          AdminToolGroup(children: [
+            AdminToolButton(icon: Icons.edit_outlined, label: '타임 수정', onPressed: () => _editShift(s, i)),
+            AdminToolButton(
+              icon: Icons.delete_sweep_outlined,
+              label: '업무 전체 지우기',
+              color: kAdminDanger,
+              onPressed: s.tasks.isEmpty ? null : () => _clearTasks(s),
+            ),
+          ]),
         ]),
         const SizedBox(height: 12),
         if (s.tasks.isEmpty)
@@ -697,7 +709,8 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
         if (t.memo.isNotEmpty) t.memo,
       ].join(' · ');
 
-  Future<void> _swapShift(List<TaskShift> shifts, int a, int b) async {
+  Future<void> _reorderShifts(List<TaskShift> shifts, int a, int b) async {
+    if (a == b) return;
     final list = [...shifts];
     final x = list.removeAt(a);
     list.insert(b, x);
@@ -715,16 +728,15 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
     return _guard(() => TaskService.saveShift(s.copyWith(tasks: list)), '');
   }
 
-  Future<void> _deleteShift(TaskShift s) async {
+  /// 376차: 지우기 전 확인 창 한 번 — 업무 전체 지우기·타임 지우기가 같이 씀
+  Future<bool> _confirmDanger({required String notice, required String button}) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => ToolDialogShell(
         icon: Icons.delete_outline_rounded,
-        title: '\'${s.name}\' 타임을 지울까요?',
+        title: '정말 삭제하시겠습니까?',
         width: 440,
-        children: [
-          ToolNotice(text: '할 일 ${s.tasks.length}개도 같이 지워져요. 지난 완료 기록은 남아요.', kind: ToolNoticeKind.warn),
-        ],
+        children: [ToolNotice(text: notice, kind: ToolNoticeKind.warn)],
         actions: [
           ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(ctx, false)),
           FilledButton(
@@ -735,22 +747,40 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 22),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
-            child: const Text('지우기', style: TextStyle(fontWeight: FontWeight.w800)),
+            child: Text(button, style: const TextStyle(fontWeight: FontWeight.w800)),
           ),
         ],
       ),
     );
-    if (ok == true) await _guard(() => TaskService.deleteShift(s.id), '타임을 지웠어요.');
+    return ok == true;
   }
 
+  Future<void> _clearTasks(TaskShift s) async {
+    final ok = await _confirmDanger(
+      notice: "'${s.name}' 타임의 할 일 ${s.tasks.length}개가 전부 지워져요. 타임은 그대로 남고, 지난 완료 기록도 남아요. 되돌릴 수 없어요.",
+      button: '전부 지우기',
+    );
+    if (ok) await _guard(() => TaskService.saveShift(s.copyWith(tasks: const [])), '업무를 전부 지웠어요.');
+  }
+
+  Future<bool> _confirmDeleteShift(TaskShift s) => _confirmDanger(
+        notice: "'${s.name}' 타임과 할 일 ${s.tasks.length}개가 같이 지워져요. 지난 완료 기록은 남아요. 되돌릴 수 없어요.",
+        button: '타임 지우기',
+      );
+
   Future<void> _editShift(TaskShift? old, int order) async {
-    final s = await showDialog<TaskShift>(
+    final r = await showDialog<Object>(
       context: context,
       builder: (_) => _ShiftDialog(
         shift: old ?? TaskShift(id: TaskService.newId(), name: '', days: const [6, 7], start: '11:00', end: '17:00', order: order),
+        onDelete: old == null ? null : () => _confirmDeleteShift(old),
       ),
     );
-    if (s != null) await _guard(() => TaskService.saveShift(s), old == null ? '타임을 만들었어요. 이제 할 일을 추가해 주세요.' : '저장했어요.');
+    if (r is TaskShift) {
+      await _guard(() => TaskService.saveShift(r), old == null ? '타임을 만들었어요. 이제 할 일을 추가해 주세요.' : '저장했어요.');
+    } else if (r == _ShiftDialog.deleteResult && old != null) {
+      await _guard(() => TaskService.deleteShift(old.id), '타임을 지웠어요.');
+    }
   }
 
   /// 366차: 다른 타임의 할 일을 이 타임으로 — 옮기기(원래 타임에서 사라짐, 같은 할 일이라 주기 완료도 이어짐) 또는 복사(둘 다 남음, 따로 완료)
@@ -969,8 +999,11 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
 
 /// 타임 만들기·고치기
 class _ShiftDialog extends StatefulWidget {
-  const _ShiftDialog({required this.shift});
+  const _ShiftDialog({required this.shift, this.onDelete});
   final TaskShift shift;
+  /// 376차: 있으면 [타임 지우기] 버튼이 보임 — 확인 창을 거쳐 true면 창을 닫으며 deleteResult를 돌려줌
+  final Future<bool> Function()? onDelete;
+  static const deleteResult = 'delete-shift';
 
   @override
   State<_ShiftDialog> createState() => _ShiftDialogState();
@@ -1048,6 +1081,19 @@ class _ShiftDialogState extends State<_ShiftDialog> {
         if (_error != null) ToolNotice(text: _error!, kind: ToolNoticeKind.danger),
       ],
       actions: [
+        if (widget.onDelete != null)
+          TextButton(
+            onPressed: () async {
+              if (await widget.onDelete!() && mounted) Navigator.pop(context, _ShiftDialog.deleteResult);
+            },
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 44),
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              foregroundColor: kAdminDanger,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            child: const Text('타임 지우기', style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
         ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context)),
         ToolDialogButton(
           label: '저장',

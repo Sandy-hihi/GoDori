@@ -1776,3 +1776,63 @@ test('362차: 주문 기록 CSV — 31일까지 받고, 긴 기간은 더 많이
   await m.call('GET', '/api/toss/pos-orders', { token: 'admin', query: { from: '2026-12-11T15:00:00.000Z', to: '2026-12-12T15:00:00.000Z' } });
   assert.equal(seen[1].maxPages, 10);
 });
+
+test('377차: 퇴실 시간 요금 주문(posLines) — 플러그인이 메뉴 연결 없이 포스 상품 그대로 가져감 · stayPos 매장 판단', async () => {
+  const catalog = fakeCatalogFromMenus(MENUS);
+  const live = { mode: 'live', listCatalogItems: async () => catalog, createOrder: async () => ({ id: '1' }) };
+  const item = catalog[0];
+  const opt = item.options[0];
+  const STAY = {
+    kind: 'stay', room: '#4', price: '7200', items: ['이용 요금 (2명)'], status: 'completed', lines: [],
+    posLines: [{ itemId: item.id, qty: 2, label: '일반 1시간 30분 × 2', optionId: opt.id, choiceId: opt.choices[0].id }],
+    tossPos: { state: 'queued', mode: 'plugin', queuedAt: '2026-12-14T06:00:00.000Z' },
+  };
+  const BAD = { ...STAY, posLines: [{ itemId: '999999', qty: 1, label: '없는 상품' }] };
+  const { call, data } = make({ live, orders: { s1: STAY, s2: BAD } });
+  await call('POST', '/api/ops/toss/link', { token: 'ops', body: { storeId: 'platform6', mode: 'live', merchantId: '738910' } });
+  await call('POST', '/api/ops/toss/config', { token: 'ops', body: { storeId: 'platform6', via: 'plugin' } });
+  const dev = { merchantId: 738910, serial: 'POS1', version: '0.5.0' };
+  const token = await linkDev(call, dev);
+  const p = await call('POST', '/api/toss/plugin/poll', { body: { ...dev, token } });
+  assert.deepEqual(p.body.orders.map((o) => o.orderId), ['s1']);
+  const o = p.body.orders[0];
+  assert.equal(o.room, 4);
+  assert.equal(o.orderKey, 'godori-platform6-s1');
+  assert.equal(o.lineItems.length, 1);
+  assert.equal(String(o.lineItems[0].item.id), String(item.id));
+  assert.equal(o.lineItems[0].quantity.value, 2);
+  assert.equal(String(o.lineItems[0].optionChoices[0].id), String(opt.choices[0].id));
+  const bad = (await data.getOrder('platform6', 's2')).tossPos;
+  assert.equal(bad.state, 'failed');
+  assert.equal(bad.code, 'NOT_MAPPED');
+
+  // stayPos: 플러그인 매장 → plugin + 상품 목록 / 연동 안 함 → manual
+  const stores = createMemoryStores({ platform6: { name: '플랫폼6', account: {}, features: { tossPos: true } }, off: { name: '끔', account: {}, features: { tossPos: false } } });
+  const tdata = createMemoryTossData({ menus: { platform6: MENUS }, orders: {} });
+  const toss = createTossRoutes({ data: tdata, stores, live, httpError: (status, code, message) => Object.assign(new Error(message), { status, code }) });
+  assert.equal((await toss.stayPos('off')).mode, 'manual');
+  assert.equal((await toss.stayPos('platform6')).mode, 'manual'); // 아직 연결 전
+  await tdata.patchConfig('platform6', { merchantId: '738910', mode: 'live', via: 'plugin' });
+  const sp = await toss.stayPos('platform6');
+  assert.equal(sp.mode, 'plugin');
+  assert.ok(sp.catalogById.has(String(item.id)));
+  await tdata.patchConfig('platform6', { via: 'api' });
+  assert.match((await toss.stayPos('platform6')).reason, /플러그인/);
+});
+
+test('377차: 방 통째로 옮기면 입실 기록도 같이 (옮겨 갈 방에 입실 기록이 있으면 그대로 둠 — 맞교환)', () => {
+  const { moveRoom } = require('../src/toss-data');
+  const stay = { v: 5, startedAt: 1000, groups: [{ id: 'a', at: 1000, people: { g: 2 } }] };
+  const r = moveRoom({ open: [], cycle: [], stay }, { open: [] }, null, '2026-12-14T05:00:00Z', 3, { resetFrom: true });
+  assert.equal(r.fromUpdate.stay, null);
+  assert.deepEqual(r.toUpdate.stay.groups, stay.groups);
+  assert.equal(r.toUpdate.stay.v, 6);
+  const t = { v: 9, startedAt: 500, groups: [{ id: 'b', at: 500, people: { g: 1 } }] };
+  const m = moveRoom({ open: [], cycle: [], stay }, { open: [], stay: t }, null, '2026-12-14T05:00:00Z', 3, { resetFrom: true });
+  assert.equal(m.toUpdate.stay, undefined);
+  assert.equal(m.fromUpdate.stay, undefined);
+  assert.equal(m.stayKept, true);
+  // 골라서 옮기기(resetFrom 없음)는 입실 기록 그대로
+  const p = moveRoom({ open: [], cycle: [], stay }, { open: [] }, [], '2026-12-14T05:00:00Z', 3);
+  assert.equal(p.toUpdate.stay, undefined);
+});

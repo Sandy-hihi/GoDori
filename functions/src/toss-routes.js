@@ -303,7 +303,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     if (['sent', 'queued', 'claimed'].includes(t.state)) return { ok: true, already: true, tossPos: t };
     if (t.state === 'dismissed') return { ok: false, already: true, tossPos: t }; // 290차: 관리자가 지운 주문은 다시 안 보냄
     const nowIso = new Date(now()).toISOString();
-    if (!Array.isArray(order.lines) || !order.lines.length) {
+    if ((!Array.isArray(order.lines) || !order.lines.length) && !(Array.isArray(order.posLines) && order.posLines.length)) { // 377차: 시간 요금(posLines)은 됨
       const patch = { state: 'failed', mode: 'plugin', failedAt: nowIso, code: 'NO_LINES', error: '예전 패드에서 들어온 주문이라 포스로 보낼 수 없어요. 포스에 직접 입력해 주세요.' };
       await data.setOrderToss(user.store, orderId, patch, { countAttempt: true });
       return { ok: false, tossPos: patch };
@@ -530,6 +530,24 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
       if (!order) continue;
       try {
         if (!catalogById) catalogById = new Map((await catalogOf(cfg)).map((i) => [String(i.id), i]));
+        // 377차: 퇴실 시간 요금(src/stay-routes.js) — 줄이 이미 포스 상품 ID라 메뉴 연결 없이 그대로 (시간 상품 + 분 옵션, 수량 = 인원)
+        if (Array.isArray(order.posLines)) {
+          const lines = order.posLines.slice(0, 100).map((l) => ({
+            diningOption: 'HERE', targetType: 'ITEM', targetId: String(l.itemId),
+            itemPrice: { title: String(l.label || ''), priceType: 'FIXED', priceUnit: 1, priceValue: 0, isTaxFree: false, taxInclusive: true },
+            quantity: Math.min(999, Math.max(1, Number(l.qty) || 1)),
+            optionChoices: l.choiceId != null ? [{ optionId: String(l.optionId), optionChoiceId: String(l.choiceId), quantity: 1 }] : [],
+          }));
+          const missing = lines.filter((li) => !catalogById.has(li.targetId)).map((li) => li.itemPrice.title || li.targetId);
+          if (!lines.length || missing.length) {
+            throw new TossError(400, 'NOT_MAPPED', `포스에 없는 시간 요금 상품이 있어요: ${missing.join(', ') || '줄 없음'} — 관리자 웹 '이용 요금'에서 포스 상품 연결을 확인해 주세요.`);
+          }
+          out.push({
+            orderId: o.id, orderKey: orderKeyOf(storeId, o.id), room: roomOf(order), memo: '고도리 이용 요금',
+            price: Number(order.price) || null, lineItems: pluginLineItems(lines, catalogById), warnings: [],
+          });
+          continue;
+        }
         const { body: built, warnings } = buildTossOrder({ storeId, orderId: o.id, order, menuMap: cfg.menuMap || {}, optLinks: cfg.optLinks || [], catalogById, nowIso });
         // 113차: 연결 안 된 메뉴 → 관리자가 정한 '고도리 기타' 포스 상품 줄 + 메모(원래 이름·옵션·값). 포스는 그 상품 값으로 계산
         const etc = cfg.etcItemId ? catalogById.get(String(cfg.etcItemId)) : null;
@@ -798,6 +816,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     for (const fromRoom of fromRooms) {
       const r = await data.moveWholeRoom(storeId, fromRoom, toRoom, nowIso, list.map((o) => o.id));
       movedRooms.push({ from: fromRoom, orders: r.orders, calls: r.calls, emptied: r.emptied });
+      if (r.stayKept) console.log(`[입실] ${storeId} ${fromRoom}번 → ${toRoom}번 옮기기: 옮겨 갈 방에 입실 기록이 있어 입실 기록은 안 옮김 (직원이 방 현황판에서 고침)`);
     }
     console.log(`[토스 플러그인] 포스 ${kind === 'merge' ? `주문 합치기${body.guessed === true ? '(추정 — 합석 신호 없이)' : ''} ${from} → ${to}` : `테이블 옮기기 ${from}`}`
       + ` → ${table.tableTitle || table.tableId || '?'}${toRoom != null ? `(${toRoom}번 방)` : ''} · 고도리 주문 ${list.length}건`
@@ -1538,7 +1557,34 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     return out;
   }
 
-  return { route, opsRoute, sendOrder, onTossOff, clearCatalogCache: () => catalogCache.clear() };
+  // 377차: 퇴실 시간 요금(src/stay-routes.js) — 포스 테이블에 넣을 수 있는 매장인지 + 포스 상품 목록(1분 기억)
+  //   plugin = 토스 POS 연동 켬 + 진짜 포스(live) + 포스 플러그인 방식. 그 밖은 manual(직원이 포스에 직접 입력) — 연결돼 있으면 목록은 같이(가격 비교용)
+  async function stayPos(storeId) {
+    const account = await stores.getAccount(storeId);
+    if (!account || !account.features || account.features.tossPos !== true) {
+      return { mode: 'manual', reason: '토스 POS 연동을 안 쓰는 매장이에요 — 계산된 금액을 포스에 직접 입력해 주세요.' };
+    }
+    const cfg = await data.getConfig(storeId);
+    if (!cfg || !cfg.merchantId) return { mode: 'manual', reason: '아직 포스와 연결되지 않았어요 — 포스에 직접 입력해 주세요.' };
+    let catalogById = null;
+    try {
+      catalogById = new Map((await catalogOf(cfg)).map((i) => [String(i.id), i]));
+    } catch (e) {
+      return { mode: 'manual', reason: `포스 상품 목록을 읽지 못했어요(${tossFail(e).message}) — 포스에 직접 입력해 주세요.` };
+    }
+    if (cfg.mode !== 'live' || cfg.via !== 'plugin') {
+      return {
+        mode: 'manual', catalogById,
+        reason: cfg.mode === 'fake' ? '가짜 포스(개발용)로 연결돼 있어요 — 포스에 직접 입력해 주세요.' : '포스 플러그인 방식으로 연결된 매장만 시간 요금을 포스 테이블에 넣을 수 있어요 — 포스에 직접 입력해 주세요.',
+      };
+    }
+    return { mode: 'plugin', catalogById };
+  }
+
+  return {
+    route, opsRoute, sendOrder, onTossOff, clearCatalogCache: () => catalogCache.clear(),
+    stayPos, markQueued: (storeId) => pluginMark(storeId), // 377차
+  };
 }
 
 module.exports = { createTossRoutes, FAKE_PREFIX, posOrderView };

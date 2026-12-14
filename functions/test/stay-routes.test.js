@@ -1,0 +1,183 @@
+'use strict';
+// 377차: 방 입실·인원 추가·퇴실 + 시간 요금
+const test = require('node:test');
+const assert = require('node:assert');
+const { createStayRoutes, createMemoryStayData } = require('../src/stay-routes');
+
+const kst = (y, m, d, h = 0, mi = 0) => Date.UTC(y, m - 1, d, h, mi) - 9 * 3600 * 1000;
+
+const PRICING = {
+  unitMin: 10,
+  plans: [
+    {
+      id: 'normal', name: '일반', kind: 'time', minMinutes: 60, hourPrice: 2400, unitPrice: 400, cap: { planId: 'allday', byPrice: true },
+      pos: { hours: { 1: '101', 2: '102', 3: '103' }, optionId: '900', choices: { 0: '9000', 10: '9010', 20: '9020', 30: '9030', 40: '9040', 50: '9050' } },
+    },
+    { id: 'allday', name: 'ALL DAY PASS', kind: 'flat', price: 8000, pos: { itemId: '300' } },
+  ],
+  guests: [{ id: 'g', name: '일반', plan: 'normal' }],
+  countPos: { first: '50' },
+};
+
+const CATALOG = new Map([
+  ['50', { id: '50', price: { priceValue: 0 } }],
+  ['101', { id: '101', price: { priceValue: 2400 }, options: [{ id: '900', choices: [{ id: '9000', priceValue: 0 }, { id: '9030', priceValue: 1200 }] }] }],
+  ['102', { id: '102', price: { priceValue: 4800 }, options: [{ id: '900', choices: [{ id: '9000', priceValue: 0 }] }] }],
+  ['300', { id: '300', price: { priceValue: 8000 } }],
+]);
+
+function setup({ mode = 'plugin', pricing = PRICING } = {}) {
+  let t = kst(2026, 12, 14, 14, 0);
+  const data = createMemoryStayData({ pricing: { platform6: pricing } });
+  const marked = [];
+  const toss = {
+    stayPos: async () => (mode === 'plugin' ? { mode, catalogById: CATALOG } : { mode: 'manual', reason: '토스 POS 연동을 안 쓰는 매장이에요' }),
+    markQueued: (s) => marked.push(s),
+  };
+  let n = 0;
+  const routes = createStayRoutes({
+    data, toss, now: () => t, newId: () => `g${++n}`,
+    httpError: (status, code, message) => Object.assign(new Error(message), { status, code }),
+  });
+  const ctx = (admin = true) => ({
+    requireAdmin: async () => {
+      if (!admin) throw Object.assign(new Error('관리자만'), { status: 403 });
+      return { store: 'platform6', uid: 'admin-pad.platform6', admin: true };
+    },
+    rate: () => {},
+  });
+  const call = async (path, body, admin = true) => {
+    try {
+      return { status: 200, body: await routes.route({ method: 'POST', body }, path, ctx(admin)) };
+    } catch (e) {
+      return { status: e.status || 500, error: e.code, message: e.message };
+    }
+  };
+  return { call, data, marked, tick: (min) => { t += min * 60000; }, now: () => t };
+}
+
+test('입실 → 인원 추가(자기 시각부터) → 계산 → 포스로 퇴실', async () => {
+  const { call, data, marked, tick } = setup();
+  assert.equal((await call('/api/stay/checkin', { room: 4, people: { g: 2 } }, false)).status, 403);
+  assert.equal((await call('/api/stay/checkin', { room: 4, people: { g: 0 } })).status, 400);
+  assert.equal((await call('/api/stay/checkin', { room: 0, people: { g: 1 } })).status, 400);
+  const c1 = await call('/api/stay/checkin', { room: 4, people: { g: 2, nope: 3 } }); // 없는 손님 구분은 버림
+  assert.equal(c1.status, 200);
+  assert.equal(c1.body.added, false);
+  assert.deepEqual(c1.body.stay.groups[0].people, { g: 2 });
+  tick(50);
+  const c2 = await call('/api/stay/checkin', { room: 4, people: { g: 1 } }); // 14:50 추가 인원
+  assert.equal(c2.body.added, true);
+  assert.equal(c2.body.stay.groups.length, 2);
+  tick(45); // 15:35 퇴실
+  const q = await call('/api/stay/quote', { room: 4 });
+  assert.equal(q.status, 200);
+  // 2명 × 1시간 40분(1:35 → 올림) = 2 × 4000, 1명 × 1시간(45분 → 최소) = 2400
+  assert.deepEqual(q.body.quote.groups.map((g) => g.items.map((x) => [x.qty, x.billed, x.amount])), [[[2, 100, 8000]], [[1, 60, 2400]]]);
+  assert.equal(q.body.quote.total, 10400);
+  assert.equal(q.body.pos.mode, 'plugin');
+  assert.equal(q.body.pos.canSend, false); // 40분 옵션(9040)이 포스 목록에 없음 → 포스 값 계산은 되지만…
+  // 포스 목록에 없는 선택지 → 문제로 알려 주고 보내기 막음
+  assert.match(q.body.pos.reason, /포스 옵션/);
+  // 직접 입력으로 퇴실
+  const out = await call('/api/stay/checkout', { room: 4, atMs: q.body.atMs, v: q.body.v, send: false });
+  assert.equal(out.status, 200);
+  assert.equal(out.body.sent, false);
+  assert.equal(data.rooms.platform6[4].stay, null);
+  assert.equal(data.rooms.platform6[4].stayLast.total, 10400);
+  assert.equal(data.orders.length, 0);
+  assert.equal(marked.length, 0);
+});
+
+test('포스로 보내기 — 주문 문서(kind stay, posLines, queued)를 만들고 플러그인 조회 표시', async () => {
+  const { call, data, marked, tick } = setup();
+  await call('/api/stay/checkin', { room: 3, people: { g: 3 } });
+  tick(85); // 1시간 25분 → 1시간 30분
+  const q = await call('/api/stay/quote', { room: 3 });
+  // 1시간 30분 선택지(9030)는 목록에 있음
+  assert.equal(q.body.pos.canSend, true, q.body.pos.reason);
+  assert.equal(q.body.pos.posTotal, 3600 * 3);
+  assert.equal(q.body.pos.posAmountOk, true);
+  assert.deepEqual(q.body.pos.lines.map((l) => l.label), ['인원 × 3', '일반 1시간 30분 × 3']);
+  // 그사이 인원이 바뀌면 그 계산으로는 퇴실 못 함
+  await call('/api/stay/group', { room: 3, groupId: 'g1', people: { g: 4 } });
+  assert.equal((await call('/api/stay/checkout', { room: 3, atMs: q.body.atMs, v: q.body.v, send: true })).error, 'CHANGED');
+  const q2 = await call('/api/stay/quote', { room: 3 });
+  const out = await call('/api/stay/checkout', { room: 3, atMs: q2.body.atMs, v: q2.body.v, send: true });
+  assert.equal(out.status, 200);
+  assert.equal(out.body.sent, true);
+  assert.equal(data.orders.length, 1);
+  const o = data.orders[0];
+  assert.equal(o.kind, 'stay');
+  assert.equal(o.room, '#3');
+  assert.equal(o.price, String(3600 * 4));
+  assert.equal(o.status, 'completed');
+  assert.deepEqual(o.tossPos.state, 'queued');
+  assert.deepEqual(o.posLines.map((l) => [l.itemId, l.qty, l.choiceId || null]), [['50', 4, null], ['101', 4, '9030']]);
+  assert.deepEqual(marked, ['platform6']);
+  assert.equal(data.rooms.platform6[3].stayLast.orderId, o.id);
+  // 두 번 퇴실 못 함
+  assert.equal((await call('/api/stay/checkout', { room: 3, atMs: q2.body.atMs, v: q2.body.v, send: true })).error, 'NO_STAY');
+  // 오래된 계산(15분 넘음)
+  await call('/api/stay/checkin', { room: 5, people: { g: 1 } });
+  const q3 = await call('/api/stay/quote', { room: 5 });
+  tick(16);
+  assert.equal((await call('/api/stay/checkout', { room: 5, atMs: q3.body.atMs, v: q3.body.v, send: false })).error, 'STALE_QUOTE');
+});
+
+test('포스 연동 안 한 매장 — 금액만(보내기 막음), 무제한 자동 전환, 입실 취소, 고치기', async () => {
+  const { call, data, tick } = setup({ mode: 'manual' });
+  await call('/api/stay/checkin', { room: 1, people: { g: 1 }, minutesAgo: 30 }); // 30분 전에 왔다고
+  assert.equal((await call('/api/stay/checkin', { room: 1, people: { g: 1 }, minutesAgo: 9999 })).status, 400);
+  tick(200); // 3시간 50분 → 9,200 > 8,000 → ALL DAY PASS
+  const q = await call('/api/stay/quote', { room: 1 });
+  const x = q.body.quote.groups[0].items[0];
+  assert.deepEqual([x.planId, x.amount, x.capped], ['allday', 8000, true]);
+  assert.equal(q.body.pos.mode, 'manual');
+  assert.equal(q.body.pos.canSend, false);
+  assert.match(q.body.pos.reason, /연동/);
+  assert.deepEqual(q.body.pos.lines.map((l) => l.label), ['인원 × 1', 'ALL DAY PASS × 1']); // 직원이 보고 넣을 줄
+  assert.equal((await call('/api/stay/checkout', { room: 1, atMs: q.body.atMs, v: q.body.v, send: true })).error, 'CANNOT_SEND');
+  // 인원을 0으로 고치면 그 묶음이 지워지고, 묶음이 없으면 입실 기록도 없음
+  const g = data.rooms.platform6[1].stay.groups[0].id;
+  await call('/api/stay/group', { room: 1, groupId: g, people: {} });
+  assert.equal(data.rooms.platform6[1].stay, null);
+  assert.equal((await call('/api/stay/quote', { room: 1 })).error, 'NO_STAY');
+  await call('/api/stay/checkin', { room: 2, people: { g: 2 } });
+  assert.equal((await call('/api/stay/cancel', { room: 2 })).body.had, true);
+  assert.equal(data.rooms.platform6[2].stay, null);
+});
+
+test('이용 요금 설정이 없으면 입실 못 함 · 미리보기는 저장 전 설정으로', async () => {
+  const { call } = setup({ pricing: null });
+  assert.equal((await call('/api/stay/checkin', { room: 1, people: { g: 1 } })).error, 'NO_PRICING');
+  const p = await call('/api/stay/preview', { pricing: PRICING, groups: [{ elapsedMin: 130, people: { g: 2 } }, { elapsedMin: 20, people: { g: 1 } }] });
+  assert.equal(p.status, 200);
+  // 2명 × 2시간 10분(5,200) + 1명 최소 1시간(2,400)
+  assert.equal(p.body.quote.total, 5200 * 2 + 2400);
+  assert.equal(p.body.text.length, 2);
+  assert.equal((await call('/api/stay/preview', { pricing: {}, groups: [{ elapsedMin: 10, people: {} }] })).body.ok, false);
+  assert.equal((await call('/api/stay/preview', { pricing: PRICING, groups: [] })).status, 400);
+});
+
+test('검사 1·6: 퇴실 뒤 새 손님은 v가 달라 옛 계산 창으로 퇴실 못 함 · 금액이 다르면 거절', async () => {
+  const { call, tick } = setup();
+  await call('/api/stay/checkin', { room: 2, people: { g: 1 } });
+  tick(30);
+  const oldQ = (await call('/api/stay/quote', { room: 2 })).body;
+  // 다른 기기가 퇴실 → 새 손님 입실
+  const q2 = (await call('/api/stay/quote', { room: 2 })).body;
+  assert.equal((await call('/api/stay/checkout', { room: 2, atMs: q2.atMs, v: q2.v, send: false })).status, 200);
+  tick(1);
+  await call('/api/stay/checkin', { room: 2, people: { g: 3 } });
+  const r = await call('/api/stay/checkout', { room: 2, atMs: oldQ.atMs, v: oldQ.v, send: false });
+  assert.equal(r.status, 409);
+  assert.equal(r.error, 'CHANGED');
+  // 계산 창 금액과 다르면 거절
+  tick(5);
+  const q3 = (await call('/api/stay/quote', { room: 2 })).body;
+  const bad = await call('/api/stay/checkout', { room: 2, atMs: q3.atMs, v: q3.v, total: q3.quote.total + 400, send: false });
+  assert.equal(bad.status, 409);
+  const ok = await call('/api/stay/checkout', { room: 2, atMs: q3.atMs, v: q3.v, total: q3.quote.total, send: false });
+  assert.equal(ok.status, 200);
+});

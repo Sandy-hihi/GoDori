@@ -164,6 +164,7 @@ function createHandler({
   guestOrder = null, // 329차: 손님 폰 주문(src/guest.js) — 입장·주문·수락·QR 키
   guest = null, // 327차: 손님 폰 게임 목록(src/guest-catalog.js) — 없으면 /api/guest/* 는 503
   credits = null, // 338차: AI 크레딧 계량(src/credits.js) — 운영자 페이지 월 한도·사용량. 없으면 /api/ops/credits 는 빈 값
+  stay = null, // 377차: 방 입실·인원 추가·퇴실 + 시간 요금(src/stay-routes.js) — 없으면 /api/stay/* 는 503
 }) {
   const limit = createLimiter(now);
 
@@ -975,7 +976,11 @@ function createHandler({
         const out = await guest.route(req, path, { requireAdmin, rate, ip: clientIp(req.headers), storeStatus });
         return { status: out.status || 200, headers: { ...cors, 'Cache-Control': out.cache || 'no-store' }, body: out.body };
       }
-      // 83차: 자동 번역 — 관리자 웹이 메뉴·공지·이벤트를 저장한 뒤 부름
+      // 377차: 방 입실·퇴실 + 시간 요금 (관리자 패드·관리자 웹)
+      if (path.startsWith('/api/stay/')) {
+        if (!stay) throw httpError(503, 'NO_STAY', '입실·퇴실 기능이 서버에 연결되지 않았어요. (배포 4번)');
+        return reply(200, await stay.route(req, path, { requireAdmin, rate }));
+      }
       if (path.startsWith('/api/order/')) {
         if (!orders) throw httpError(503, 'NO_ORDERS', '주문 서버가 연결되지 않았어요.');
         return reply(200, await orders.route(req, path, { requireStoreUser, rate }));
@@ -996,6 +1001,7 @@ function createHandler({
           throw e;
         }
       }
+      // 83차: 자동 번역 — 관리자 웹이 메뉴·공지·이벤트를 저장한 뒤 부름
       if (path.startsWith('/api/translate/')) {
         if (!translate) throw httpError(503, 'NO_TRANSLATE', '자동 번역이 서버에 연결되지 않았어요.');
         return reply(200, await translate.route(req, path, { requireAdmin, rate }));

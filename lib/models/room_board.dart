@@ -14,6 +14,7 @@ library;
 import 'package:cloud_firestore/cloud_firestore.dart' show Timestamp;
 import 'package:boardpad/models/order_history.dart';
 import 'package:boardpad/models/staff_call_reason.dart';
+import 'package:boardpad/services/stay_service.dart' show RoomStay;
 
 enum RoomBoardState { empty, inUse, awaitingPay }
 
@@ -63,6 +64,7 @@ class RoomBoardEntry {
   final ({int total, int paid, int unpaid})? posBill; // 117차: 포스 계산서(직원이 포스에서 넣은 메뉴 포함 — 플러그인이 테이블에서 읽음)
   /// 344차: 포스 계산서 메뉴 이름(직원이 포스에서 친 것 포함 — 플러그인 0.5.0 줄 알림 + 포스 상품 목록, 서버가 roomStatus.posItems에 씀)
   final List<({String name, int qty, List<String> options})> posItems;
+  final RoomStay? stay; // 377차: 입실 기록 (roomStatus.stay — 인원·온 시각, 퇴실하면 지워짐)
   final ({int id, List<int> rooms, int? color})? group; // 114차 2: 포스 단체손님으로 묶인 방들 (표시만) · 115차 color = 토스 묶음 색(0xAARRGGBB)
 
   const RoomBoardEntry({
@@ -82,6 +84,7 @@ class RoomBoardEntry {
     this.group,
     this.posBill,
     this.posItems = const [],
+    this.stay,
   });
 
   /// 117차: 포스 계산서가 고도리 주문 합계보다 많으면 그 차이 = 직원이 포스에서 직접 넣은 메뉴(대략)
@@ -180,7 +183,8 @@ List<RoomBoardEntry> buildRoomBoard({
     final busy = (ordersBy[n]?.isNotEmpty ?? false) ||
         (callsBy[n]?.isNotEmpty ?? false) ||
         ((s?['open'] as List?)?.isNotEmpty ?? false) ||
-        ((s?['cycle'] as List?)?.isNotEmpty ?? false);
+        ((s?['cycle'] as List?)?.isNotEmpty ?? false) ||
+        RoomStay.fromStatus(s) != null; // 377차
     if (busy) rooms.add(n);
   }
 
@@ -193,10 +197,11 @@ List<RoomBoardEntry> buildRoomBoard({
     final roomOrders = ordersBy[n] ?? const <RoomBoardOrder>[];
     final roomCalls = callsBy[n] ?? const <RoomBoardCall>[];
     final bill = roomPosBillOf(s);
+    final stay = RoomStay.fromStatus(s); // 377차: 입실한 방은 주문이 없어도 이용 중
     // 117차: 포스 계산서에 결제 전 금액이 있으면(포스에서만 넣은 주문이어도) 결제 대기
     final state = openCount > 0 || (bill != null && bill.unpaid > 0)
         ? RoomBoardState.awaitingPay
-        : (cycle.isNotEmpty || roomOrders.isNotEmpty || roomCalls.isNotEmpty || bill != null)
+        : (cycle.isNotEmpty || roomOrders.isNotEmpty || roomCalls.isNotEmpty || bill != null || stay != null)
             ? RoomBoardState.inUse
             : RoomBoardState.empty;
     DateTime? first;
@@ -220,6 +225,7 @@ List<RoomBoardEntry> buildRoomBoard({
       group: roomGroupOf(s),
       posBill: bill,
       posItems: roomPosItemsOf(s),
+      stay: stay,
     ));
   }
   return out;

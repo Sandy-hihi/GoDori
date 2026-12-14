@@ -8,6 +8,8 @@ import 'package:boardpad/services/room_settings_service.dart';
 import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/toss_pos_service.dart';
+import 'package:boardpad/services/stay_service.dart';
+import 'package:boardpad/widgets/stay_dialogs.dart';
 import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/widgets/admin_busy_dialog.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
@@ -20,7 +22,9 @@ import 'package:boardpad/widgets/admin_sidebar.dart';
 ///  - 관리자 패드: 주문현황 위 [방 현황판] 버튼 → pad: true (사이드바 없이 뒤로 가기)
 class AdminRoomBoardScreen extends StatefulWidget {
   final bool pad;
-  const AdminRoomBoardScreen({super.key, this.pad = false});
+  /// 377차: 관리자 패드 '방 현황판' 탭 안에 넣을 때 — 위 제목 줄(AppBar) 없이 본문만
+  final bool embedded;
+  const AdminRoomBoardScreen({super.key, this.pad = false, this.embedded = false});
 
   @override
   State<AdminRoomBoardScreen> createState() => _AdminRoomBoardScreenState();
@@ -50,6 +54,7 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
   static int? _lastCount;
   static DateTime? _lastAt;
   RoomBoardState? _filter; // null = 전체
+  Map<String, String> _guestNames = {}; // 377차: 손님 구분 ID → 이름 (입실 표시용, 이용 요금 설정에서 한 번 읽음)
 
   @override
   void initState() {
@@ -111,6 +116,10 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
         });
       }
     }));
+    // 377차: 입실 표시용 손님 구분 이름 (설정 문서 1개 — 이번 실행 동안 기억)
+    StayService.guestTypes().then((list) {
+      if (mounted) setState(() => _guestNames = {for (final g in list) g.id: g.name});
+    }).catchError((_) {});
     _tick = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() {});
     });
@@ -164,7 +173,7 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
           const AdminPageHeader(
             icon: Icons.meeting_room_rounded,
             title: '방 현황판',
-            subtitle: '실시간으로 바뀌어요. 방을 누르면 주문 내용을 볼 수 있어요. (주문 처리는 관리자 패드 주문현황에서)',
+            subtitle: '실시간으로 바뀌어요. 방을 누르면 주문 내용을 보고 입실·인원 추가·퇴실(이용 요금 계산)을 할 수 있어요. (주문 처리는 관리자 패드 주문현황에서)',
           ),
           const SizedBox(height: 18),
         ],
@@ -308,6 +317,12 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
               ),
               if (e.beyondCount)
                 const Text('방 개수 밖', style: TextStyle(color: Colors.redAccent, fontSize: 11)),
+              // 377차: 입실 — 인원·이용 시간 (늦게 온 인원이 있으면 +N)
+              if (e.stay != null)
+                _line(Icons.groups_rounded,
+                    '${e.stay!.people}명 · ${stayDuration(now.difference(e.stay!.startedAt).inMinutes)}째'
+                    '${e.stay!.groups.length > 1 ? ' (${e.stay!.groups.length}번에 나눠 입실)' : ''}',
+                    color: kAdminAccent, weight: FontWeight.bold),
               if (e.calls.isNotEmpty)
                 _line(Icons.notifications_active, '호출 ${e.calls.length} · $callReasons',
                     color: Colors.redAccent, weight: FontWeight.bold),
@@ -368,6 +383,9 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
         title: '${RoomNamesService.current.label(e.room)} · ${e.stateLabel}${e.group == null ? '' : ' · 단체 ${e.group!.rooms.join('·')}번'}',
         width: 560,
         children: [
+                // 377차: 입실·인원 추가·퇴실
+                StaySection(room: e.room, stay: e.stay, guestNames: _guestNames, closeParent: () => Navigator.pop(ctx)),
+                const Divider(height: 24),
                 if (e.calls.isNotEmpty) ...[
                   title('확인 안 한 직원 호출'),
                   for (final c in e.calls)
@@ -514,6 +532,9 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
   @override
   Widget build(BuildContext context) {
     final narrow = MediaQuery.sizeOf(context).width < 700;
+    if (widget.embedded) {
+      return ColoredBox(color: const Color(0xFFF4F6F8), child: Padding(padding: const EdgeInsets.all(16), child: _body(narrow)));
+    }
     if (widget.pad) {
       return Scaffold(
         backgroundColor: const Color(0xFFF4F6F8),
