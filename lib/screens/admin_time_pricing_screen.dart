@@ -28,6 +28,7 @@ class _Plan {
   String name;
   String kind; // time | flat
   int minMinutes = 60;
+  int unitMin = 10; // 378차: 추가 요금 단위(분) — 요금제마다
   int hourPrice = 0;
   int unitPrice = 0;
   int price = 0;
@@ -47,6 +48,7 @@ class _Plan {
           'name': name,
           'kind': 'time',
           'minMinutes': minMinutes,
+          'unitMin': unitMin,
           'hourPrice': hourPrice,
           'unitPrice': unitPrice,
           'cap': {'planId': capPlanId, 'byPrice': capByPrice, 'afterMin': capByPrice ? null : capAfterMin},
@@ -59,7 +61,8 @@ class _Plan {
 
   static int _i(Object? v, int d) => v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? d;
 
-  factory _Plan.fromJson(Map m) {
+  /// [storeUnit]: 377차 설정(매장 공통 단위)을 읽을 때 요금제에 단위가 없으면 이 값
+  factory _Plan.fromJson(Map m, [int storeUnit = 10]) {
     final p = _Plan('${m['id']}', '${m['name'] ?? ''}', m['kind'] == 'flat' ? 'flat' : 'time');
     final pos = m['pos'] is Map ? m['pos'] as Map : const {};
     if (p.kind == 'flat') {
@@ -68,6 +71,8 @@ class _Plan {
       return p;
     }
     p.minMinutes = _i(m['minMinutes'], 60);
+    final u = _i(m['unitMin'], storeUnit);
+    p.unitMin = u > 0 && u <= 60 && 60 % u == 0 ? u : 10;
     p.hourPrice = _i(m['hourPrice'], 0);
     p.unitPrice = _i(m['unitPrice'], 0);
     final cap = m['cap'] is Map ? m['cap'] as Map : const {};
@@ -149,7 +154,7 @@ class _AdminTimePricingScreenState extends State<AdminTimePricingScreen> {
       if (m != null) {
         _unitMin = m['unitMin'] is num ? (m['unitMin'] as num).toInt() : 10;
         _graceMin = m['graceMin'] is num ? (m['graceMin'] as num).toInt() : 0;
-        _plans = [for (final p in (m['plans'] as List? ?? const [])) if (p is Map && p['id'] != null) _Plan.fromJson(p)];
+        _plans = [for (final p in (m['plans'] as List? ?? const [])) if (p is Map && p['id'] != null) _Plan.fromJson(p, _unitMin)];
         _guests = [
           for (final g in (m['guests'] as List? ?? const []))
             if (g is Map && g['id'] != null)
@@ -209,8 +214,11 @@ class _AdminTimePricingScreenState extends State<AdminTimePricingScreen> {
     final ids = {for (final p in _plans) p.id};
     for (final p in _plans) {
       if (p.name.trim().isEmpty) return '이름 없는 요금제가 있어요.';
-      if (p.kind == 'time' && p.minMinutes % _unitMin != 0) {
-        return "'${p.name}'의 최소 시간(${p.minMinutes}분)이 계산 단위($_unitMin분)로 나눠떨어지지 않아요.";
+      if (p.kind == 'time' && _graceMin >= p.unitMin) {
+        return "'${p.name}'의 추가 요금 단위(${p.unitMin}분)가 유예($_graceMin분)보다 짧거나 같아요. 유예를 줄이거나 단위를 늘려 주세요.";
+      }
+      if (p.kind == 'time' && p.minMinutes % p.unitMin != 0) {
+        return "'${p.name}'의 기본 시간(${p.minMinutes}분)이 추가 요금 단위(${p.unitMin}분)로 나눠떨어지지 않아요.";
       }
       if (p.kind == 'time' && p.capPlanId != null) {
         final cap = _plans.where((x) => x.id == p.capPlanId).firstOrNull;
@@ -396,7 +404,7 @@ class _AdminTimePricingScreenState extends State<AdminTimePricingScreen> {
       return;
     }
     final opt = one.options.where((o) => o.id == p.optionId).firstOrNull;
-    final unitChoice = opt?.choices.where((c) => c.id == p.choices[_unitMin]).firstOrNull;
+    final unitChoice = opt?.choices.where((c) => c.id == p.choices[p.unitMin]).firstOrNull;
     _touch(() {
       p.hourPrice = (one.price ?? 0) - (zero?.price ?? 0);
       if (unitChoice != null) p.unitPrice = unitChoice.price;
@@ -415,10 +423,10 @@ class _AdminTimePricingScreenState extends State<AdminTimePricingScreen> {
     final zero = _item(p.hours[0]);
     final hp = (one.price ?? 0) - (zero?.price ?? 0);
     final opt = one.options.where((o) => o.id == p.optionId).firstOrNull;
-    final uc = opt?.choices.where((c) => c.id == p.choices[_unitMin]).firstOrNull;
+    final uc = opt?.choices.where((c) => c.id == p.choices[p.unitMin]).firstOrNull;
     final parts = [
       if (hp != p.hourPrice) '시간당 포스 ${stayWon(hp)}',
-      if (uc != null && uc.price != p.unitPrice) '$_unitMin분 포스 ${stayWon(uc.price)}',
+      if (uc != null && uc.price != p.unitPrice) '${p.unitMin}분 포스 ${stayWon(uc.price)}',
     ];
     return parts.isEmpty ? null : '포스 가격과 달라요: ${parts.join(' · ')}';
   }
@@ -491,19 +499,13 @@ class _AdminTimePricingScreenState extends State<AdminTimePricingScreen> {
 
   Widget _basicCard() => _card(
         '계산 방법',
-        '기본 시간이 지나면 몇 분 단위로 올려 받을지 정해요. 유예: 단위를 이만큼까지 넘으면 봐줘요(0이면 1분만 넘어도 한 단위).',
+        '유예: 추가 요금 단위를 이만큼까지 넘으면 봐줘요(0이면 1분만 넘어도 한 단위). 모든 요금제에 같이 쓰고, 단위보다 길면 그 요금제는 단위보다 1분 짧게 적용해요. '
+            '추가 요금 단위(몇 분마다)는 요금제마다 정해요.',
         [
           Wrap(spacing: 24, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
             Row(mainAxisSize: MainAxisSize.min, children: [
-              _label('추가 요금 단위'),
-              _dropdown<int>(_unitMin, [for (final u in const [5, 10, 15, 20, 30, 60]) (u, '$u분')], (v) => _touch(() {
-                    _unitMin = v;
-                    if (_graceMin >= v) _graceMin = 0;
-                  })),
-            ]),
-            Row(mainAxisSize: MainAxisSize.min, children: [
               _label('유예'),
-              _dropdown<int>(_graceMin, [for (var g = 0; g < _unitMin && g <= 10; g++) (g, g == 0 ? '없음' : '$g분')], (v) => _touch(() => _graceMin = v)),
+              _dropdown<int>(_graceMin, [for (var g = 0; g <= 10; g++) (g, g == 0 ? '없음' : '$g분')], (v) => _touch(() => _graceMin = v)),
             ]),
           ]),
         ],
@@ -558,15 +560,18 @@ class _AdminTimePricingScreenState extends State<AdminTimePricingScreen> {
               _label('1시간'),
               _NumBox(key: ValueKey('hour-${p.id}'), value: p.hourPrice, suffix: '원', onChanged: (v) => _touch(() => p.hourPrice = v)),
             ]),
+            // 378차: 추가 요금 단위를 요금제마다 고름
             Row(mainAxisSize: MainAxisSize.min, children: [
-              _label('$_unitMin분마다'),
+              _dropdown<int>(p.unitMin, [for (final u in const [5, 10, 15, 20, 30, 60]) (u, '$u분')], (v) => _touch(() => p.unitMin = v)),
+              const SizedBox(width: 6),
+              _label('마다'),
               _NumBox(key: ValueKey('unit-${p.id}'), value: p.unitPrice, suffix: '원', onChanged: (v) => _touch(() => p.unitPrice = v)),
             ]),
           ]),
           const SizedBox(height: 8),
           Text(
-            '기본 시간보다 일찍 나가도 기본 시간만큼 받아요. 그 뒤로는 $_unitMin분 단위로 올림.'
-            '${p.minMinutes == 0 ? '' : ' 예) ${stayDuration(p.minMinutes)} = ${stayWon((p.minMinutes ~/ 60) * p.hourPrice + ((p.minMinutes % 60) ~/ _unitMin) * p.unitPrice)}'}',
+            '기본 시간보다 일찍 나가도 기본 시간만큼 받아요. 그 뒤로는 ${p.unitMin}분 단위로 올림.${p.unitMin % 10 != 0 ? ' (포스 분 옵션이 10분 단위면 ${p.unitMin}분 옵션이 없어 포스로 못 보내요)' : ''}'
+            '${p.minMinutes == 0 ? '' : ' 예) ${stayDuration(p.minMinutes)} = ${stayWon((p.minMinutes ~/ 60) * p.hourPrice + ((p.minMinutes % 60) ~/ p.unitMin) * p.unitPrice)}'}',
             style: const TextStyle(color: Colors.black54, fontSize: 12.5),
           ),
           const SizedBox(height: 10),

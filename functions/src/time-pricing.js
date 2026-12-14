@@ -3,7 +3,7 @@
 //   설정: stores/{매장}/settings/timePricing (관리자 웹이 씀, 서버는 읽을 때마다 cleanPricing으로 다듬음)
 //
 //   요금제(plans)
-//     time: 최소 청구 minMinutes(기본 60 — 일찍 나가도 이만큼), 그 뒤 unitMin(매장 공통, 기본 10)분 단위 올림(유예 graceMin분까지는 내림),
+//     time: 최소 청구 minMinutes(기본 60 — 일찍 나가도 이만큼), 그 뒤 unitMin(378차부터 요금제마다 — 없으면 매장 값, 기본 10)분 단위 올림(유예 graceMin분까지는 내림),
 //           요금 = 시간 × hourPrice + 남은 단위 × unitPrice. cap(무제한 자동 전환): 요금이 무제한 요금 이상이거나(byPrice) afterMin분 이상이면 그 정액 요금제로
 //     flat: 시간과 상관없이 price (ALL DAY PASS·보드트레인·제휴 모임·직원·게임 안 함 등)
 //   손님 구분(guests): 입실할 때 사람마다 고름. 조건(rules: 요일·시간대 — 그 손님이 온 시각 기준)이 맞으면 그 요금제, 아니면 기본 요금제
@@ -37,8 +37,11 @@ const posId = (v) => (v != null && POS_ID_RE.test(String(v)) ? String(v) : null)
 const hhmm = (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || '')) ? String(v) : '');
 const minOf = (s) => (s ? Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5)) : null);
 
-function cleanPlan(p, unitMin) {
+function cleanPlan(p, storeUnit) {
   if (!p || typeof p !== 'object' || !ID_RE.test(String(p.id || ''))) return null;
+  // 378차: 추가 요금 단위를 요금제마다 (60을 나누는 값만, 아니면 매장 값)
+  const ownUnit = int(p.unitMin, 1, 60, 0);
+  const unitMin = ownUnit && 60 % ownUnit === 0 ? ownUnit : storeUnit;
   const kind = p.kind === 'flat' ? 'flat' : 'time';
   const base = { id: String(p.id), name: text(p.name, 30) || '요금제', kind };
   const pos = p.pos && typeof p.pos === 'object' ? p.pos : {};
@@ -61,6 +64,7 @@ function cleanPlan(p, unitMin) {
   return {
     ...base,
     // 검사 2: 최소 시간은 계산 단위의 배수로 올림 (단위 60분·최소 30분 → 60분) — 반 단위 금액·연결 못 하는 분 옵션 막기
+    unitMin,
     minMinutes: Math.ceil(int(p.minMinutes, 0, 600, 60) / unitMin) * unitMin,
     hourPrice: int(p.hourPrice, 0, 10000000, 0),
     unitPrice: int(p.unitPrice, 0, 10000000, 0),
@@ -78,7 +82,7 @@ function cleanPricing(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   let unitMin = int(r.unitMin, 1, 60, 10);
   if (60 % unitMin !== 0) unitMin = 10;
-  const graceMin = int(r.graceMin, 0, unitMin - 1, 0);
+  const graceMin = int(r.graceMin, 0, 59, 0); // 378차: 요금제마다 단위가 달라 계산할 때 그 단위보다 작게 맞춤
   const plans = [];
   for (const p of (Array.isArray(r.plans) ? r.plans : []).slice(0, MAX_PLANS)) {
     const c = cleanPlan(p, unitMin);
@@ -149,14 +153,15 @@ function planFor(pricing, guestId, atMs) {
 function billedMinutes(elapsedMin, plan, pricing) {
   const e = Math.max(0, Math.floor(elapsedMin));
   if (e <= plan.minMinutes) return plan.minMinutes;
-  const unit = pricing.unitMin;
+  const unit = plan.unitMin || pricing.unitMin;
+  const grace = Math.min(pricing.graceMin, unit - 1);
   let units = Math.floor(e / unit);
-  if (e % unit > pricing.graceMin) units += 1;
+  if (e % unit > grace) units += 1;
   return Math.max(plan.minMinutes, units * unit);
 }
 
 function timeAmount(billed, plan, pricing) {
-  return Math.floor(billed / 60) * plan.hourPrice + ((billed % 60) / pricing.unitMin) * plan.unitPrice;
+  return Math.floor(billed / 60) * plan.hourPrice + ((billed % 60) / (plan.unitMin || pricing.unitMin)) * plan.unitPrice;
 }
 
 /// 한 사람 몫 — { plan(실제로 쓴 요금제), billed, amount, capped }

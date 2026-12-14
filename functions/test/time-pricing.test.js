@@ -164,3 +164,30 @@ test('검사 2~5: 최소 시간 단위 배수 · 0원 정액 전환 안 함 · �
   assert.equal(planFor(p4, 'g', kst(2026, 12, 19, 1, 0)).id, 'n'); // 토 01:00
   assert.equal(planFor(p4, 'g', kst(2026, 12, 18, 1, 0)).id, 'a'); // 금 01:00
 });
+
+test('378차: 추가 요금 단위를 요금제마다 — 일반 10분 · 청소년 30분, 유예는 단위보다 작게', () => {
+  const { cleanPricing, personCharge, stayPosLines, quoteStay } = require('../src/time-pricing');
+  const p = cleanPricing({ unitMin: 10, graceMin: 5, plans: [
+    { id: 'a', kind: 'time', minMinutes: 60, hourPrice: 3000, unitPrice: 500 },
+    { id: 'y', kind: 'time', unitMin: 30, minMinutes: 60, hourPrice: 2000, unitPrice: 1000,
+      pos: { hours: { 1: '11' }, optionId: '800', choices: { 0: '900', 10: '910', 20: '920', 30: '930' } } },
+    { id: 'b', kind: 'time', unitMin: 7, minMinutes: 60, hourPrice: 1, unitPrice: 1 }, // 60을 못 나누면 매장 값
+  ], guests: [{ id: 'g', plan: 'a' }, { id: 'yg', plan: 'y' }] });
+  assert.equal(p.plans[0].unitMin, 10);
+  assert.equal(p.plans[1].unitMin, 30);
+  assert.equal(p.plans[2].unitMin, 10);
+  assert.deepEqual(Object.keys(p.plans[1].pos.choices).map(Number), [0, 30]); // 30분 단위면 0·30분 옵션만
+  // 일반: 75분 → 유예 5분 → 70분 = 3,500 / 76분 → 80분 = 4,000
+  assert.equal(personCharge(p, p.plans[0], 75).amount, 3500);
+  assert.equal(personCharge(p, p.plans[0], 76).amount, 4000);
+  // 청소년(30분 단위, 유예 5분): 65분까지 60분 = 2,000 / 66~95분 → 90분 = 3,000 / 96분 → 120분 = 4,000
+  assert.equal(personCharge(p, p.plans[1], 65).amount, 2000);
+  assert.equal(personCharge(p, p.plans[1], 66).amount, 3000);
+  assert.equal(personCharge(p, p.plans[1], 95).amount, 3000);
+  assert.equal(personCharge(p, p.plans[1], 96).amount, 4000);
+  const now = Date.UTC(2026, 11, 14, 6, 0);
+  const q = quoteStay(p, [{ id: 'x', atMs: now - 80 * 60000, people: { yg: 2 } }], now);
+  const pos = stayPosLines(p, q);
+  assert.deepEqual(pos.problems, []);
+  assert.deepEqual(pos.lines.map((l) => [l.itemId, l.qty, l.choiceId]), [['11', 2, '930']]);
+});
