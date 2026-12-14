@@ -115,9 +115,19 @@ class _Guest {
   List<_Rule> rules;
   String? posFirst; // 380차: 입실 상품(0원 '인원'·'청소년' 등) — 없으면 매장 공통 인원 상품
   String? posExtra; // 늦게 온 사람 상품 — 없으면 posFirst → 매장 공통 추가 인원
+  Set<int> showDays = {}; // 390차: 고를 수 있는 요일(비면 매일)
+  String showFrom = '';
+  String showTo = '';
   _Guest(this.id, this.name, this.plan, this.rules);
-  Map<String, dynamic> toJson() =>
-      {'id': id, 'name': name, 'plan': plan, 'rules': [for (final r in rules) r.toJson()], 'pos': {'first': posFirst, 'extra': posExtra}};
+  bool get hasShow => showDays.isNotEmpty || showFrom.isNotEmpty || showTo.isNotEmpty;
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'plan': plan,
+        'rules': [for (final r in rules) r.toJson()],
+        'pos': {'first': posFirst, 'extra': posExtra},
+        'show': hasShow ? {'days': showDays.toList()..sort(), 'from': showFrom, 'to': showTo} : null,
+      };
 }
 
 class _AdminTimePricingScreenState extends State<AdminTimePricingScreen> {
@@ -172,7 +182,10 @@ class _AdminTimePricingScreenState extends State<AdminTimePricingScreen> {
                         '${r['plan'] ?? ''}'),
               ])
                 ..posFirst = (g['pos'] is Map ? (g['pos'] as Map)['first'] : null) as String?
-                ..posExtra = (g['pos'] is Map ? (g['pos'] as Map)['extra'] : null) as String?,
+                ..posExtra = (g['pos'] is Map ? (g['pos'] as Map)['extra'] : null) as String?
+                ..showDays = {if (g['show'] is Map) for (final d in ((g['show'] as Map)['days'] as List? ?? const [])) if (d is num) d.toInt()}
+                ..showFrom = g['show'] is Map ? '${(g['show'] as Map)['from'] ?? ''}' : ''
+                ..showTo = g['show'] is Map ? '${(g['show'] as Map)['to'] ?? ''}' : '',
         ];
         final cp = m['countPos'] is Map ? m['countPos'] as Map : const {};
         _countFirst = cp['first'] as String?;
@@ -248,6 +261,14 @@ class _AdminTimePricingScreenState extends State<AdminTimePricingScreen> {
           return "'${g.name}' 조건의 시간은 18:00처럼 넣어 주세요.";
         }
         if (r.from.isNotEmpty && r.from == r.to) return "'${g.name}' 조건의 시작·끝 시각이 같아요.";
+      }
+      // 390차: 고를 수 있는 때 시간 형식
+      {
+        final re = RegExp(r'^([01]\d|2[0-3]):[0-5]\d$');
+        if ((g.showFrom.isNotEmpty && !re.hasMatch(g.showFrom)) || (g.showTo.isNotEmpty && !re.hasMatch(g.showTo))) {
+          return "'${g.name}'의 고를 수 있는 시간은 18:00처럼 넣어 주세요.";
+        }
+        if (g.showFrom.isNotEmpty && g.showFrom == g.showTo) return "'${g.name}'의 고를 수 있는 시작·끝 시각이 같아요.";
       }
     }
     return null;
@@ -903,6 +924,24 @@ class _AdminTimePricingScreenState extends State<AdminTimePricingScreen> {
                 ]),
               ),
             ),
+          // 390차: 이 손님 구분을 고를 수 있는 때 — 아니면 입실 창에 안 보임(예: 청소년은 월~금만)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              const Text('고를 수 있는 때', style: TextStyle(color: Colors.black54)),
+              for (var d = 1; d <= 7; d++)
+                FilterChip(
+                  label: Text(_days[d - 1]),
+                  selected: g.showDays.contains(d),
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (v) => _touch(() => v ? g.showDays.add(d) : g.showDays.remove(d)),
+                ),
+              SizedBox(width: 74, child: _TextBox(key: ValueKey('sfrom-${g.id}'), value: g.showFrom, hint: '시작', onChanged: (v) => _touch(() => g.showFrom = v.trim()))),
+              const Text('~'),
+              SizedBox(width: 74, child: _TextBox(key: ValueKey('sto-${g.id}'), value: g.showTo, hint: '끝', onChanged: (v) => _touch(() => g.showTo = v.trim()))),
+              Text(g.hasShow ? '' : '(비우면 언제나)', style: const TextStyle(color: Colors.black38, fontSize: 12)),
+            ]),
+          ),
           // 380차: 입실할 때 포스에 넣을 상품 (시간 요금제 손님 — 정액 요금제 손님은 그 정액 상품이 들어감)
           if (_tossOn && _catalog != null)
             Padding(

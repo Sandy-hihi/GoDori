@@ -285,3 +285,14 @@ test('380차 검사: 입실 뒤 요금제가 바뀌면 — 온 시각 고치기 
   assert.equal(q2.pos.canSend, false);
   assert.match(q2.pos.reason, /요금 설정이 바뀌어/);
 });
+
+test('390차: 손님 구분을 고를 수 있는 때 — 청소년은 평일만 (주말엔 거절)', async () => {
+  const pricing = { ...PRICING, guests: [{ id: 'g', name: '일반', plan: 'normal' }, { id: 'y', name: '청소년', plan: 'normal', show: { days: [1, 2, 3, 4, 5] } }] };
+  const { call, tick } = setup({ pricing }); // 월 14:00
+  assert.equal((await call('/api/stay/checkin', { room: 1, people: { y: 2 } })).status, 200);
+  tick(5 * 24 * 60); // 토 14:00
+  const r = await call('/api/stay/checkin', { room: 2, people: { y: 1, g: 1 } });
+  assert.equal(r.status, 400);
+  assert.equal(r.error, 'GUEST_HIDDEN');
+  assert.equal((await call('/api/stay/checkin', { room: 2, people: { g: 2 } })).status, 200);
+});

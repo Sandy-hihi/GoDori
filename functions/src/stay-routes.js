@@ -16,7 +16,7 @@
 //     POST /api/stay/preview  { pricing, groups: [{ elapsedMin, people, daysAgo?, at? }] }  관리자 웹 설정 미리보기(저장 전 설정으로)
 //   비용: 입실·추가·고치기·퇴실마다 roomStatus 쓰기 1(+읽기 1), 퇴실·계산 때 설정 읽기 1, 포스로 보내면 주문 문서 쓰기 1. 포스 상품 목록은 toss-routes 1분 기억
 
-const { cleanPricing, quoteStay, stayPosLines, checkinPosLines, planFor } = require('./time-pricing');
+const { cleanPricing, quoteStay, stayPosLines, checkinPosLines, planFor, guestAvailable } = require('./time-pricing');
 
 const MAX_PEOPLE = 99;
 const MAX_GROUPS = 20;
@@ -152,6 +152,13 @@ function createStayRoutes({ data, toss = null, now = () => Date.now(), httpError
     Object.assign(s.plans, plans);
     return s;
   };
+  /// 390차: 그 시각에 고를 수 없는 손님 구분이 있으면 거절 (예: 청소년은 평일만)
+  function checkAvailable(pricing, people, atMs) {
+    for (const k of Object.keys(people)) {
+      const g = pricing.guests.find((x) => x.id === k);
+      if (g && !guestAvailable(g, atMs)) throw httpError(400, 'GUEST_HIDDEN', `'${g.name}'은(는) 이 요일·시간에는 고를 수 없어요. 다른 손님 구분으로 넣어 주세요.`);
+    }
+  }
   /// 380차: 줄인 인원·지운 입실 — 포스에 이미 들어간 것은 직원이 포스에서 직접 지움 (안내 글)
   const fixText = (pricing, people, at, isFirst) => checkinPosLines(pricing, people, at, isFirst).lines.map((l) => l.label);
 
@@ -182,6 +189,7 @@ function createStayRoutes({ data, toss = null, now = () => Date.now(), httpError
       const people = cleanPeople(body.people, pricing);
       if (!peopleCount(people)) throw bad('인원을 한 명 이상 넣어 주세요.');
       const at = now() - agoOf(body) * 60000;
+      checkAvailable(pricing, people, at);
       const link = pricing.sendOnCheckin ? await linkOf(storeId) : null;
       const r = await data.updateStay(storeId, room, (stay) => {
         const groups = stay && Array.isArray(stay.groups) ? stay.groups : [];
@@ -214,6 +222,10 @@ function createStayRoutes({ data, toss = null, now = () => Date.now(), httpError
         if (i < 0) throw httpError(409, 'NO_GROUP', '이미 바뀐 입실 기록이에요. 다시 열어 주세요.');
         const old = groups[i];
         const gAt = at != null ? at : Number(old.at);
+        // 390차: 새로 넣거나 늘린 손님 구분만 그 시각에 고를 수 있는지 확인 (이미 있던 인원은 그대로 둠)
+        const more = {};
+        for (const [k, n] of Object.entries(people)) if (n > (Number((old.people || {})[k]) || 0)) more[k] = n;
+        checkAvailable(pricing, more, gAt);
         // 380차 검사: 입실 때 포스에 넣은 묶음은 온 시각을 고쳐 요금제가 바뀌면 막음(정액이 두 번 들어가지 않게)
         if (at != null && old.sent && old.sent.plans) {
           for (const [k, pid] of Object.entries(old.sent.plans)) {

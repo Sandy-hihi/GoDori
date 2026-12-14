@@ -168,7 +168,32 @@ class StayPosNote {
 class StayGuestType {
   final String id;
   final String name;
-  const StayGuestType(this.id, this.name);
+  // 390차: 고를 수 있는 때 — 요일(1=월~7=일, 비면 매일)·시간대('HH:MM', 비면 하루 종일). 셋 다 비면 언제나
+  final Set<int> days;
+  final String from;
+  final String to;
+  const StayGuestType(this.id, this.name, {this.days = const {}, this.from = '', this.to = ''});
+
+  static int? _min(String s) {
+    final m = RegExp(r'^(\d{2}):(\d{2})$').firstMatch(s);
+    return m == null ? null : int.parse(m.group(1)!) * 60 + int.parse(m.group(2)!);
+  }
+
+  /// [t]에 온 손님에게 고를 수 있는지 (서버 time-pricing.js guestAvailable과 같은 규칙 — 밤을 넘기면 자정 뒤는 전날 요일)
+  bool availableAt(DateTime t) {
+    final f = _min(from);
+    final e = _min(to);
+    bool okDay(int d) => days.isEmpty || days.contains(d);
+    final day = t.weekday;
+    final min = t.hour * 60 + t.minute;
+    if (f == null && e == null) return okDay(day);
+    final a = f ?? 0;
+    final b = e ?? 24 * 60;
+    if (a <= b) return okDay(day) && min >= a && min < b;
+    if (min >= a) return okDay(day);
+    if (min < b) return okDay(day == 1 ? 7 : day - 1);
+    return false;
+  }
 }
 
 class StayService {
@@ -239,7 +264,14 @@ class StayService {
     _guests = [
       if (raw is List)
         for (final g in raw)
-          if (g is Map && '${g['id'] ?? ''}'.isNotEmpty) StayGuestType('${g['id']}', '${g['name'] ?? ''}'),
+          if (g is Map && '${g['id'] ?? ''}'.isNotEmpty)
+            StayGuestType(
+              '${g['id']}',
+              '${g['name'] ?? ''}',
+              days: {if (g['show'] is Map) for (final d in ((g['show'] as Map)['days'] as List? ?? const [])) if (d is num) d.toInt()},
+              from: g['show'] is Map ? '${(g['show'] as Map)['from'] ?? ''}' : '',
+              to: g['show'] is Map ? '${(g['show'] as Map)['to'] ?? ''}' : '',
+            ),
     ];
     return _guests!;
   }

@@ -127,6 +127,10 @@ class _PeopleDialogState extends State<_PeopleDialog> {
         : widget.adding
             ? '$roomName · 인원 추가'
             : '$roomName · 입실';
+    // 390차: 온 시각에 고를 수 없는 손님 구분(예: 주말의 청소년)은 숨김 — 이미 넣은 인원이 있으면 그대로 보임
+    final arrival = widget.edit != null && _ago == null ? widget.edit!.at : DateTime.now().subtract(Duration(minutes: _ago ?? 0));
+    final shown = [for (final t in widget.types) if (t.availableAt(arrival) || (_n[t.id] ?? 0) > 0 || (widget.edit?.people[t.id] ?? 0) > 0) t];
+    final hidden = [for (final t in widget.types) if (!shown.contains(t)) t.name];
     return ToolDialogShell(
       icon: widget.adding ? Icons.person_add_alt_1 : Icons.login_rounded,
       title: title,
@@ -145,7 +149,7 @@ class _PeopleDialogState extends State<_PeopleDialog> {
         ),
       ],
       children: [
-        for (final t in widget.types)
+        for (final t in shown)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Row(children: [
@@ -165,6 +169,11 @@ class _PeopleDialogState extends State<_PeopleDialog> {
                 icon: const Icon(Icons.add),
               ),
             ]),
+          ),
+        if (hidden.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('이 시각엔 고를 수 없어요: ${hidden.join(', ')}', style: const TextStyle(color: Colors.black45, fontSize: 13)),
           ),
         const Divider(height: 24),
         Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [

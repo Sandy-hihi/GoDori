@@ -108,7 +108,16 @@ function cleanPricing(raw) {
       rules.push({ days, from, to, plan: String(rule.plan) });
     }
     const gp = g.pos && typeof g.pos === 'object' ? g.pos : {}; // 380차: 손님 구분마다 입실 상품(0원 '인원'·'청소년' 등) · 늦게 온 사람 상품
-    guests.push({ id: String(g.id), name: text(g.name, 20) || '손님', plan: String(g.plan), rules, pos: { first: posId(gp.first), extra: posId(gp.extra) } });
+    // 390차: 이 손님 구분을 고를 수 있는 때(요일·시간대 — 온 시각 기준). 없으면 언제나
+    const sh = g.show && typeof g.show === 'object' ? g.show : null;
+    const show = sh ? {
+      days: [...new Set((Array.isArray(sh.days) ? sh.days : []).map((d) => int(d, 1, 7, 0)).filter((d) => d >= 1))].sort(),
+      from: hhmm(sh.from), to: hhmm(sh.to),
+    } : null;
+    guests.push({
+      id: String(g.id), name: text(g.name, 20) || '손님', plan: String(g.plan), rules, pos: { first: posId(gp.first), extra: posId(gp.extra) },
+      show: show && (show.days.length || show.from || show.to) ? show : null,
+    });
   }
   const cp = r.countPos && typeof r.countPos === 'object' ? r.countPos : {};
   return {
@@ -392,7 +401,13 @@ function checkinPosLines(pricing, people, atMs, isFirst) {
   return { lines: [...byItem.values()].map((l) => ({ itemId: l.itemId, qty: l.qty, label: `${l.name} × ${l.qty}` })), problems, plans, flatAmount };
 }
 
+/// 390차: 손님 구분을 [atMs]에 온 사람에게 고를 수 있는지 (요일·시간대 — 밤을 넘기면 자정 뒤는 전날 요일)
+function guestAvailable(guest, atMs) {
+  return !guest || !guest.show || ruleMatches(guest.show, atMs);
+}
+
 module.exports = {
+  guestAvailable,
   checkinPosLines, countItemFor,
   cleanPricing, quoteStay, stayPosLines, planFor, billedMinutes, personCharge, splitHours, kstParts, durText,
 };
