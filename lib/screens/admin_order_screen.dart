@@ -618,7 +618,8 @@ class _AdminOrderScreenState extends State<AdminOrderScreen> with TickerProvider
                   final m = d.data() as Map<String, dynamic>?;
                   if (m?['padHiddenAt'] != null) return false;
                   // 379차: 퇴실 이용 요금(kind stay)은 주문 목록에 안 띄움 — 단 포스로 못 보낸(failed) 것은 카드의 [포스 실패 · 다시]·[삭제]를 쓰게 남김
-                  if (m?['kind'] == 'stay' && (m?['tossPos'] as Map?)?['state'] != 'failed') return false;
+                  final kind = m?['kind'];
+                  if ((kind == 'stay' || kind == 'stayIn') && (m?['tossPos'] as Map?)?['state'] != 'failed') return false; // 380차: 입실 주문도
                   // 330차: 손님 폰 주문 중 확인 대기·거절·시간 초과는 목록에 안 섞음(확인 대기는 위쪽 구역에서 수락해야 접수됨)
                   final st = m?['status'];
                   return st != 'awaiting' && st != 'rejected' && st != 'expired';

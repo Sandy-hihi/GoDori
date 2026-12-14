@@ -545,7 +545,8 @@ function cycleEntry(orderId, order, atIso) {
     at: String(atIso || ''),
     price: String(o.price == null ? '' : o.price),
     // 377차: 퇴실 이용 요금은 손님 패드 '주문 내역'에 '이용 요금' 한 줄만 (4개 언어 번역 — 자세한 한국어 계산 글은 안 보임)
-    items: o.kind === 'stay' ? ['이용 요금'] : (Array.isArray(o.items) ? o.items : []).slice(0, 50).map(String),
+    // 380차: 입실 때 넣은 인원·정액 상품은 '입실' 한 줄
+    items: o.kind === 'stay' ? ['이용 요금'] : o.kind === 'stayIn' ? ['입실'] : (Array.isArray(o.items) ? o.items : []).slice(0, 50).map(String),
     lines,
     state: 'open',
   };

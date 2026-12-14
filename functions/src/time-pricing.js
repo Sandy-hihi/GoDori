@@ -55,9 +55,11 @@ function cleanPlan(p, storeUnit) {
     if (h >= 0 && String(h) === String(k) && posId(v)) hours[h] = posId(v);
   }
   const choices = {};
+  // 381차: total = 선택지가 '총 시간'(1시간·1시간 30분·…·6시간)인 상품 하나 — 선택지 키가 총 분(60·90·…), 아니면 분 옵션(0~59)
+  const total = pos.total === true;
   const rawChoices = pos.choices && typeof pos.choices === 'object' ? pos.choices : {};
   for (const [k, v] of Object.entries(rawChoices)) {
-    const m = int(k, 0, 59, -1);
+    const m = int(k, 0, total ? 24 * 60 : 59, -1);
     if (m >= 0 && String(m) === String(k) && m % unitMin === 0 && posId(v)) choices[m] = posId(v);
   }
   const cap = p.cap && typeof p.cap === 'object' ? p.cap : {};
@@ -73,7 +75,7 @@ function cleanPlan(p, storeUnit) {
       byPrice: cap.byPrice !== false,
       afterMin: cap.afterMin == null || cap.afterMin === '' ? null : int(cap.afterMin, 1, 24 * 60, null),
     },
-    pos: { hours, optionId: posId(pos.optionId), choices },
+    pos: { hours, optionId: posId(pos.optionId), choices, total },
   };
 }
 
@@ -105,11 +107,13 @@ function cleanPricing(raw) {
       const to = hhmm(rule.to);
       rules.push({ days, from, to, plan: String(rule.plan) });
     }
-    guests.push({ id: String(g.id), name: text(g.name, 20) || '손님', plan: String(g.plan), rules });
+    const gp = g.pos && typeof g.pos === 'object' ? g.pos : {}; // 380차: 손님 구분마다 입실 상품(0원 '인원'·'청소년' 등) · 늦게 온 사람 상품
+    guests.push({ id: String(g.id), name: text(g.name, 20) || '손님', plan: String(g.plan), rules, pos: { first: posId(gp.first), extra: posId(gp.extra) } });
   }
   const cp = r.countPos && typeof r.countPos === 'object' ? r.countPos : {};
   return {
     enabled: r.enabled !== false && plans.length > 0 && guests.length > 0,
+    sendOnCheckin: r.sendOnCheckin !== false, // 380차: 입실할 때 포스에 인원·정액 상품을 바로 넣기 (포스 플러그인 매장만)
     unitMin,
     graceMin,
     plans,
@@ -231,23 +235,48 @@ function splitHours(h, hours) {
 
 /// 포스에 넣을 줄 — quote 결과 → { lines: [{ itemId, qty, optionId?, choiceId?, label }], problems: [], posTotal?, posAmountOk? }
 ///   catalogById(Map 포스 상품 ID → 상품)가 있으면 포스 값으로 합계를 계산해 우리 계산과 비교
-function stayPosLines(pricing, quote, catalogById = null) {
+function stayPosLines(pricing, quote, catalogById = null, sentByGroup = {}) {
   const lines = [];
   const problems = [];
-  // 인원 세기 상품(0원 — '인원'·'추가 인원'): 첫 손님 묶음은 first, 늦게 온 묶음은 extra(없으면 first)
+  let already = 0; // 380차: 입실 때 포스에 이미 넣은 정액 금액
+  // 인원 세기 상품(0원 — '인원'·'청소년'·'추가 인원' 등): 380차부터 손님 구분마다(없으면 매장 공통), 첫 묶음 first · 늦게 온 묶음 extra.
+  //   입실 때 포스에 이미 넣은 사람(sentByGroup)은 빼고
+  const counts = new Map();
   quote.groups.forEach((g, i) => {
-    const people = g.items.reduce((s, x) => s + x.qty, 0);
-    const id = i === 0 ? pricing.countPos.first : pricing.countPos.extra || pricing.countPos.first;
-    if (id && people) lines.push({ itemId: id, qty: people, label: `${i === 0 ? '인원' : '추가 인원'} × ${people}` });
+    const sent = sentByGroup[g.id] || null;
+    for (const x of g.items) {
+      const left = Math.max(0, x.qty - (sent ? Number(sent.people[x.guestId]) || 0 : 0));
+      const guest = pricing.guests.find((y) => y.id === x.guestId);
+      const id = guest ? countItemFor(pricing, guest, i === 0) : null;
+      if (!id || !left) continue;
+      const name = i === 0 ? (guest.pos.first ? guest.name : '인원') : (guest.pos.extra || guest.pos.first ? `${guest.name} 추가` : '추가 인원');
+      const c = counts.get(id);
+      if (c) c.qty += left;
+      else counts.set(id, { itemId: id, qty: left, name });
+    }
   });
-  // 요금 줄 — 같은 요금제·같은 청구 시간은 합침
+  for (const c of counts.values()) lines.push({ itemId: c.itemId, qty: c.qty, label: `${c.name} × ${c.qty}` });
+  // 요금 줄 — 같은 요금제·같은 청구 시간은 합침. 입실 때 정액 상품으로 이미 넣은 사람은 뺌
   const merged = new Map();
   for (const g of quote.groups) {
+    const sent = sentByGroup[g.id] || null;
     for (const x of g.items) {
+      // 380차 검사: 입실 때 넣은 요금제와 지금 요금제가 다르면(설정이 바뀜) 자동으로 못 맞춤 — 포스로 보내기 막고 직원이 맞춤
+      if (sent && sent.plans[x.guestId]) {
+        const base = planFor(pricing, x.guestId, g.atMs);
+        if (base && base.id !== sent.plans[x.guestId]) {
+          const was = pricing.plans.find((p) => p.id === sent.plans[x.guestId]);
+          problems.push(`입실 뒤 요금 설정이 바뀌어 '${x.guestName}' 손님이 입실 때 '${was ? was.name : '예전 요금제'}'로 들어갔는데 지금은 '${base.name}'이에요 — 포스에서 직접 맞춰 주세요.`);
+        }
+      }
+      const skip = sent && x.kind === 'flat' && !x.capped && sent.plans[x.guestId] === x.planId ? Math.min(x.qty, Number(sent.people[x.guestId]) || 0) : 0;
+      already += skip * x.unitAmount;
+      const qty = x.qty - skip;
+      if (!qty) continue;
       const key = `${x.planId}|${x.kind === 'flat' ? '' : x.billed}`;
       const m = merged.get(key);
-      if (m) m.qty += x.qty;
-      else merged.set(key, { ...x });
+      if (m) m.qty += qty;
+      else merged.set(key, { ...x, qty });
     }
   }
   for (const x of merged.values()) {
@@ -255,6 +284,20 @@ function stayPosLines(pricing, quote, catalogById = null) {
     if (plan.kind === 'flat') {
       if (!plan.pos.itemId) problems.push(`'${plan.name}' 요금제에 포스 상품이 연결되지 않았어요.`);
       else lines.push({ itemId: plan.pos.itemId, qty: x.qty, label: `${plan.name} × ${x.qty}` });
+      continue;
+    }
+    // 381차: 선택지가 총 시간인 상품 — 상품 하나 + 그 시간 선택지 (예: '청소년' + '1시간 30분')
+    if (plan.pos.total) {
+      const itemId = plan.pos.hours[1] || Object.values(plan.pos.hours)[0] || null;
+      const choiceId = plan.pos.optionId ? plan.pos.choices[x.billed] : null;
+      if (!itemId) problems.push(`'${plan.name}' 요금제에 포스 상품이 연결되지 않았어요.`);
+      else if (plan.pos.optionId && choiceId == null) problems.push(`'${plan.name}' 요금제의 포스 상품에 ${durText(x.billed)} 선택지가 없어요.`);
+      else {
+        lines.push({
+          itemId, qty: x.qty, ...(choiceId != null ? { optionId: plan.pos.optionId, choiceId } : {}),
+          label: `${plan.name} ${durText(x.billed)} × ${x.qty}`,
+        });
+      }
       continue;
     }
     const h = Math.floor(x.billed / 60);
@@ -278,7 +321,7 @@ function stayPosLines(pricing, quote, catalogById = null) {
       });
     });
   }
-  const out = { lines, problems };
+  const out = { lines, problems, already };
   if (catalogById) {
     let posTotal = 0;
     for (const l of lines) {
@@ -297,11 +340,59 @@ function stayPosLines(pricing, quote, catalogById = null) {
       posTotal += unit * l.qty;
     }
     out.posTotal = posTotal;
-    out.posAmountOk = posTotal === quote.total;
+    out.posAmountOk = posTotal === quote.total - already;
   }
   return out;
 }
 
+/// 380차: 인원(0원) 상품 — 손님 구분 것이 먼저, 없으면 매장 공통. 늦게 온 사람은 extra(없으면 first)
+function countItemFor(pricing, guest, isFirst) {
+  const gp = guest.pos || {};
+  const c = pricing.countPos || {};
+  return isFirst ? gp.first || c.first || null : gp.extra || gp.first || c.extra || c.first || null;
+}
+
+/// 380차: 입실할 때 포스에 넣을 줄 — 정액 요금제 손님은 정액 상품, 시간 요금제 손님은 인원(0원) 상품
+///   people: { 손님 구분 ID: 인원 }, atMs: 온 시각(요금제 고르기), isFirst: 첫 묶음인지
+///   → { lines: [{ itemId, qty, label }], problems, plans: { 손님 구분 ID: 요금제 ID }, flatAmount }
+function checkinPosLines(pricing, people, atMs, isFirst) {
+  const byItem = new Map();
+  const problems = [];
+  const plans = {};
+  let flatAmount = 0;
+  for (const [guestId, n] of Object.entries(people || {})) {
+    const qty = int(n, 0, 99, 0);
+    if (!qty) continue;
+    const guest = pricing.guests.find((x) => x.id === guestId);
+    const plan = planFor(pricing, guestId, atMs);
+    if (!guest || !plan) {
+      problems.push(`손님 구분 '${guest ? guest.name : guestId}'의 요금제를 찾지 못했어요.`);
+      continue;
+    }
+    plans[guestId] = plan.id;
+    let itemId;
+    let name;
+    if (plan.kind === 'flat') {
+      if (!plan.pos.itemId) {
+        problems.push(`'${plan.name}' 요금제에 포스 상품이 연결되지 않았어요.`);
+        continue;
+      }
+      itemId = plan.pos.itemId;
+      name = plan.name;
+      flatAmount += plan.price * qty;
+    } else {
+      itemId = countItemFor(pricing, guest, isFirst);
+      if (!itemId) continue; // 인원 상품을 안 쓰는 매장
+      name = isFirst ? (guest.pos.first ? guest.name : '인원') : (guest.pos.extra || guest.pos.first ? `${guest.name} 추가` : '추가 인원');
+    }
+    const m = byItem.get(itemId);
+    if (m) m.qty += qty;
+    else byItem.set(itemId, { itemId, qty, name });
+  }
+  return { lines: [...byItem.values()].map((l) => ({ itemId: l.itemId, qty: l.qty, label: `${l.name} × ${l.qty}` })), problems, plans, flatAmount };
+}
+
 module.exports = {
+  checkinPosLines, countItemFor,
   cleanPricing, quoteStay, stayPosLines, planFor, billedMinutes, personCharge, splitHours, kstParts, durText,
 };

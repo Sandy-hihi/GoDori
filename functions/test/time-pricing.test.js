@@ -101,7 +101,7 @@ test('포스 줄 — 인원 상품, 같은 요금·시간 합치기, 분 옵션,
   ]);
   const r = stayPosLines(p, q, catalog);
   assert.deepEqual(r.lines.map((l) => [l.itemId, l.qty, l.choiceId || null]), [
-    ['50', 2, null], ['51', 1, null], ['51', 1, null], // 첫 묶음 '인원', 그 뒤 '추가 인원'
+    ['50', 2, null], ['51', 2, null], // 첫 묶음 '인원', 그 뒤 '추가 인원'(380차부터 같은 상품은 한 줄)
     ['101', 3, '9030'], // 1시간 30분 × 3
     ['301', 1, null],
   ]);
@@ -190,4 +190,28 @@ test('378차: 추가 요금 단위를 요금제마다 — 일반 10분 · 청소
   const pos = stayPosLines(p, q);
   assert.deepEqual(pos.problems, []);
   assert.deepEqual(pos.lines.map((l) => [l.itemId, l.qty, l.choiceId]), [['11', 2, '930']]);
+});
+
+test('381차: 선택지가 총 시간인 포스 상품(청소년 2,000 + 1시간·1시간 30분(1,000)·2시간(2,000)…)', () => {
+  const { cleanPricing, quoteStay, stayPosLines } = require('../src/time-pricing');
+  const choices = { 60: '700', 90: '701', 120: '702', 150: '703', 360: '710' };
+  const p = cleanPricing({ unitMin: 10, plans: [
+    { id: 'y', name: '청소년', kind: 'time', unitMin: 30, minMinutes: 60, hourPrice: 2000, unitPrice: 1000,
+      pos: { total: true, hours: { 1: '600' }, optionId: '69', choices } },
+  ], guests: [{ id: 'yg', name: '청소년', plan: 'y' }] });
+  assert.equal(p.plans[0].pos.total, true);
+  assert.deepEqual(Object.keys(p.plans[0].pos.choices).map(Number), [60, 90, 120, 150, 360]);
+  const now = Date.UTC(2026, 11, 14, 6, 0);
+  const catalog = new Map([['600', { id: '600', price: { priceValue: 2000 }, options: [{ id: '69', choices: [
+    { id: '700', priceValue: 0 }, { id: '701', priceValue: 1000 }, { id: '702', priceValue: 2000 }, { id: '703', priceValue: 3000 },
+  ] }] }]]);
+  const q = quoteStay(p, [{ id: 'a', atMs: now - 80 * 60000, people: { yg: 2 } }], now); // 80분 → 90분
+  const r = stayPosLines(p, q, catalog);
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.lines.map((l) => [l.itemId, l.qty, l.optionId, l.choiceId, l.label]), [['600', 2, '69', '701', '청소년 1시간 30분 × 2']]);
+  assert.equal(r.posTotal, 6000);
+  assert.equal(r.posAmountOk, true);
+  // 선택지에 없는 시간(3시간) → 문제
+  const q3 = quoteStay(p, [{ id: 'a', atMs: now - 180 * 60000, people: { yg: 1 } }], now);
+  assert.match(stayPosLines(p, q3).problems[0], /3시간 선택지가 없어요/);
 });

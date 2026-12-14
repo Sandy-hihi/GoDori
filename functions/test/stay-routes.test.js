@@ -17,10 +17,12 @@ const PRICING = {
   ],
   guests: [{ id: 'g', name: '일반', plan: 'normal' }],
   countPos: { first: '50' },
+  sendOnCheckin: false, // 377차 시험은 입실 때 포스에 안 넣음 (380차 시험은 아래에서 켬)
 };
 
 const CATALOG = new Map([
   ['50', { id: '50', price: { priceValue: 0 } }],
+  ['51', { id: '51', price: { priceValue: 0 } }],
   ['101', { id: '101', price: { priceValue: 2400 }, options: [{ id: '900', choices: [{ id: '9000', priceValue: 0 }, { id: '9030', priceValue: 1200 }] }] }],
   ['102', { id: '102', price: { priceValue: 4800 }, options: [{ id: '900', choices: [{ id: '9000', priceValue: 0 }] }] }],
   ['300', { id: '300', price: { priceValue: 8000 } }],
@@ -180,4 +182,106 @@ test('검사 1·6: 퇴실 뒤 새 손님은 v가 달라 옛 계산 창으로 퇴
   assert.equal(bad.status, 409);
   const ok = await call('/api/stay/checkout', { room: 2, atMs: q3.atMs, v: q3.v, total: q3.quote.total, send: false });
   assert.equal(ok.status, 200);
+});
+
+test('380차: 입실할 때 포스에 인원(0원)·정액 상품을 바로 — 늘면 더 넣고, 줄면 안내, 퇴실 땐 남은 시간 요금만', async () => {
+  const pricing = {
+    ...PRICING, sendOnCheckin: true,
+    guests: [
+      { id: 'g', name: '일반', plan: 'normal', pos: { first: '50', extra: '51' } },
+      { id: 'a', name: '올데이', plan: 'allday' },
+    ],
+  };
+  const { call, data, marked, tick } = setup({ pricing });
+  const r = await call('/api/stay/checkin', { room: 7, people: { g: 2, a: 1 } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.posSent, ['일반 × 2', 'ALL DAY PASS × 1']);
+  assert.equal(data.orders.length, 1);
+  const o1 = data.orders[0];
+  assert.equal(o1.kind, 'stayIn');
+  assert.deepEqual(o1.posLines.map((l) => [l.itemId, l.qty]), [['50', 2], ['300', 1]]);
+  assert.equal(o1.price, '8000');
+  assert.equal(marked.length, 1);
+  const g1 = data.rooms.platform6[7].stay.groups[0];
+  assert.deepEqual(g1.sent.people, { g: 2, a: 1 });
+  assert.deepEqual(g1.sent.orders, [o1.id]);
+  // 포스에 아직 안 들어갔으면 퇴실 때 포스로 못 보냄
+  tick(70);
+  let q = (await call('/api/stay/quote', { room: 7 })).body;
+  assert.equal(q.pos.canSend, false);
+  assert.match(q.pos.reason, /아직 포스에 안 들어갔어요/);
+  o1.tossPos.state = 'sent';
+  // 같은 묶음 인원 늘림(일반 2 → 3) → 늘어난 1명만 더 넣음 / 줄임은 안내
+  const e1 = await call('/api/stay/group', { room: 7, groupId: g1.id, people: { g: 3, a: 1 } });
+  assert.deepEqual(e1.body.posSent, ['일반 × 1']);
+  assert.deepEqual(e1.body.posFix, []);
+  data.orders[1].tossPos.state = 'sent';
+  const e2 = await call('/api/stay/group', { room: 7, groupId: g1.id, people: { g: 3 } });
+  assert.deepEqual(e2.body.posFix, ['ALL DAY PASS × 1']);
+  assert.deepEqual(e2.body.posSent, []);
+  await call('/api/stay/group', { room: 7, groupId: g1.id, people: { g: 3, a: 1 } }); // 다시 1명 → 다시 넣음
+  data.orders[2].tossPos.state = 'sent';
+  // 늦게 온 사람 → '추가'(51)
+  tick(10);
+  const late = await call('/api/stay/checkin', { room: 7, people: { g: 1 } });
+  assert.deepEqual(late.body.posSent, ['일반 추가 × 1']);
+  data.orders[3].tossPos.state = 'sent';
+  // 퇴실: 인원·정액은 이미 넣어서 시간 요금만 (처음 묶음 90분, 늦게 온 사람 10분 → 기본 1시간)
+  tick(10);
+  q = (await call('/api/stay/quote', { room: 7 })).body;
+  assert.equal(q.pos.canSend, true);
+  assert.deepEqual(q.pos.lines.map((l) => l.label), ['일반 1시간 30분 × 3', '일반 1시간 × 1']);
+  assert.equal(q.pos.alreadyAmount, 8000);
+  assert.ok(q.pos.already.includes('ALL DAY PASS × 1'));
+  const out = await call('/api/stay/checkout', { room: 7, atMs: q.atMs, v: q.v, total: q.quote.total, send: true });
+  assert.equal(out.status, 200);
+  const last = data.orders[data.orders.length - 1];
+  assert.equal(last.kind, 'stay');
+  assert.ok(last.posLines.every((l) => l.itemId !== '300' && l.itemId !== '50' && l.itemId !== '51'));
+});
+
+test('380차: 입실 취소 — 포스에 넣은 것은 지우라고 안내', async () => {
+  const { call } = setup({ pricing: { ...PRICING, sendOnCheckin: true } });
+  await call('/api/stay/checkin', { room: 8, people: { g: 2 } });
+  const c = await call('/api/stay/cancel', { room: 8 });
+  assert.deepEqual(c.body.posFix, ['인원 × 2']);
+});
+
+test('380차: 포스 연동 안 한 매장은 입실 때 아무것도 안 넣음', async () => {
+  const { call, data } = setup({ mode: 'manual', pricing: { ...PRICING, sendOnCheckin: true } });
+  const r = await call('/api/stay/checkin', { room: 9, people: { g: 2 } });
+  assert.deepEqual(r.body.posSent, []);
+  assert.equal(data.orders.length, 0);
+});
+
+test('380차 검사: 입실 뒤 요금제가 바뀌면 — 온 시각 고치기 막고, 설정이 바뀌었으면 퇴실 포스 보내기 막음 · 퇴실 주문 금액은 정액 뺌', async () => {
+  // 손님 구분: 월요일 14시 전에 오면 정액(ALL DAY), 아니면 시간
+  const pricing = {
+    ...PRICING, sendOnCheckin: true,
+    guests: [{ id: 'g', name: '일반', plan: 'normal', rules: [{ days: [], from: '00:00', to: '13:30', plan: 'allday' }] }],
+  };
+  const { call, data, tick } = setup({ pricing }); // 지금 = 월 14:00
+  await call('/api/stay/checkin', { room: 3, people: { g: 1 }, minutesAgo: 60 }); // 13:00 → 정액
+  data.orders[0].tossPos.state = 'sent';
+  const gid = data.rooms.platform6[3].stay.groups[0].id;
+  const r = await call('/api/stay/group', { room: 3, groupId: gid, people: { g: 1 }, minutesAgo: 0 }); // 14:00 → 시간제로 바뀜
+  assert.equal(r.status, 409);
+  assert.equal(r.error, 'PLAN_CHANGED');
+  // 시간제 손님 한 명 더(14:00) → 퇴실 주문 금액은 시간 요금만
+  await call('/api/stay/checkin', { room: 3, people: { g: 1 } });
+  data.orders[1].tossPos.state = 'sent';
+  tick(60);
+  const q = (await call('/api/stay/quote', { room: 3 })).body;
+  assert.equal(q.pos.alreadyAmount, 8000);
+  const out = await call('/api/stay/checkout', { room: 3, atMs: q.atMs, v: q.v, total: q.quote.total, send: true });
+  assert.equal(out.status, 200);
+  assert.equal(data.orders[data.orders.length - 1].price, String(q.quote.total - 8000));
+  // 설정이 바뀐 경우: 입실 때 정액이었는데 지금 규칙이 없어짐 → 보내기 막음
+  const { call: call2, data: data2 } = setup({ pricing });
+  await call2('/api/stay/checkin', { room: 4, people: { g: 1 }, minutesAgo: 60 });
+  data2.orders[0].tossPos.state = 'sent';
+  data2.pricing.platform6 = { ...pricing, guests: [{ id: 'g', name: '일반', plan: 'normal' }] };
+  const q2 = (await call2('/api/stay/quote', { room: 4 })).body;
+  assert.equal(q2.pos.canSend, false);
+  assert.match(q2.pos.reason, /요금 설정이 바뀌어/);
 });

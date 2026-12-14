@@ -2233,5 +2233,10 @@ const guestMessages = <String, List<String>> {
     "Time charge",
     "计时费用",
     "利用料金"
+  ],
+  "입실": [
+    "Check-in",
+    "入场",
+    "入室"
   ]
 };

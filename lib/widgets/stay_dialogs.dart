@@ -14,6 +14,42 @@ String _hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toStr
 
 void _toast(BuildContext context, String m) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(m)));
 
+/// 380차: 입실 때 포스에 넣은 것 알림 — 넣었으면 짧게, 못 넣었거나 포스에서 지울 게 있으면 창으로(직원이 꼭 보게)
+Future<void> _showPosNote(BuildContext context, StayPosNote n) async {
+  if (n.warn.isEmpty && n.fix.isEmpty) {
+    if (n.sent.isNotEmpty) _toast(context, '포스에 넣고 있어요: ${n.sent.join(', ')}');
+    return;
+  }
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => ToolDialogShell(
+      icon: Icons.point_of_sale_rounded,
+      title: n.fix.isNotEmpty ? '포스에서 직접 지워 주세요' : '포스에 넣지 못했어요',
+      children: [
+        if (n.fix.isNotEmpty) ...[
+          const Text('입실 때 포스에 넣은 상품이에요. 포스에서 이 방 계산서를 열고 직접 지워 주세요.'),
+          const SizedBox(height: 6),
+          for (final l in n.fix) Text('  • $l', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          const Text("입실 주문이 아직 포스에 안 들어가 위쪽 '포스로 보내지 못한 주문'에 있으면, [다시] 대신 그 주문을 지우고 필요한 만큼만 포스에 직접 넣어 주세요.",
+              style: TextStyle(fontSize: 13, color: Colors.black54)),
+        ],
+        if (n.warn.isNotEmpty) ...[
+          if (n.fix.isNotEmpty) const SizedBox(height: 12),
+          const Text('입실은 됐지만 포스에는 안 들어갔어요. 포스에 직접 넣어 주세요.'),
+          const SizedBox(height: 6),
+          for (final l in n.warn) Text('  • $l', style: const TextStyle(fontSize: 14, color: Color(0xFFC0392B))),
+        ],
+        if (n.sent.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text('포스에 넣고 있어요: ${n.sent.join(', ')}', style: const TextStyle(color: Colors.black54)),
+        ],
+      ],
+      actions: [ToolDialogButton(label: '확인', primary: true, onPressed: () => Navigator.pop(ctx))],
+    ),
+  );
+}
+
 /// 입실(빈 방)·인원 추가(입실한 방)·묶음 고치기([edit]) — 성공하면 true
 Future<bool> showStayPeopleDialog(BuildContext context, {required int room, StayGroup? edit, bool adding = false}) async {
   List<StayGuestType> types;
@@ -67,11 +103,11 @@ class _PeopleDialogState extends State<_PeopleDialog> {
     });
     try {
       final people = remove ? <String, int>{} : {for (final e in _n.entries) if (e.value > 0) e.key: e.value};
-      if (widget.edit != null) {
-        await StayService.editGroup(widget.room, widget.edit!.id, people, minutesAgo: _ago);
-      } else {
-        await StayService.checkin(widget.room, people, minutesAgo: _ago ?? 0);
-      }
+      final note = widget.edit != null
+          ? await StayService.editGroup(widget.room, widget.edit!.id, people, minutesAgo: _ago)
+          : await StayService.checkin(widget.room, people, minutesAgo: _ago ?? 0);
+      if (!mounted) return;
+      await _showPosNote(context, note); // 380차
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) {
@@ -201,8 +237,10 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
       Navigator.pop(context);
       messenger?.showSnackBar(SnackBar(
         content: Text(send
-            ? '${RoomNamesService.current.label(widget.room)} 퇴실 — ${stayWon(q.total)}을 포스 계산서에 넣고 있어요. (몇 초 걸려요)'
-            : '${RoomNamesService.current.label(widget.room)} 퇴실 — ${stayWon(q.total)}을 포스에 직접 입력해 주세요.'),
+            ? '${RoomNamesService.current.label(widget.room)} 퇴실 — ${stayWon(q.total - q.alreadyAmount)}을 포스 계산서에 넣고 있어요. (몇 초 걸려요)'
+            : q.nothing
+                ? '${RoomNamesService.current.label(widget.room)} 퇴실 — 포스에는 입실 때 다 넣었어요.'
+                : '${RoomNamesService.current.label(widget.room)} 퇴실 — ${stayWon(q.total - q.alreadyAmount)}을 포스에 직접 입력해 주세요.'),
       ));
     } catch (e) {
       if (!mounted) return;
@@ -233,7 +271,7 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
           ToolDialogButton(label: '포스에 직접 넣고 퇴실', onPressed: _busy ? null : () => _checkout(false)),
           ToolDialogButton(label: '포스로 보내고 퇴실', primary: true, onPressed: _busy ? null : () => _checkout(true)),
         ] else if (q != null)
-          ToolDialogButton(label: '퇴실 (포스에 직접 입력)', primary: true, onPressed: _busy ? null : () => _checkout(false)),
+          ToolDialogButton(label: q.nothing ? '퇴실' : '퇴실 (포스에 직접 입력)', primary: true, onPressed: _busy ? null : () => _checkout(false)),
       ],
       children: [
         if (q == null && _busy) const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator())),
@@ -257,6 +295,14 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
           const Divider(),
           Text('합계 ${stayWon(q.total)}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: kAdminAccent)),
           const SizedBox(height: 10),
+          // 380차: 입실 때 포스에 이미 넣은 것
+          if (q.posAlready.isNotEmpty) ...[
+            Text('입실 때 포스에 넣음${q.alreadyAmount > 0 ? ' (${stayWon(q.alreadyAmount)})' : ''}', style: const TextStyle(fontWeight: FontWeight.w600)),
+            for (final l in q.posAlready) Text('  $l', style: const TextStyle(fontSize: 14, color: Colors.black54)),
+            if (q.alreadyNote.isNotEmpty) Text('⚠ ${q.alreadyNote}', style: const TextStyle(fontSize: 13, color: Color(0xFFC0392B))),
+            const SizedBox(height: 6),
+          ],
+          if (q.nothing) const Text('포스에 더 넣을 것이 없어요.', style: TextStyle(fontWeight: FontWeight.w600)),
           if (q.posLines.isNotEmpty) ...[
             Text(plugin && q.canSend ? '포스 계산서에 들어갈 줄' : '포스에 넣을 것', style: const TextStyle(fontWeight: FontWeight.w600)),
             for (final l in q.posLines) Text('  $l', style: const TextStyle(fontSize: 14)),
@@ -288,7 +334,7 @@ Future<void> confirmStayCancel(BuildContext context, int room) async {
     builder: (ctx) => ToolDialogShell(
       icon: Icons.undo_rounded,
       title: '${RoomNamesService.current.label(room)} 입실 취소',
-      subtitle: '잘못 넣은 입실이면 지워요. 요금은 계산하지 않고, 포스에도 아무것도 안 들어가요.',
+      subtitle: '잘못 넣은 입실이면 지워요. 요금은 계산하지 않아요. 입실 때 포스에 넣은 상품이 있으면 포스에서 직접 지워야 해요(다음 창에서 알려 드려요).',
       children: const [],
       actions: [
         ToolDialogButton(label: '닫기', onPressed: () => Navigator.pop(ctx, false)),
@@ -298,7 +344,8 @@ Future<void> confirmStayCancel(BuildContext context, int room) async {
   );
   if (ok != true || !context.mounted) return;
   try {
-    await StayService.cancel(room);
+    final note = await StayService.cancel(room);
+    if (context.mounted) await _showPosNote(context, note); // 380차
   } catch (e) {
     if (context.mounted) _toast(context, '취소하지 못했어요: $e');
   }

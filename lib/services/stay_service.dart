@@ -92,6 +92,10 @@ class StayQuote {
   final List<String> posLines; // '일반 1시간 30분 × 3'
   final int? posTotal;
   final bool? posAmountOk;
+  final List<String> posAlready; // 380차: 입실 때 포스에 이미 넣은 줄 ('일반 × 3', 'ALL DAY PASS × 1')
+  final int alreadyAmount; // 그중 정액 금액
+  final bool nothing; // 포스에 더 넣을 게 없음 (입실 때 다 넣음)
+  final String alreadyNote; // 관리자가 지운 입실 주문 — 포스에 직접 넣었는지 확인
   const StayQuote({
     required this.ok,
     this.error,
@@ -105,6 +109,10 @@ class StayQuote {
     required this.posLines,
     this.posTotal,
     this.posAmountOk,
+    this.posAlready = const [],
+    this.alreadyAmount = 0,
+    this.nothing = false,
+    this.alreadyNote = '',
   });
 
   static int _i(Object? v) => v is num ? v.toInt() : 0;
@@ -138,8 +146,22 @@ class StayQuote {
       posLines: [for (final l in (pos['lines'] as List? ?? const [])) if (l is Map) '${l['label'] ?? ''}'],
       posTotal: pos['posTotal'] is num ? _i(pos['posTotal']) : null,
       posAmountOk: pos['posAmountOk'] is bool ? pos['posAmountOk'] as bool : null,
+      posAlready: [for (final l in (pos['already'] as List? ?? const [])) '$l'],
+      alreadyAmount: _i(pos['alreadyAmount']),
+      nothing: pos['nothing'] == true,
+      alreadyNote: '${pos['alreadyNote'] ?? ''}',
     );
   }
+}
+
+/// 380차: 입실·인원 고치기·입실 취소 뒤 포스 쪽 알림 — 넣은 것 / 못 넣은 이유 / 직원이 포스에서 지울 것
+class StayPosNote {
+  final List<String> sent;
+  final List<String> warn;
+  final List<String> fix;
+  const StayPosNote(this.sent, this.warn, this.fix);
+  static List<String> _l(Object? v) => [for (final x in (v as List? ?? const [])) '$x'];
+  factory StayPosNote.fromJson(Map<String, dynamic> j) => StayPosNote(_l(j['posSent']), _l(j['posWarn']), _l(j['posFix']));
 }
 
 /// 손님 구분(이용 요금 설정의 guests) — 입실 창 버튼용
@@ -177,14 +199,14 @@ class StayService {
   }
 
   /// 입실(빈 방) 또는 인원 추가(이미 입실한 방 — 그 사람은 지금부터 따로 계산). minutesAgo: 몇 분 전에 왔는지
-  static Future<void> checkin(int room, Map<String, int> people, {int minutesAgo = 0}) =>
-      _call('/api/stay/checkin', {'room': room, 'people': people, if (minutesAgo > 0) 'minutesAgo': minutesAgo});
+  static Future<StayPosNote> checkin(int room, Map<String, int> people, {int minutesAgo = 0}) async => StayPosNote.fromJson(
+      await _call('/api/stay/checkin', {'room': room, 'people': people, if (minutesAgo > 0) 'minutesAgo': minutesAgo}));
 
   /// 묶음 인원·온 시각 고치기 (인원이 모두 0이면 그 묶음 지움)
-  static Future<void> editGroup(int room, String groupId, Map<String, int> people, {int? minutesAgo}) =>
-      _call('/api/stay/group', {'room': room, 'groupId': groupId, 'people': people, if (minutesAgo != null) 'minutesAgo': minutesAgo});
+  static Future<StayPosNote> editGroup(int room, String groupId, Map<String, int> people, {int? minutesAgo}) async => StayPosNote.fromJson(
+      await _call('/api/stay/group', {'room': room, 'groupId': groupId, 'people': people, if (minutesAgo != null) 'minutesAgo': minutesAgo}));
 
-  static Future<void> cancel(int room) => _call('/api/stay/cancel', {'room': room});
+  static Future<StayPosNote> cancel(int room) async => StayPosNote.fromJson(await _call('/api/stay/cancel', {'room': room}));
 
   static Future<StayQuote> quote(int room) async => StayQuote.fromJson(await _call('/api/stay/quote', {'room': room}));
 

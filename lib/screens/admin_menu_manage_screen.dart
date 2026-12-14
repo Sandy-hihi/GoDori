@@ -62,6 +62,11 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
   // 358차: 토스 연동 여부 — 꺼진 매장에 '포스 품절' 표시가 남아 있으면(연동을 끄기 전에 따라온 값) 지울 수 있게. 모르면(null) 그대로 보임
   bool? _tossOn;
 
+  // 382차: 메뉴 복사 · 여러 개 선택해서 복사/카테고리 옮기기
+  bool _selectMode = false;
+  final Set<String> _selected = {};
+  List<QueryDocumentSnapshot> _lastDocs = const []; // 화면이 마지막으로 받은 메뉴 문서 (추가 읽기 없이 씀)
+
   @override
   void initState() {
     super.initState();
@@ -216,7 +221,10 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                         }
                         return;
                       }
-                      unawaited(_deleteStorageImage(imageUrl)); // 사진은 뒤에서 지움 (기다리지 않음)
+                      // 382차: 복사한 메뉴는 사진 주소를 같이 씀 — 다른 메뉴가 쓰는 사진이면 파일은 남김
+                      final sharedImage = imageUrl.isNotEmpty &&
+                          _lastDocs.any((d) => d.id != docId && '${(d.data() as Map?)?['imageUrl'] ?? ''}' == imageUrl);
+                      if (!sharedImage) unawaited(_deleteStorageImage(imageUrl)); // 사진은 뒤에서 지움 (기다리지 않음)
                       if (context.mounted) Navigator.pop(context);
                     },
             ),
@@ -1171,6 +1179,301 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
     }
   }
 
+  // ── 382차: 메뉴 복사 · 카테고리 한꺼번에 옮기기 ──
+  // 복사 = 같은 내용의 새 메뉴를 고른 카테고리에 하나 더 만듦 (이름 뒤에 ' (복사)'). 원본과는 따로 움직임(가격·품절 등).
+  // 복사하지 않는 값: 번역(이름이 달라 서버가 다시 번역) · NEW 표시 · 순서 번호 · 품절·포스 품절. 토스 포스 연결(메뉴 ID 기준)은 따라가지 않음.
+  static const _copyDropKeys = {'translations', 'timestamp', 'newSince', 'sortOrder', 'isSoldOut', 'posSoldOut', 'posSoldOutOptions'};
+
+  // 카테고리 고르는 목록 — [카테고리 관리] 순서 + 목록에 없지만 메뉴가 쓰는 카테고리(가나다)
+  List<String> _pickCategories() {
+    final extra = {
+      for (final m in _lastMenus)
+        if ('${m['category'] ?? ''}'.isNotEmpty && !_lastCatList.contains('${m['category']}')) '${m['category']}',
+    }.toList()
+      ..sort();
+    return [..._lastCatList, ...extra];
+  }
+
+  // 고른 메뉴 문서 — 화면에 보이는 순서(카테고리 순서 → 카테고리 안 순서)
+  List<QueryDocumentSnapshot> _selectedDocsSorted() {
+    final order = _pickCategories();
+    int ci(Object? c) {
+      final i = order.indexOf('${c ?? ''}');
+      return i < 0 ? 1 << 30 : i;
+    }
+
+    final docs = [for (final d in _lastDocs) if (_selected.contains(d.id) && d.data() is Map) d];
+    docs.sort((a, b) {
+      final ma = a.data() as Map<String, dynamic>, mb = b.data() as Map<String, dynamic>;
+      final c = ci(ma['category']).compareTo(ci(mb['category']));
+      return c != 0 ? c : compareMenuOrder(ma, mb);
+    });
+    return docs;
+  }
+
+  Widget _selectBar(BuildContext context, List<QueryDocumentSnapshot> visible) {
+    final allOn = visible.isNotEmpty && visible.every((d) => _selected.contains(d.id));
+    final n = _selected.length;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: const BoxDecoration(color: Color(0xFFF1F4F8), border: Border(bottom: BorderSide(color: kAdminBorder))),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          Checkbox(
+            value: allOn,
+            activeColor: kAdminAccent,
+            onChanged: visible.isEmpty
+                ? null
+                : (_) => setState(() {
+                      if (allOn) {
+                        _selected.removeAll(visible.map((d) => d.id));
+                      } else {
+                        _selected.addAll(visible.map((d) => d.id));
+                      }
+                    }),
+          ),
+          Text('지금 보이는 ${visible.length}개 전체 선택', style: const TextStyle(fontSize: 13)),
+          const SizedBox(width: 4),
+          Text('선택 $n개', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.copy_rounded, size: 18),
+            label: const Text('복사'),
+            onPressed: n == 0 ? null : () => _showCopyDialog(context),
+          ),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.drive_file_move_outlined, size: 18),
+            label: const Text('카테고리 옮기기'),
+            onPressed: n == 0 ? null : () => _showMoveDialog(context),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _copyName(String name, String category, Set<String> taken) {
+    final base = name.replaceFirst(RegExp(r'\s*\(복사( \d+)?\)$'), '').trim();
+    var n = '$base (복사)';
+    var i = 2;
+    while (taken.contains('$category\u0000$n')) {
+      n = '$base (복사 $i)';
+      i++;
+    }
+    taken.add('$category\u0000$n');
+    return n;
+  }
+
+  Future<int> _copyMenus(List<QueryDocumentSnapshot> docs, List<String> targets) async {
+    final lib = await OptionLibrary.load(); // 읽기 1번 — 공통 옵션을 옮겨 갈 카테고리 기준으로 다시 붙임
+    final taken = {for (final m in _lastMenus) '${m['category'] ?? ''}\u0000${m['name'] ?? ''}'};
+    final base = DateTime.now().millisecondsSinceEpoch;
+    final writes = <MapEntry<DocumentReference<Map<String, dynamic>>, Map<String, dynamic>>>[];
+    for (final cat in targets) {
+      for (final d in docs) {
+        final src = Map<String, dynamic>.from(d.data() as Map);
+        final ref = StoreScope.col('menus').doc();
+        final data = <String, dynamic>{
+          for (final e in src.entries)
+            if (!_copyDropKeys.contains(e.key)) e.key: e.value,
+        };
+        data['category'] = cat;
+        data['name'] = _copyName('${src['name'] ?? ''}', cat, taken);
+        data['optionGroups'] = menuGroupsWithLibrary(
+          menuId: ref.id,
+          category: cat,
+          current: (src['optionGroups'] as List?) ?? const [],
+          groups: lib,
+        );
+        data['isSoldOut'] = false;
+        // 1ms씩 늦춰서 고른 순서대로 그 카테고리 맨 뒤에 (순서 번호는 비움)
+        data['timestamp'] = Timestamp.fromMillisecondsSinceEpoch(base + writes.length);
+        writes.add(MapEntry(ref, data));
+      }
+    }
+    for (var i = 0; i < writes.length; i += 400) {
+      final batch = FirebaseFirestore.instance.batch();
+      for (final w in writes.skip(i).take(400)) {
+        batch.set(w.key, w.value);
+      }
+      await batch.commit();
+    }
+    return writes.length;
+  }
+
+  Future<int> _moveMenus(List<QueryDocumentSnapshot> docs, String target) async {
+    final lib = await OptionLibrary.load();
+    final changes = <DocumentReference, Map<String, dynamic>>{};
+    for (final d in docs) {
+      final m = d.data() as Map<String, dynamic>;
+      if ('${m['category'] ?? ''}' == target) continue;
+      final cur = (m['optionGroups'] as List?) ?? const [];
+      final next = menuGroupsWithLibrary(menuId: d.id, category: target, current: cur, groups: lib);
+      changes[d.reference] = {
+        'category': target,
+        'sortOrder': FieldValue.delete(), // 옮긴 카테고리 맨 뒤로 (메뉴 수정 창에서 옮길 때와 같음)
+        if (!sameJson(cur, next)) 'optionGroups': next,
+      };
+    }
+    final refs = changes.keys.toList();
+    for (var i = 0; i < refs.length; i += 400) {
+      final batch = FirebaseFirestore.instance.batch();
+      for (final r in refs.skip(i).take(400)) {
+        batch.update(r, changes[r]!);
+      }
+      await batch.commit();
+    }
+    return refs.length;
+  }
+
+  void _showCopyDialog(BuildContext context, {bool single = false}) {
+    final docs = _selectedDocsSorted();
+    final messenger = ScaffoldMessenger.of(context);
+    if (docs.isEmpty) {
+      messenger.showSnackBar(const SnackBar(content: Text('복사할 메뉴를 먼저 골라 주세요.')));
+      return;
+    }
+    final cats = _pickCategories();
+    final picked = <String>{};
+    var busy = false;
+    final first = '${(docs.first.data() as Map)['name'] ?? ''}';
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialog) {
+          final makes = docs.length * picked.length;
+          return ToolDialogShell(
+            icon: Icons.copy_rounded,
+            title: single ? '메뉴 복사' : '메뉴 ${docs.length}개 복사',
+            subtitle: single ? first : null,
+            width: 480,
+            children: [
+              ToolNotice(
+                text: '복사한 메뉴는 이름 뒤에 \' (복사)\'가 붙고, 고른 카테고리 맨 뒤에 새로 생겨요. '
+                    '사진·가격·옵션·재고 연결은 그대로 가져오고, 원본과는 따로 움직여요(가격을 바꾸거나 품절 처리해도 서로 영향이 없어요). '
+                    '공통 옵션(옵션 관리)은 복사해 넣는 카테고리 기준으로 다시 붙어요.',
+              ),
+              if (_tossOn == true) ...[
+                const SizedBox(height: 8),
+                const ToolNotice(
+                  kind: ToolNoticeKind.warn,
+                  text: '토스 포스 연결은 복사되지 않아요. 복사한 메뉴는 포스에 이름으로만 보내지니, 포스에 연결이 필요하면 토스 포스 화면에서 따로 연결해 주세요.',
+                ),
+              ],
+              const SizedBox(height: 14),
+              const ToolFieldLabel('복사해 넣을 카테고리 (여러 개 고를 수 있어요)'),
+              for (final c in cats)
+                ToolCheckTile(
+                  value: picked.contains(c),
+                  title: c,
+                  onChanged: busy ? null : (v) => setDialog(() => v ? picked.add(c) : picked.remove(c)),
+                ),
+            ],
+            actions: [
+              ToolDialogButton(label: '취소', onPressed: busy ? null : () => Navigator.pop(context)),
+              ToolDialogButton(
+                label: busy ? '복사하는 중…' : (makes == 0 ? '복사하기' : '복사하기 ($makes개 만들기)'),
+                primary: true,
+                onPressed: busy || picked.isEmpty
+                    ? null
+                    : () async {
+                        setDialog(() => busy = true);
+                        try {
+                          final n = await _copyMenus(docs, [for (final c in cats) if (picked.contains(c)) c]);
+                          TranslateSync.kick(); // 새 이름 자동 번역
+                          if (context.mounted) Navigator.pop(context);
+                          if (mounted) {
+                            setState(() {
+                              _selected.clear();
+                              _selectMode = false;
+                            });
+                          }
+                          messenger.showSnackBar(SnackBar(content: Text('$n개를 복사했어요. 이름 뒤 (복사)는 메뉴 수정에서 지우거나 바꿔 주세요.')));
+                        } catch (e) {
+                          if (context.mounted) setDialog(() => busy = false);
+                          messenger.showSnackBar(SnackBar(content: Text('복사하지 못했어요: $e')));
+                        }
+                      },
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  void _showMoveDialog(BuildContext context) {
+    final docs = _selectedDocsSorted();
+    final messenger = ScaffoldMessenger.of(context);
+    if (docs.isEmpty) {
+      messenger.showSnackBar(const SnackBar(content: Text('옮길 메뉴를 먼저 골라 주세요.')));
+      return;
+    }
+    final cats = _pickCategories();
+    String? target;
+    var busy = false;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialog) {
+          final moving = target == null ? 0 : docs.where((d) => '${(d.data() as Map)['category'] ?? ''}' != target).length;
+          return ToolDialogShell(
+            icon: Icons.drive_file_move_outlined,
+            title: '메뉴 ${docs.length}개 카테고리 옮기기',
+            width: 480,
+            children: [
+              const ToolNotice(
+                text: '고른 카테고리로 옮겨요(복사가 아니라 이동). 옮긴 메뉴는 그 카테고리 맨 뒤로 가요. '
+                    '토스 포스 연결·재고 연결·가격은 그대로예요. 공통 옵션(옵션 관리)은 옮겨 간 카테고리 기준으로 다시 붙어요.',
+              ),
+              const SizedBox(height: 14),
+              const ToolFieldLabel('옮겨 갈 카테고리'),
+              for (final c in cats)
+                ToolCheckTile(
+                  value: target == c,
+                  title: c,
+                  onChanged: busy ? null : (v) => setDialog(() => target = v ? c : null),
+                ),
+              if (target != null && moving < docs.length) ...[
+                const SizedBox(height: 8),
+                Text('이미 \'$target\'에 있는 ${docs.length - moving}개는 그대로 둬요.', style: const TextStyle(fontSize: 12, color: Colors.black54)),
+              ],
+            ],
+            actions: [
+              ToolDialogButton(label: '취소', onPressed: busy ? null : () => Navigator.pop(context)),
+              ToolDialogButton(
+                label: busy ? '옮기는 중…' : (moving == 0 ? '옮기기' : '옮기기 ($moving개)'),
+                primary: true,
+                onPressed: busy || target == null || moving == 0
+                    ? null
+                    : () async {
+                        setDialog(() => busy = true);
+                        try {
+                          final n = await _moveMenus(docs, target!);
+                          if (context.mounted) Navigator.pop(context);
+                          if (mounted) {
+                            setState(() {
+                              _selected.clear();
+                              _selectMode = false;
+                            });
+                          }
+                          messenger.showSnackBar(SnackBar(content: Text('$n개를 \'$target\'(으)로 옮겼어요.')));
+                        } catch (e) {
+                          if (context.mounted) setDialog(() => busy = false);
+                          messenger.showSnackBar(SnackBar(content: Text('옮기지 못했어요: $e')));
+                        }
+                      },
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Widget _categoryPanel(List<String> cats, Map<String, int> counts, int total) {
     return Container(
       width: 210,
@@ -1295,6 +1598,15 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                         AdminToolButton(icon: Icons.tune, label: '옵션 관리', onPressed: () => OptionLibraryDialog.open(context)),
                         // 112차: 특정 시간 자동 품절 (주방 마감 등)
                         AdminToolButton(icon: Icons.schedule, label: '자동 품절', onPressed: () => SoldOutScheduleDialog.open(context)),
+                        // 382차: 여러 메뉴를 골라 복사하거나 카테고리를 한꺼번에 옮김
+                        AdminToolButton(
+                          icon: _selectMode ? Icons.close_rounded : Icons.checklist_rounded,
+                          label: _selectMode ? '선택 끝내기' : '여러 개 선택',
+                          onPressed: () => setState(() {
+                            _selectMode = !_selectMode;
+                            _selected.clear();
+                          }),
+                        ),
                         // 354차: 한꺼번에 추가 + CSV 내려받기를 더보기로 묶음 (보드게임 관리 더보기와 같은 모양)
                         MenuAnchor(
                           alignmentOffset: const Offset(0, 8),
@@ -1358,6 +1670,7 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                             for (final d in snapshot.data?.docs ?? const <QueryDocumentSnapshot>[])
                               if (d.data() is Map) Map<String, dynamic>.from(d.data() as Map),
                           ];
+                          _lastDocs = [...(snapshot.data?.docs ?? const <QueryDocumentSnapshot>[])];
                           final counts = <String, int>{};
                           for (final d in snapshot.data?.docs ?? const <QueryDocumentSnapshot>[]) {
                             final c = '${(d.data() as Map?)?['category'] ?? ''}';
@@ -1408,7 +1721,7 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                             return c != 0 ? c : compareMenuOrder(ma, mb);
                           });
                           // 카테고리 하나를 골랐고 검색 중이 아닐 때만 끌어서 순서 바꾸기
-                          final canReorder = _selectedCategory != '전체' && _searchQuery.isEmpty && menus.length > 1;
+                          final canReorder = !_selectMode && _selectedCategory != '전체' && _searchQuery.isEmpty && menus.length > 1;
                           if (menus.isEmpty) {
                             return const Center(
                               child: Text(
@@ -1418,7 +1731,7 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                             );
                           }
 
-                          Widget menuTile(int index) {
+                          Widget menuTileBase(int index) {
                               final doc = menus[index];
                               final menu = doc.data() as Map<String, dynamic>;
                               final options =
@@ -1624,6 +1937,17 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                                         }
                                       }),
                                     ),
+                                    // 382차: 이 메뉴 하나 복사 (카테고리 고르는 창)
+                                    IconButton(
+                                      tooltip: '복사해서 다른 카테고리에도 넣기',
+                                      icon: const Icon(Icons.copy_rounded, color: Colors.black54),
+                                      onPressed: () {
+                                        _selected
+                                          ..clear()
+                                          ..add(doc.id);
+                                        _showCopyDialog(context, single: true);
+                                      },
+                                    ),
                                     IconButton(
                                       icon: const Icon(
                                         Icons.edit,
@@ -1655,10 +1979,33 @@ class _AdminMenuManageScreenState extends State<AdminMenuManageScreen> {
                               );
                           }
 
+                          Widget menuTile(int index) {
+                            final base = menuTileBase(index);
+                            if (!_selectMode) return base;
+                            // 382차: 선택 중엔 줄 전체가 체크 칸 — 안의 수정·삭제·품절 스위치는 눌리지 않게 막음
+                            final id = menus[index].id;
+                            final on = _selected.contains(id);
+                            void toggle() => setState(() => on ? _selected.remove(id) : _selected.add(id));
+                            return InkWell(
+                              onTap: toggle,
+                              child: Container(
+                                color: on ? kAdminAccent.withValues(alpha: 0.07) : null,
+                                child: Row(children: [
+                                  Padding(
+                                    padding: const EdgeInsets.only(left: 8),
+                                    child: Checkbox(value: on, onChanged: (_) => toggle(), activeColor: kAdminAccent),
+                                  ),
+                                  Expanded(child: IgnorePointer(child: base)),
+                                ]),
+                              ),
+                            );
+                          }
+
                           if (!canReorder) {
                             return Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
+                                if (_selectMode) _selectBar(context, menus),
                                 if (_selectedCategory == '전체' && _searchQuery.isEmpty && !narrow)
                                   Padding(
                                     padding: const EdgeInsets.fromLTRB(24, 12, 24, 4),

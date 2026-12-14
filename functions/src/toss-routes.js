@@ -543,7 +543,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
             throw new TossError(400, 'NOT_MAPPED', `포스에 없는 시간 요금 상품이 있어요: ${missing.join(', ') || '줄 없음'} — 관리자 웹 '이용 요금'에서 포스 상품 연결을 확인해 주세요.`);
           }
           out.push({
-            orderId: o.id, orderKey: orderKeyOf(storeId, o.id), room: roomOf(order), memo: '고도리 이용 요금',
+            orderId: o.id, orderKey: orderKeyOf(storeId, o.id), room: roomOf(order), memo: order.kind === 'stayIn' ? '고도리 입실' : '고도리 이용 요금', // 380차 입실 주문
             price: Number(order.price) || null, lineItems: pluginLineItems(lines, catalogById), warnings: [],
           });
           continue;
