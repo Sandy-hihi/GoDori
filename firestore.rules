@@ -297,6 +297,18 @@ service cloud.firestore {
                               && request.resource.data.tasks is list && request.resource.data.tasks.size() <= 60;
         allow delete: if isAdmin() && tasksOn();
       }
+      // 414차: 알바에게 전할 공지 — shiftIds가 비면 모든 타임 공통. 관리자 웹만 쓰고 패드·재고 앱은 읽기만
+      match /taskNotices/{noticeId} {
+        allow read: if (isAdmin() || isStock()) && tasksOn();
+        allow create, update: if isAdmin() && tasksOn()
+                              && request.resource.data.keys().hasOnly(['text', 'shiftIds', 'order', 'until', 'createdAt', 'updatedAt'])
+                              && request.resource.data.text is string
+                              && request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 500
+                              && request.resource.data.shiftIds is list && request.resource.data.shiftIds.size() <= 20
+                              && (!('order' in request.resource.data) || request.resource.data.order is int)
+                              && (!('until' in request.resource.data) || (request.resource.data.until is string && request.resource.data.until.size() <= 10));
+        allow delete: if isAdmin() && tasksOn();
+      }
       function taskLogOk() {
         let d = request.resource.data;
         return d.keys().hasOnly(['date', 'pkey', 'shiftId', 'shiftName', 'taskId', 'title', 'kind', 'value', 'unit', 'note', 'items', 'doneBy', 'doneById', 'doneAt', 'status', 'typeId', 'typeLabel', 'answers'])

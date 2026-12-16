@@ -657,6 +657,44 @@ class TaskLog {
   static String _num(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
 }
 
+/// 414차: 알바에게 전할 공지 — stores/{매장}/taskNotices/{id} = { text, shiftIds: [타임 ID…] (비면 모든 타임 공통), order(보이는 순서), until('YYYY-MM-DD' 그날까지 보임, 빈 글자면 계속), createdAt, updatedAt }
+class TaskNotice {
+  static const maxCount = 30;
+  static const maxBody = 500;
+  final String id;
+  final String text;
+  final List<String> shiftIds; // 비어 있으면 공통(모든 타임)
+  final DateTime? at;
+  final int order;
+  final String until; // 'YYYY-MM-DD'(한국 날짜) — 빈 글자면 끝나는 날 없음
+  const TaskNotice({required this.id, required this.text, this.shiftIds = const [], this.at, this.order = 0, this.until = ''});
+
+  /// 끝나는 날짜가 안 지났으면(그날까지는 보임)
+  bool get isActive => until.isEmpty || until.compareTo(dateKey(kst(DateTime.now()))) >= 0;
+
+  bool appliesTo(String shiftId) => shiftIds.isEmpty || shiftIds.contains(shiftId);
+
+  factory TaskNotice.fromMap(String id, Map<String, dynamic> m) => TaskNotice(
+        id: id,
+        text: m['text'] is String ? m['text'] as String : '',
+        shiftIds: m['shiftIds'] is List ? [for (final v in m['shiftIds'] as List) if (v is String) v] : const [],
+        at: m['createdAt'] is Timestamp ? (m['createdAt'] as Timestamp).toDate() : null,
+        order: m['order'] is int ? m['order'] as int : 0,
+        until: m['until'] is String ? m['until'] as String : '',
+      );
+
+  /// 정한 순서(order) 대로, 같으면 최근 것이 위 (새로 쓴 것은 at 없음 → 맨 위)
+  static List<TaskNotice> sorted(Iterable<TaskNotice> list) {
+    final l = list.toList();
+    l.sort((a, b) {
+      if (a.order != b.order) return a.order.compareTo(b.order);
+      final x = a.at ?? DateTime.now(), y = b.at ?? DateTime.now();
+      return y.compareTo(x);
+    });
+    return l;
+  }
+}
+
 class TaskService {
   static const maxShifts = 20;
   static const maxTasks = 60;
@@ -665,6 +703,7 @@ class TaskService {
 
   static CollectionReference<Map<String, dynamic>> get _shifts => StoreScope.col('taskShifts');
   static CollectionReference<Map<String, dynamic>> get _logs => StoreScope.col('taskLogs');
+  static CollectionReference<Map<String, dynamic>> get _notices => StoreScope.col('taskNotices');
   static DocumentReference<Map<String, dynamic>> get _staff => StoreScope.col('settings').doc('staff');
   static DocumentReference<Map<String, dynamic>> get _kinds => StoreScope.col('settings').doc('taskKinds');
 
@@ -697,6 +736,40 @@ class TaskService {
   static Future<void> deleteShift(String id) => _shifts.doc(id).delete();
 
   static String newId() => _shifts.doc().id;
+
+  /// 414차: 공지 — 관리자 웹·매장 패드는 실시간(문서 몇 개뿐), 재고 앱은 한 번만 읽음
+  static Stream<List<TaskNotice>> watchNotices() =>
+      _notices.snapshots().metered().map((s) => TaskNotice.sorted([for (final d in s.docs) TaskNotice.fromMap(d.id, d.data())]));
+
+  static Future<List<TaskNotice>> loadNotices() async {
+    final s = await _notices.get().metered();
+    return TaskNotice.sorted([for (final d in s.docs) TaskNotice.fromMap(d.id, d.data())]);
+  }
+
+  static Future<void> saveNotice(TaskNotice n) => _notices.doc(n.id).set({
+        'text': n.text,
+        'shiftIds': n.shiftIds,
+        'order': n.order,
+        'until': n.until,
+        'createdAt': n.at != null ? Timestamp.fromDate(n.at!) : FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+
+  /// 순서만 바꿀 때 — 바뀐 공지만 한 번에 (일괄 쓰기)
+  static Future<void> saveNoticeOrder(List<TaskNotice> list) async {
+    final batch = _notices.firestore.batch();
+    var n = 0;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].order == i) continue;
+      batch.update(_notices.doc(list[i].id), {'order': i, 'updatedAt': FieldValue.serverTimestamp()});
+      n++;
+    }
+    if (n > 0) await batch.commit();
+  }
+
+  static Future<void> deleteNotice(String id) => _notices.doc(id).delete();
+
+  static String newNoticeId() => _notices.doc().id;
 
   static Stream<List<String>> watchStaff() => _staff.snapshots().map((d) => [
         for (final n in (d.data()?['names'] is List ? d.data()!['names'] as List : const []))

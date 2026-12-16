@@ -37,6 +37,7 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
   final List<StreamSubscription> _subs = [];
   bool? _on;
   List<TaskShift>? _shifts;
+  List<TaskNotice>? _notices; // 414차: 알바에게 전할 공지
   bool _started = false;
   TaskKindConfig _kinds = TaskKindConfig.empty; // 317차: 매장 완료 유형 설정 (화면 열 때 한 번 읽음)
 
@@ -82,6 +83,12 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
     _subs.add(TaskService.watchShifts().listen((v) {
       if (mounted) setState(() => _shifts = v);
     }, onError: (e) => _toast('타임을 읽지 못했어요. 보안 규칙(배포 5번)을 확인해 주세요. ($e)')));
+    _subs.add(TaskService.watchNotices().listen((v) {
+      if (mounted) setState(() => _notices = v);
+    }, onError: (e) {
+      if (mounted) setState(() => _notices = const []);
+      _toast('공지를 읽지 못했어요. 보안 규칙(배포 5번)을 확인해 주세요. ($e)');
+    }));
   }
 
   @override
@@ -326,6 +333,136 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
         decoration: AdminPanel.decoration(),
         child: child,
       );
+
+  // ───────────── 414차: 공지 ─────────────
+
+  Widget _noticesTab() {
+    final shifts = _shifts;
+    final notices = _notices;
+    if (shifts == null || notices == null) return const Center(child: CircularProgressIndicator());
+    return ListView(padding: const EdgeInsets.only(top: 16), children: [
+      Row(children: [
+        const Expanded(
+          child: Text('알바에게 전할 말을 적어 두면 매장 패드 [업무] 탭과 재고 앱 [내 업무]에 나와요. 모든 알바에게 또는 고른 타임에만 보낼 수 있고, 왼쪽 ⋮⋮ 를 끌어 보이는 순서를 바꿔요.',
+              style: TextStyle(color: Colors.black54)),
+        ),
+        AdminPrimaryButton(
+          icon: Icons.add,
+          label: '공지 추가',
+          onPressed: notices.length >= TaskNotice.maxCount ? null : () => _editNotice(null),
+        ),
+      ]),
+      const SizedBox(height: 14),
+      if (notices.isEmpty)
+        _card(
+          child: const AdminEmpty(
+            icon: Icons.campaign_outlined,
+            title: '아직 공지가 없어요',
+            message: '예: "이번 주 금요일은 마감 때 냉장고 청소도 해 주세요" — 마감 타임에만 보내거나, 모든 알바에게 보낼 수 있어요.',
+          ),
+        ),
+      ReorderableListView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        buildDefaultDragHandles: false,
+        itemCount: notices.length,
+        onReorderItem: (from, to) => _reorderNotices(notices, from, to),
+        itemBuilder: (context, i) => KeyedSubtree(key: ValueKey(notices[i].id), child: _noticeCard(notices, i, shifts)),
+      ),
+    ]);
+  }
+
+  Widget _noticeCard(List<TaskNotice> notices, int i, List<TaskShift> shifts) {
+    final n = notices[i];
+    final ns = [for (final s in shifts) if (n.shiftIds.contains(s.id)) s.name];
+    final expired = !n.isActive;
+    return Opacity(
+      opacity: expired ? 0.55 : 1,
+      child: _card(
+        padding: const EdgeInsets.fromLTRB(14, 16, 14, 12),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          ReorderableDragStartListener(
+            index: i,
+            child: const MouseRegion(
+              cursor: SystemMouseCursors.grab,
+              child: Tooltip(
+                message: '끌어서 순서 바꾸기',
+                child: Padding(padding: EdgeInsets.only(right: 8, top: 8, bottom: 8), child: Icon(Icons.drag_indicator_rounded, color: kAdminMuted)),
+              ),
+            ),
+          ),
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(color: kAdminAccentSoft, borderRadius: BorderRadius.circular(12)),
+            child: const Icon(Icons.campaign_outlined, color: kAdminAccent, size: 22),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Wrap(spacing: 6, runSpacing: 4, children: [
+                if (n.shiftIds.isEmpty)
+                  AdminBadge('모든 알바(공통)', color: kAdminAccent, icon: Icons.groups_rounded)
+                else
+                  AdminBadge(ns.isEmpty ? '지워진 타임' : ns.join(' · '), color: kAdminInfo, icon: Icons.schedule_rounded),
+                if (n.until.isNotEmpty)
+                  AdminBadge(expired ? '기간 끝남 (${n.until})' : '${n.until} 까지', color: expired ? kAdminDanger : kAdminMuted, icon: Icons.event_outlined),
+              ]),
+              const SizedBox(height: 8),
+              Text(n.text, style: const TextStyle(fontSize: 15, height: 1.5)),
+            ]),
+          ),
+          AdminToolGroup(children: [
+            AdminToolButton(icon: Icons.edit_outlined, label: '수정', onPressed: () => _editNotice(n)),
+            AdminToolButton(icon: Icons.delete_outline, label: '지우기', color: kAdminDanger, onPressed: () => _deleteNotice(n)),
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _reorderNotices(List<TaskNotice> notices, int a, int b) async {
+    if (a == b) return;
+    final list = [...notices];
+    final x = list.removeAt(a);
+    list.insert(b, x);
+    await _guard(() => TaskService.saveNoticeOrder(list), '');
+  }
+
+  Future<void> _editNotice(TaskNotice? old) async {
+    final r = await showDialog<TaskNotice>(
+      context: context,
+      builder: (_) => _NoticeDialog(
+        notice: old ??
+            TaskNotice(
+              id: TaskService.newNoticeId(),
+              text: '',
+              order: (_notices == null || _notices!.isEmpty) ? 0 : _notices!.map((e) => e.order).reduce((x, y) => x > y ? x : y) + 1, // 맨 아래에
+            ),
+        shifts: _shifts ?? const [],
+      ),
+    );
+    if (r != null) await _guard(() => TaskService.saveNotice(r), old == null ? '공지를 올렸어요.' : '저장했어요.');
+  }
+
+  Future<void> _deleteNotice(TaskNotice n) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('공지를 지울까요?', style: TextStyle(fontWeight: FontWeight.bold)),
+        content: Text(n.text, maxLines: 4, overflow: TextOverflow.ellipsis),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('취소')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: kAdminDanger),
+            child: const Text('지우기'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await _guard(() => TaskService.deleteNotice(n.id), '공지를 지웠어요.');
+  }
 
   // ───────────── 현황 ─────────────
 
@@ -934,7 +1071,7 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
       );
 
   // 241차: 위 탭 — 밑줄 탭(TabBar) → 재고관리와 같은 알약 탭(AdminTabs)
-  int _tab = 0; // 0 현황 · 1 타임·할 일 · 2 기록 (256차: 직원은 '직원 관리' 화면으로)
+  int _tab = 0; // 0 현황 · 1 타임·할 일 · 2 공지(414차) · 3 기록 (256차: 직원은 '직원 관리' 화면으로)
 
   @override
   Widget build(BuildContext context) {
@@ -967,6 +1104,7 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
                           tabs: [
                             const AdminTab(Icons.space_dashboard_outlined, '현황'),
                             AdminTab(Icons.schedule_rounded, '타임·할 일', count: _shifts?.length),
+                            AdminTab(Icons.campaign_outlined, '공지', count: _notices?.length),
                             const AdminTab(Icons.download_rounded, '기록'),
                           ],
                           selected: _tab,
@@ -976,6 +1114,7 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
                           child: switch (_tab) {
                             0 => _boardTab(),
                             1 => _shiftsTab(),
+                            2 => _noticesTab(),
                             _ => _csvTab(),
                           },
                         ),
@@ -1688,6 +1827,129 @@ class _TaskDialogState extends State<_TaskDialog> {
       actions: [
         ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context)),
         ToolDialogButton(label: '저장', primary: true, onPressed: _save),
+      ],
+    );
+  }
+}
+
+/// 414차: 공지 쓰기·고치기 — 모든 알바(공통) 또는 고른 타임에만
+class _NoticeDialog extends StatefulWidget {
+  final TaskNotice notice;
+  final List<TaskShift> shifts;
+  const _NoticeDialog({required this.notice, required this.shifts});
+
+  @override
+  State<_NoticeDialog> createState() => _NoticeDialogState();
+}
+
+class _NoticeDialogState extends State<_NoticeDialog> {
+  late final _text = TextEditingController(text: widget.notice.text);
+  late bool _all = widget.notice.shiftIds.isEmpty;
+  late final Set<String> _ids = {for (final s in widget.shifts) if (widget.notice.shiftIds.contains(s.id)) s.id};
+  late String _until = widget.notice.until; // 'YYYY-MM-DD' (빈 글자 = 끝나는 날 없음)
+  String? _error;
+
+  static String _fmt(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  Future<void> _pickUntil() async {
+    final today = dateKey(kst(DateTime.now()));
+    final base = DateTime.tryParse(_until.isEmpty ? today : _until) ?? DateTime.now();
+    final d = await showDatePicker(
+      context: context,
+      initialDate: base,
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now().add(const Duration(days: 1095)),
+      helpText: '이 날짜까지 보여요',
+    );
+    if (d != null) setState(() => _until = _fmt(d));
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ToolDialogShell(
+      icon: Icons.campaign_outlined,
+      title: widget.notice.text.isEmpty ? '공지 추가' : '공지 수정',
+      subtitle: '알바에게 전할 말을 적고, 누구에게 보일지 골라요.',
+      width: 520,
+      children: [
+        const ToolFieldLabel('공지 내용'),
+        TextField(
+          controller: _text,
+          maxLength: TaskNotice.maxBody,
+          minLines: 3,
+          maxLines: 6,
+          decoration: toolInput(hint: '예: 오늘부터 마감 때 쓰레기 분리배출을 꼭 확인해 주세요'),
+        ),
+        const SizedBox(height: 16),
+        const ToolFieldLabel('누구에게 보일까요?'),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          ToolChip(label: '모든 알바(공통)', selected: _all, icon: Icons.groups_rounded, onTap: () => setState(() => _all = true)),
+          for (final s in widget.shifts)
+            ToolChip(
+              label: s.name,
+              selected: !_all && _ids.contains(s.id),
+              onTap: () => setState(() {
+                _all = false;
+                _ids.contains(s.id) ? _ids.remove(s.id) : _ids.add(s.id);
+              }),
+            ),
+        ]),
+        const SizedBox(height: 16),
+        const ToolFieldLabel('끝나는 날짜 (선택)'),
+        Row(children: [
+          OutlinedButton.icon(
+            onPressed: _pickUntil,
+            icon: const Icon(Icons.event_outlined, size: 18),
+            label: Text(_until.isEmpty ? '정하지 않음 (계속 보여요)' : '$_until 까지', style: const TextStyle(fontWeight: FontWeight.w700)),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 44),
+              foregroundColor: kAdminAccent,
+              side: const BorderSide(color: kAdminBorder),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          if (_until.isNotEmpty) TextButton(onPressed: () => setState(() => _until = ''), child: const Text('날짜 지우기')),
+        ]),
+        const SizedBox(height: 10),
+        ToolNotice(
+          text: _all
+              ? '모든 타임의 알바 화면에 보여요.'
+              : '고른 타임의 알바 화면에만 보여요. (여러 타임을 같이 고를 수 있어요)',
+        ),
+        if (_error != null) ...[const SizedBox(height: 10), ToolNotice(text: _error!, kind: ToolNoticeKind.danger)],
+      ],
+      actions: [
+        ToolDialogButton(label: '취소', onPressed: () => Navigator.pop(context)),
+        ToolDialogButton(
+          label: '저장',
+          primary: true,
+          onPressed: () {
+            final t = _text.text.trim();
+            if (t.isEmpty) return setState(() => _error = '공지 내용을 써 주세요.');
+            if (!_all && _ids.isEmpty) return setState(() => _error = '보일 타임을 하나 이상 골라 주세요. (모두에게 보이려면 \'모든 알바\')');
+            final today = dateKey(kst(DateTime.now()));
+            if (_until.isNotEmpty && _until != widget.notice.until && _until.compareTo(today) < 0) {
+              return setState(() => _error = '끝나는 날짜가 오늘보다 앞이에요. 오늘 이후로 골라 주세요.');
+            }
+            Navigator.pop(
+              context,
+              TaskNotice(
+                id: widget.notice.id,
+                text: t,
+                order: widget.notice.order,
+                until: _until,
+                shiftIds: _all ? const [] : [for (final s in widget.shifts) if (_ids.contains(s.id)) s.id],
+                at: widget.notice.at,
+              ),
+            );
+          },
+        ),
       ],
     );
   }

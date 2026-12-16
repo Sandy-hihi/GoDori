@@ -6,7 +6,7 @@ import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/task_service.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart' show kAdminMuted;
-import 'package:boardpad/widgets/tasks_pad.dart' show TaskCompleteDialog;
+import 'package:boardpad/widgets/tasks_pad.dart' show TaskCompleteDialog, TaskNoticeList;
 
 /// 311차 재고 앱 [내 업무] — 직원이 본인 근무 타임의 업무(할 일 목록)를 휴대폰에서 확인
 ///   - 타임 = 업무 분배의 taskShifts(관리자 웹 [업무 분배]에서 만듦). 직원마다 어떤 타임인지는 관리자 웹 [직원 관리]에서 정함
@@ -29,6 +29,7 @@ class MyTasksScreen extends StatefulWidget {
 
 class _MyTasksScreenState extends State<MyTasksScreen> {
   List<TaskShift>? _shifts;
+  List<TaskNotice> _notices = const []; // 414차: 알바에게 전할 공지 (못 읽어도 업무는 보임)
   StaffMember? _me; // 사장님이거나 명단에서 못 찾으면 null
   Object? _error;
   bool _onlyMine = true;
@@ -59,6 +60,7 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
       final results = await Future.wait<Object>([
         StoreScope.col('settings').doc('staff').get(),
         TaskService.loadShifts(),
+        TaskService.loadNotices().catchError((_) => <TaskNotice>[]),
       ]);
       final doc = results[0] as DocumentSnapshot<Map<String, dynamic>>;
       final members = StaffService.membersOf(doc.data());
@@ -67,6 +69,7 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
         if (m.id != null && m.id == widget.userId) me = m;
       }
       final shifts = results[1] as List<TaskShift>;
+      final notices = results[2] as List<TaskNotice>;
       // 326차: 완료할 수 있는 타임의 오늘 기록 (타임마다 한 번씩 — 날짜·타임 같음 조건이라 색인 필요 없음)
       final done = <String, Map<String, TaskLog>>{};
       var logsFailed = false;
@@ -87,6 +90,7 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
       setState(() {
         _me = me;
         _shifts = shifts;
+        _notices = notices;
         _done = done;
         _logsFailed = logsFailed;
         _error = null;
@@ -212,6 +216,7 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
     final noneAssigned = !widget.owner && (_me?.shifts.isEmpty ?? true);
     final ownIds = _me?.shifts ?? const <String>[];
     final ownNames = [for (final s in all) if (ownIds.contains(s.id)) s.name];
+    final visibleNotices = [for (final n in _notices) if (n.isActive && (n.shiftIds.isEmpty || list.any((s) => n.appliesTo(s.id)))) n];
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
@@ -227,6 +232,8 @@ class _MyTasksScreenState extends State<MyTasksScreen> {
                 ChoiceChip(label: const Text('전체 타임'), selected: !_onlyMine, onSelected: (_) => setState(() => _onlyMine = false)),
               ]),
             ),
+          if (visibleNotices.isNotEmpty)
+            TaskNoticeList(notices: visibleNotices, fontSize: 15),
           if (all.isEmpty)
             _note(Icons.event_busy_outlined, '아직 만든 타임이 없어요', '사장님이 관리자 웹 [업무 분배]에서 타임과 할 일을 만들면 여기에 보여요.')
           else if (list.isEmpty && _onlyMine && !widget.owner)

@@ -35,6 +35,8 @@ class _TasksPadPanelState extends State<TasksPadPanel> {
   Timer? _tick;
   List<String> _staffNames = const [];
   StreamSubscription? _staffSub;
+  List<TaskNotice> _notices = const []; // 414차: 알바에게 전할 공지
+  StreamSubscription? _noticeSub;
   static final Map<String, String> _lastName = {}; // 타임 → 마지막으로 고른 이름
 
   @override
@@ -42,6 +44,9 @@ class _TasksPadPanelState extends State<TasksPadPanel> {
     super.initState();
     _staffSub = _staff.listen((v) {
       if (mounted) setState(() => _staffNames = v);
+    }, onError: (_) {});
+    _noticeSub = TaskService.watchNotices().listen((v) {
+      if (mounted) setState(() => _notices = v);
     }, onError: (_) {});
     // 타임이 바뀌는 시각을 따라가게 1분마다 다시 그림
     _tick = Timer.periodic(const Duration(minutes: 1), (_) {
@@ -53,6 +58,7 @@ class _TasksPadPanelState extends State<TasksPadPanel> {
   void dispose() {
     _tick?.cancel();
     _staffSub?.cancel();
+    _noticeSub?.cancel();
     super.dispose();
   }
 
@@ -305,6 +311,8 @@ class _TasksPadPanelState extends State<TasksPadPanel> {
                         ),
                       ),
                       const SizedBox(height: 16),
+                      if (_notices.any((n) => n.isActive && n.appliesTo(shift.id)))
+                        TaskNoticeList(notices: [for (final n in _notices) if (n.isActive && n.appliesTo(shift.id)) n]),
                       if (shift.tasks.isEmpty)
                         const Text('이 타임에는 할 일이 없어요.', style: TextStyle(fontSize: 17, color: Colors.black45))
                       else
@@ -849,5 +857,34 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
         ),
       ],
     );
+  }
+}
+
+/// 414차: 알바에게 전할 공지 목록 (매장 패드 [업무] 탭·재고 앱 [내 업무] 위쪽) — 누구에게 보내는 공지인지는 적지 않고 내용만
+class TaskNoticeList extends StatelessWidget {
+  final List<TaskNotice> notices;
+  final double fontSize;
+  const TaskNoticeList({super.key, required this.notices, this.fontSize = 17});
+
+  @override
+  Widget build(BuildContext context) {
+    if (notices.isEmpty) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (final n in notices)
+        Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF6DD),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFFFE2A8)),
+          ),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Icon(Icons.campaign_rounded, color: Color(0xFFB7791F), size: 26),
+            const SizedBox(width: 10),
+            Expanded(child: Text(n.text, style: TextStyle(fontSize: fontSize, height: 1.5, color: _navy))),
+          ]),
+        ),
+    ]);
   }
 }
