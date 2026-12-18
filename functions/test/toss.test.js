@@ -1838,3 +1838,39 @@ test('377차: 방 통째로 옮기면 입실 기록도 같이 (옮겨 갈 방에
   const p = moveRoom({ open: [], cycle: [], stay }, { open: [] }, [], '2026-12-14T05:00:00Z', 3);
   assert.equal(p.toUpdate.stay, undefined);
 });
+
+test('428차: 포스에서 다 결제해 테이블이 비면 퇴실 안 누른 입실 기록도 정리 (자리 이동은 빼고) · 할인은 양수로', async () => {
+  const { data, ev } = await pluginSetup({ orders: {} });
+  await ev({ kind: 'bills', bills: [
+    { tableId: 1, tableTitle: '기본홀01', posOrderId: '10', total: 9600, paid: 0, unpaid: 9600 },
+    { tableId: 2, tableTitle: '기본홀02', posOrderId: '20', total: 4800, paid: 0, unpaid: 4800 },
+  ] });
+  const stay = { v: 3, startedAt: 1, groups: [{ id: 'g', at: 1, people: { n: 2 } }] };
+  data.rooms.set('platform6/1', { ...data.rooms.get('platform6/1'), stay });
+  data.rooms.set('platform6/2', { ...data.rooms.get('platform6/2'), stay });
+  // 2번 손님이 3번으로 자리 이동(같은 포스 주문 20) + 1번은 포스에서 다 결제
+  const r = (await ev({ kind: 'bills', bills: [{ tableId: 3, tableTitle: '기본홀03', posOrderId: '20', total: 4800, paid: 0, unpaid: 4800 }] })).body;
+  assert.equal(r.staysClosed, 1);
+  assert.equal(data.rooms.get('platform6/1').stay, null);
+  assert.equal(data.rooms.get('platform6/1').stayLast.closedBy, 'pos');
+  assert.ok(data.rooms.get('platform6/2').stay); // 자리 이동은 그대로 (이동 신호가 옮김)
+  assert.equal(data.rooms.get('platform6/1').stayLast.stay.v, 3); // 되살리기용으로 통째로 남김
+  // 검사: 방금 입실(10분 안 — 선불) · 한꺼번에 여러 방이 비면 정리 안 함
+  await ev({ kind: 'bills', bills: [
+    { tableId: 4, tableTitle: '기본홀04', posOrderId: '40', total: 8000, paid: 0, unpaid: 8000 },
+    { tableId: 5, tableTitle: '기본홀05', posOrderId: '50', total: 8000, paid: 0, unpaid: 8000 },
+    { tableId: 6, tableTitle: '기본홀06', posOrderId: '60', total: 8000, paid: 0, unpaid: 8000 },
+  ] });
+  data.rooms.set('platform6/4', { ...data.rooms.get('platform6/4'), stay: { v: 1, groups: [{ id: 'x', at: 9e15, people: { n: 1 } }] } });
+  data.rooms.set('platform6/5', { ...data.rooms.get('platform6/5'), stay });
+  data.rooms.set('platform6/6', { ...data.rooms.get('platform6/6'), stay });
+  const r2 = (await ev({ kind: 'bills', bills: [{ tableId: 6, tableTitle: '기본홀06', posOrderId: '60', total: 8000, paid: 0, unpaid: 8000 }] })).body;
+  assert.equal(r2.staysClosed, 1); // 5번만 (4번은 방금 입실 — 시험 시계보다 뒤)
+  assert.ok(data.rooms.get('platform6/4').stay);
+  assert.equal(data.rooms.get('platform6/5').stay, null);
+  const r3 = (await ev({ kind: 'bills', bills: [] })).body; // 6번 하나만 비면 정리됨
+  assert.equal(r3.staysClosed, 1);
+  // 할인: 토스는 discountAmount를 음수로 줌
+  const { posOrderView } = require('../src/toss-routes');
+  if (posOrderView) assert.equal(posOrderView({ id: '1', chargePrice: { listPrice: 3500, discountAmount: -300, totalAmount: 3200 } }).discount, 300);
+});

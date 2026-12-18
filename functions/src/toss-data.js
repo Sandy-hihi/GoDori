@@ -424,6 +424,20 @@ function createFirestoreTossData(db) {
       return snap.docs.map((d) => ({ room: d.id, ...plain(d.data()) }));
     },
     // 결제 대기·주문 내역 비우기 (정산 표시는 안 함 — 패드는 그대로)
+    // 428차: 포스 테이블이 비면(포스에서 결제) 퇴실을 안 누른 입실 기록 정리 — 있었으면 true
+    //   검사: 지운 입실 기록은 stayLast.stay에 통째로 남김(방 현황판 '입실 기록 되살리기'). 방금 입실(10분 안 — 입실하며 선불)·
+    //   방금 자리 이동·합석(movedAt 10분 안 — 직원이 방 현황판에서 고칠 기록)이면 건너뜀
+    async closeStayByPos(storeId, room, atIso) {
+      const ref = roomRef(storeId, room);
+      return db.runTransaction(async (tx) => {
+        const d = await tx.get(ref);
+        const doc = d.exists ? d.data() : {};
+        const r = stayCloseCheck(doc, atIso);
+        if (!r) return false;
+        tx.set(ref, { stay: null, stayLast: r.last, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        return true;
+      });
+    },
     async clearRoom(storeId, room) {
       const ref = roomRef(storeId, room);
       const d = await ref.get();
@@ -532,6 +546,25 @@ function createFirestoreTossData(db) {
 }
 
 // 84차: 주문 문서 → '주문 내역' 요약 (손님 패드가 roomStatus 문서 하나만 읽으면 되게)
+// 428차: 포스 테이블이 빈 방의 입실 기록을 정리할지 — 정리하면 { last: stayLast }, 아니면 null
+const STAY_CLOSE_GRACE_MS = 10 * 60 * 1000;
+function stayCloseCheck(doc, atIso) {
+  const stay = doc && doc.stay;
+  if (!stay || !Array.isArray(stay.groups) || !stay.groups.length) return null;
+  const nowMs = Date.parse(atIso) || Date.now();
+  const lastIn = Math.max(...stay.groups.map((g) => Number(g && g.at) || 0));
+  if (nowMs - lastIn < STAY_CLOSE_GRACE_MS) return null; // 방금 입실·인원 추가 — 입실하며 선불로 냈을 수 있음
+  const movedAt = Date.parse(doc.movedAt || '') || 0;
+  if (movedAt && nowMs - movedAt < STAY_CLOSE_GRACE_MS) return null; // 방금 자리 이동·합석
+  const people = stay.groups.reduce((s, g) => s + Object.values((g && g.people) || {}).reduce((a, n) => a + (Number(n) || 0), 0), 0);
+  return {
+    last: {
+      at: nowMs, startedAt: Number(stay.startedAt) || null, people, total: null, sent: false, closedBy: 'pos',
+      stay: JSON.parse(JSON.stringify(stay)), // 되살리기용
+    },
+  };
+}
+
 function cycleEntry(orderId, order, atIso) {
   const o = order || {};
   const lines = (Array.isArray(o.lines) ? o.lines : []).slice(0, 50).map((l) => ({
@@ -856,6 +889,14 @@ function createMemoryTossData({ menus = {}, orders = {} } = {}) {
         }
       }
       return { open: Array.isArray(cur.open) ? cur.open.map(String) : [], orders: n, calls: 0 };
+    },
+    async closeStayByPos(s, r, atIso) {
+      const k = `${s}/${r}`;
+      const cur = rooms.get(k) || {};
+      const c = stayCloseCheck(cur, atIso);
+      if (!c) return false;
+      rooms.set(k, { ...cur, stay: null, stayLast: c.last });
+      return true;
     },
     async clearRoom(s, r) {
       const k = `${s}/${r}`;

@@ -324,6 +324,19 @@ class StockService {
   static Stream<StockItem?> watchItem(String id) =>
       _items.doc(id).snapshots().map((d) => d.exists ? StockItem.fromMap(d.id, d.data()!) : null);
 
+  /// 377차: 재고 품목 몇 개의 지금 수량만 한 번 읽기 (소분 완료 창의 '지금 남은 재고' 표시용 — 품목마다 읽기 1). 수량을 모르면 null
+  static Future<Map<String, num?>> loadQtys(Iterable<String> ids) async {
+    final out = <String, num?>{};
+    for (final id in ids.toSet()) {
+      if (id.isEmpty || id.contains('/')) continue;
+      final d = await _items.doc(id).get();
+      final data = d.data();
+      final q = data == null ? null : data['qty'];
+      out[id] = q is num ? q : null;
+    }
+    return out;
+  }
+
   static Future<List<StockItem>> loadItems({bool activeOnly = false}) async {
     final s = await _items.get();
     final list = sortStockItems(s.docs.map((d) => StockItem.fromMap(d.id, d.data())));

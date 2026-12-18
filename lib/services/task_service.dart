@@ -385,7 +385,7 @@ class TaskItem {
         },
         if (kind == TaskKind.expiry && portions.isNotEmpty) ...{
           'portions': [for (final p in portions) p.toMap()],
-          'stockMode': stockMode == 'add' ? 'add' : 'set',
+          'stockMode': 'add', // 377차: 소분은 늘 '소분한 수만큼 더하기' (예전 'set'은 읽을 때 더하기로 봄)
         },
       };
 

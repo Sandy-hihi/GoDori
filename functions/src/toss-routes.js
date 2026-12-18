@@ -125,7 +125,7 @@ function posOrderView(o) {
     at: at ? String(at) : null,
     createdAt: o && o.createdAt ? String(o.createdAt) : null,
     total: posNum(cp.totalAmount),
-    discount: posNum(cp.discountAmount),
+    discount: Math.abs(posNum(cp.discountAmount)), // 428차: 토스는 할인을 음수(-300)로 줌 — 화면 '할인 -300원'·CSV는 양수로
     lines,
   };
 }
@@ -970,6 +970,28 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
     } catch (e) {
       console.error('[주차] 퇴실 자동 출차 표시 실패', storeId, e && e.message);
     }
+    // 428차: 포스 테이블이 빈 방(포스에서 다 결제·비움) — 퇴실을 안 누른 입실 기록이 남아 있으면 정리(방 현황판이 '이용 중'으로 남지 않게).
+    //   단, 같은 포스 주문이 다른 방으로 옮겨 간 경우(자리 이동·합석)는 빼기 — 입실 기록은 자리 이동 신호가 옮김
+    let staysClosed = 0;
+    // 검사: 포스가 막 켜져 테이블을 못 읽은 것처럼 여러 방이 한꺼번에 비면 입실 기록은 건드리지 않음
+    const goneCount = rooms.filter((x) => changes[x] === null).length;
+    const allGone = next.length === 0 && goneCount >= 2;
+    if (allGone) console.warn(`[입실] ${storeId} 포스 계산서가 한꺼번에 ${goneCount}개 방에서 비어 — 입실 기록은 정리하지 않음`);
+    if (data.closeStayByPos && !allGone) {
+      for (const r of rooms.filter((x) => changes[x] === null)) {
+        const was = prev.find((p) => Number(p.room) === Number(r));
+        const moved = idsOf(was).some((id) => next.some((b) => Number(b.room) !== Number(r) && idsOf(b).includes(id)));
+        if (moved) continue;
+        try {
+          if (await data.closeStayByPos(storeId, Number(r), nowIso)) {
+            staysClosed++;
+            console.log(`[입실] ${storeId} ${r}번 방 포스 테이블이 비어 — 퇴실 처리 안 한 입실 기록을 정리함(포스에서 결제)`);
+          }
+        } catch (e) {
+          console.error('[입실] 포스 테이블 빈 방 입실 기록 정리 실패', storeId, r, e && e.message);
+        }
+      }
+    }
     // 125차: 포스 테이블이 빈 방 — 결제 대기에 주문 문서가 없는 주문(관리자 패드에서 지움 등)이 남아 있으면 빼기
     //   (주문 문서가 없으면 포스 결제·취소 신호가 와도 찾을 수 없어 방이 영영 '결제 대기'로 남음)
     let pruned = 0;
@@ -982,7 +1004,7 @@ function createTossRoutes({ data, stores, live = null, webhookSecret = '', now =
         console.error('[토스] 지워진 주문 정리 실패', storeId, r, e);
       }
     }
-    return { ok: true, rooms: rooms.length, pruned, parkedLeft };
+    return { ok: true, rooms: rooms.length, pruned, parkedLeft, staysClosed };
   }
 
   async function pluginHello(body, ctx) {

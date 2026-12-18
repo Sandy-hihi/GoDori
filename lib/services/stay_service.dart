@@ -233,6 +233,9 @@ class StayService {
 
   static Future<StayPosNote> cancel(int room) async => StayPosNote.fromJson(await _call('/api/stay/cancel', {'room': room}));
 
+  /// 428차: 포스 결제로 정리된 입실 기록 되살리기
+  static Future<void> restore(int room) => _call('/api/stay/restore', {'room': room});
+
   static Future<StayQuote> quote(int room) async => StayQuote.fromJson(await _call('/api/stay/quote', {'room': room}));
 
   /// 계산 창에서 본 그 시각(atMs)·그 입실 기록(v)으로 퇴실. send면 포스로

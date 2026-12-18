@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:boardpad/services/stock_live_service.dart';
+import 'package:boardpad/services/stock_service.dart';
 import 'package:boardpad/services/task_service.dart';
 import 'package:boardpad/widgets/month_date_picker.dart'; // 374차: 월을 바로 고르는 날짜 창
 import 'package:boardpad/widgets/period_logs.dart';
@@ -382,6 +383,7 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
   final Map<String, bool> _fCheck = {};
   final Map<String, String> _fChoice = {};
   final List<_ExpiryRow> _rows = [_ExpiryRow()];
+  Map<String, num?> _stockQty = const {}; // 377차: 소분 품목에 이은 재고 품목의 지금 수량(재고 ID → 수량)
   bool _busy = false;
   String? _error;
 
@@ -395,7 +397,18 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
     for (final f in t.fields) {
       if (f.type == 'text' || f.type == 'number') _fText[f.key] = TextEditingController();
     }
+    if (t.kind == TaskKind.expiry && t.portions.isNotEmpty) _loadStockQty();
   }
+
+  /// 377차: 소분 완료 창을 열 때 이은 재고 품목의 지금 수량을 한 번 읽음(품목마다 읽기 1) — 실패해도 입력은 그대로 됨
+  Future<void> _loadStockQty() async {
+    try {
+      final q = await StockService.loadQtys([for (final p in t.portions) p.stockItemId]);
+      if (mounted) setState(() => _stockQty = q);
+    } catch (_) {}
+  }
+
+  static String _fmtQty(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
 
   @override
   void dispose() {
@@ -473,7 +486,7 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
     // 314차: 재고 품목을 이은 소분 품목 → 입력한 재고 수를 재고에도 넣음
     final stockChanges = <StockChange>[];
     if (problem == null && t.kind == TaskKind.expiry) {
-      final mode = t.stockMode == 'add' ? 'add' : 'set';
+      const mode = 'add'; // 377차: 소분은 늘 방금 소분한 수만 적어 기존 재고에 더함
       for (final r in _rows) {
         final n = r.name.text.trim();
         if (n.isEmpty && r.qty.text.trim().isEmpty && r.expires == null) continue;
@@ -485,14 +498,12 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
         if (link != null) {
           final q = num.tryParse(r.qty.text.trim());
           if (q == null || q < 0) {
-            problem = '\'$n\' 재고 수를 숫자로 적어 주세요.';
+            problem = '\'$n\' 소분한 개수를 숫자로 적어 주세요.';
             break;
           }
           final at = stockChanges.indexWhere((c) => c.itemId == link.stockItemId);
-          if (at >= 0 && mode == 'add') {
+          if (at >= 0) {
             stockChanges[at] = StockChange(link.stockItemId, 'add', stockChanges[at].value + q);
-          } else if (at >= 0) {
-            stockChanges[at] = StockChange(link.stockItemId, 'set', q);
           } else {
             stockChanges.add(StockChange(link.stockItemId, mode, q));
           }
@@ -717,6 +728,28 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                // 377차: 개수 칸 위에 기존 남은 재고를 보여 줌 (소분 품목이 재고에 이어졌을 때)
+                if (t.portionFor(r.name.text.trim()) != null)
+                  Builder(builder: (context) {
+                    final link = t.portionFor(r.name.text.trim())!;
+                    final has = _stockQty.containsKey(link.stockItemId);
+                    final cur = _stockQty[link.stockItemId];
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(color: const Color(0xFFEFF3F8), borderRadius: BorderRadius.circular(10)),
+                      child: Row(children: [
+                        const Icon(Icons.inventory_2_outlined, size: 18, color: Colors.black54),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            !has ? '지금 남은 재고 불러오는 중…' : (cur == null ? '지금 남은 재고를 아직 몰라요' : '지금 남은 재고  ${_fmtQty(cur)}개  (${link.stockName})'),
+                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ]),
+                    );
+                  }),
                 LayoutBuilder(builder: (context, box) {
                   // 326차: 휴대폰(재고 앱 [내 업무])처럼 좁은 화면에서는 품목 / 개수·유통기한 두 줄로
                   final narrow = box.maxWidth < 440;
@@ -739,7 +772,7 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
                     keyboardType: t.portionFor(r.name.text.trim()) != null ? const TextInputType.numberWithOptions(decimal: true) : null,
                     inputFormatters: t.portionFor(r.name.text.trim()) != null ? [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))] : null,
                     decoration: InputDecoration(
-                      labelText: t.portionFor(r.name.text.trim()) == null ? '개수' : (t.stockMode == 'add' ? '소분 수' : '재고 수'),
+                      labelText: t.portionFor(r.name.text.trim()) == null ? '개수' : '방금 소분한 수',
                       border: const OutlineInputBorder(),
                       isDense: true,
                     ),
@@ -787,12 +820,16 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
                 if (t.portionFor(r.name.text.trim()) != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 4, left: 2),
-                    child: Text(
-                      t.stockMode == 'add'
-                          ? '재고 \'${t.portionFor(r.name.text.trim())!.stockName}\'에 이 수만큼 더해져요.'
-                          : '재고 \'${t.portionFor(r.name.text.trim())!.stockName}\'이 이 수로 바뀌어요.',
-                      style: const TextStyle(fontSize: 13, color: Colors.black54),
-                    ),
+                    child: Builder(builder: (context) {
+                      final link = t.portionFor(r.name.text.trim())!;
+                      final cur = _stockQty[link.stockItemId];
+                      final add = num.tryParse(r.qty.text.trim());
+                      final sum = (cur != null && add != null && add >= 0) ? ' → ${_fmtQty(cur)} + ${_fmtQty(add)} = ${_fmtQty(cur + add)}개가 돼요' : '';
+                      return Text(
+                        '방금 소분한 개수만 적어 주세요. 재고 \'${link.stockName}\'에 이 수만큼 더해져요.$sum',
+                        style: const TextStyle(fontSize: 13, color: Colors.black54),
+                      );
+                    }),
                   ),
               ]),
             ),

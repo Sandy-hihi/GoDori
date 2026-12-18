@@ -296,3 +296,16 @@ test('390차: 손님 구분을 고를 수 있는 때 — 청소년은 평일만 
   assert.equal(r.error, 'GUEST_HIDDEN');
   assert.equal((await call('/api/stay/checkin', { room: 2, people: { g: 2 } })).status, 200);
 });
+
+test('428차: 포스 결제로 정리된 입실 기록 되살리기', async () => {
+  const { call, data, now } = setup();
+  const stay = { v: 7, startedAt: now() - 3600000, groups: [{ id: 'g1', at: now() - 3600000, people: { g: 2 } }] };
+  data.rooms.platform6 = { 5: { stay: null, stayLast: { at: now() - 60000, closedBy: 'pos', stay } } };
+  const r = await call('/api/stay/restore', { room: 5 });
+  assert.equal(r.status, 200);
+  assert.deepEqual(data.rooms.platform6[5].stay.groups, stay.groups);
+  assert.ok(data.rooms.platform6[5].stay.v > 7);
+  assert.equal((await call('/api/stay/restore', { room: 5 })).status, 409); // 이미 있음
+  data.rooms.platform6[6] = { stayLast: { at: now() - 13 * 3600000, closedBy: 'pos', stay } };
+  assert.equal((await call('/api/stay/restore', { room: 6 })).status, 409); // 12시간 지남
+});

@@ -270,6 +270,15 @@ function createStayRoutes({ data, toss = null, now = () => Date.now(), httpError
       return r;
     }
 
+    // 428차: 포스 결제로 정리된 입실 기록 되살리기 (12시간 안, 그 방에 지금 입실 기록이 없을 때)
+    if (path === '/api/stay/restore') {
+      const room = roomOf(body);
+      if (!data.restoreStay) throw httpError(501, 'NO_RESTORE', '되살리기를 할 수 없어요.');
+      const r = await data.restoreStay(storeId, room, now());
+      if (!r.ok) throw httpError(409, 'NO_RESTORE', r.message);
+      return { ok: true, stay: r.stay };
+    }
+
     if (path === '/api/stay/cancel') {
       const room = roomOf(body);
       const pricing = cleanPricing(await data.getPricing(storeId));
@@ -353,6 +362,15 @@ function createStayRoutes({ data, toss = null, now = () => Date.now(), httpError
   return { route };
 }
 
+function restoreCheck(doc, nowMs) {
+  if (doc && doc.stay) return { ok: false, message: '이 방에는 지금 입실 기록이 있어요.' };
+  const last = doc && doc.stayLast;
+  if (!last || last.closedBy !== 'pos' || !last.stay) return { ok: false, message: '되살릴 입실 기록이 없어요.' };
+  if (nowMs - (Number(last.at) || 0) > 12 * 3600 * 1000) return { ok: false, message: '12시간이 지나 되살릴 수 없어요.' };
+  const stay = { ...last.stay, v: Math.max(nowMs, (Number(last.stay.v) || 0) + 1) };
+  return { ok: true, stay };
+}
+
 function createFirestoreStayData(db, { FieldValue }) {
   const store = (s) => db.collection('stores').doc(s);
   const roomRef = (s, r) => store(s).collection('roomStatus').doc(String(r));
@@ -380,6 +398,17 @@ function createFirestoreStayData(db, { FieldValue }) {
         }
         tx.set(ref, { stay: stay || null, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
         return result;
+      });
+    },
+    // 428차: 포스 결제로 정리된 입실 기록(stayLast.stay) 되살리기
+    async restoreStay(storeId, room, nowMs) {
+      return db.runTransaction(async (tx) => {
+        const ref = roomRef(storeId, room);
+        const d = await tx.get(ref);
+        const r = restoreCheck(d.exists ? d.data() : {}, nowMs);
+        if (!r.ok) return r;
+        tx.set(ref, { stay: r.stay, stayLast: { ...d.get('stayLast'), stay: null, restoredAt: nowMs }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        return r;
       });
     },
     // 380차: 입실 주문들의 포스 상태 { 주문 ID: tossPos.state } (지워진 주문은 빠짐)
@@ -436,6 +465,13 @@ function createMemoryStayData({ pricing = {}, rooms = {} } = {}) {
       }
       rooms[s][r] = { ...cur, stay: stay || null };
       return result;
+    },
+    async restoreStay(s, r, nowMs) {
+      rooms[s] = rooms[s] || {};
+      const cur = rooms[s][r] || {};
+      const c = restoreCheck(cur, nowMs);
+      if (c.ok) rooms[s][r] = { ...cur, stay: c.stay, stayLast: { ...cur.stayLast, stay: null, restoredAt: nowMs } };
+      return c;
     },
     async getOrderStates(s, ids) {
       const out = {};

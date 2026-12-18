@@ -384,7 +384,7 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
         width: 560,
         children: [
                 // 377차: 입실·인원 추가·퇴실
-                StaySection(room: e.room, stay: e.stay, guestNames: _guestNames, closeParent: () => Navigator.pop(ctx)),
+                StaySection(room: e.room, stay: e.stay, guestNames: _guestNames, closeParent: () => Navigator.pop(ctx), closedByPosAt: e.stayClosedByPosAt),
                 const Divider(height: 24),
                 if (e.calls.isNotEmpty) ...[
                   title('확인 안 한 직원 호출'),

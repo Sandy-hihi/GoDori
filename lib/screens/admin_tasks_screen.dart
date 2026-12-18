@@ -772,7 +772,7 @@ class _AdminTasksScreenState extends State<AdminTasksScreen> {
                       AdminBadge('재고 ${s.tasks[j].stockName} ${s.tasks[j].stockMode == 'set' ? '수량으로' : '빼기'}',
                           color: kAdminOk, icon: Icons.inventory_2_outlined),
                     if (s.tasks[j].kind == TaskKind.expiry && s.tasks[j].portions.isNotEmpty)
-                      AdminBadge('재고 ${s.tasks[j].portions.length}곳 ${s.tasks[j].stockMode == 'add' ? '더하기' : '수량으로'}',
+                      AdminBadge('재고 ${s.tasks[j].portions.length}곳 더하기',
                           color: kAdminOk, icon: Icons.inventory_2_outlined),
                   ]),
                   if (_taskDetail(s.tasks[j]).isNotEmpty)
@@ -1394,7 +1394,6 @@ class _TaskDialogState extends State<_TaskDialog> {
     for (final p in widget.task.products)
       _PortionDraft(name: p, stockId: widget.task.portionFor(p)?.stockItemId ?? '', stockName: widget.task.portionFor(p)?.stockName ?? ''),
   ];
-  late String _portionMode = widget.task.kind == TaskKind.expiry && widget.task.stockMode == 'add' ? 'add' : 'set';
   late final Future<List<StockItem>> _stockItems = StockService.loadItems(activeOnly: true);
 
   @override
@@ -1658,17 +1657,10 @@ class _TaskDialogState extends State<_TaskDialog> {
             if (linked) ...[
               const SizedBox(height: 8),
               const ToolFieldLabel('재고 수는 이렇게 넣어요'),
-              ToolSegment<String>(
-                value: _portionMode,
-                onChanged: (v) => setState(() => _portionMode = v),
-                options: const [('set', '입력한 수를 지금 재고로', null), ('add', '소분한 수만큼 재고에 더하기', null)],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                _portionMode == 'add'
-                    ? '패드에서 소분을 완료할 때 만든 개수를 적으면 그만큼 재고가 늘어요. 유통기한도 같이 저장돼요.'
-                    : '패드에서 소분을 완료할 때 지금 남은 재고 수를 적으면 재고가 그 수로 바뀌어요. 유통기한도 같이 저장돼요.',
-                style: const TextStyle(fontSize: 12.5, color: kAdminMuted, height: 1.4),
+              // 377차: 소분은 늘 '소분한 수만큼 더하기' — 기존 소분분과 유통기한이 달라서 전체 수로 덮어쓰면 안 됨
+              const Text(
+                '패드에서 소분을 완료할 때 방금 소분한 개수만 적으면 기존 재고에 그만큼 더해져요. 칸 위에 지금 남은 재고가 같이 보이고, 유통기한은 이번에 소분한 분량으로 따로 저장돼요.',
+                style: TextStyle(fontSize: 12.5, color: kAdminMuted, height: 1.4),
               ),
             ],
           ]);
@@ -1716,7 +1708,7 @@ class _TaskDialogState extends State<_TaskDialog> {
         products: names.take(20).toList(),
         stockItemId: _kind == TaskKind.number ? _stockId : '',
         stockName: _kind == TaskKind.number ? _stockName : '',
-        stockMode: _kind == TaskKind.expiry ? _portionMode : _stockMode,
+        stockMode: _kind == TaskKind.expiry ? 'add' : _stockMode,
         portions: _kind == TaskKind.expiry
             ? [for (final d in drafts.take(20)) if (d.stockId.isNotEmpty) PortionLink(d.name.text.trim(), d.stockId, d.stockName)]
             : const [],

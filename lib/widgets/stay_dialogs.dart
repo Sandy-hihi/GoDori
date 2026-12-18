@@ -366,7 +366,8 @@ class StaySection extends StatelessWidget {
   final RoomStay? stay;
   final Map<String, String> guestNames;
   final VoidCallback closeParent;
-  const StaySection({super.key, required this.room, required this.stay, required this.guestNames, required this.closeParent});
+  final DateTime? closedByPosAt; // 428차: 포스 결제로 입실 기록을 정리한 시각 (되살리기)
+  const StaySection({super.key, required this.room, required this.stay, required this.guestNames, required this.closeParent, this.closedByPosAt});
 
   String _people(Map<String, int> p) =>
       p.entries.map((e) => '${guestNames[e.key] ?? '손님'} ${e.value}명').join(', ');
@@ -387,7 +388,10 @@ class StaySection extends StatelessWidget {
         padding: EdgeInsets.only(top: 4, bottom: 6),
         child: Text('입실', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
       ),
-      if (s == null)
+      if (s == null && closedByPosAt != null)
+        Text('포스에서 다 결제돼 ${_hm(closedByPosAt!)}에 입실 기록을 정리했어요. 아직 손님이 있으면 되살려 주세요.',
+            style: const TextStyle(color: Colors.black54))
+      else if (s == null)
         const Text('입실 기록이 없어요.', style: TextStyle(color: Colors.black45))
       else
         for (final g in s.groups)
@@ -406,6 +410,20 @@ class StaySection extends StatelessWidget {
           ),
       const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 8, children: [
+        if (s == null && closedByPosAt != null)
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(minimumSize: const Size(120, 48)),
+            onPressed: () => act((c) async {
+              try {
+                await StayService.restore(room);
+                if (c.mounted) _toast(c, '입실 기록을 되살렸어요.');
+              } catch (e) {
+                if (c.mounted) _toast(c, '되살리지 못했어요: $e');
+              }
+            }),
+            icon: const Icon(Icons.restore),
+            label: const Text('입실 기록 되살리기', style: TextStyle(fontSize: 16)),
+          ),
         if (s == null)
           FilledButton.icon(
             style: FilledButton.styleFrom(backgroundColor: kAdminAccent, minimumSize: const Size(120, 48)),
