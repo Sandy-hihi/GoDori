@@ -19,7 +19,10 @@ Future<void> _tapTimes(WidgetTester tester, int n) async {
 }
 
 void main() {
-  setUp(HoldToExit.debugResetTaps);
+  setUp(() {
+    HoldToExit.debugResetTaps();
+    HoldToExit.debugMaxGap = const Duration(minutes: 1); // 431차: 느린 PC에서도 연타로 셈(실제 시계 간격 무시)
+  });
 
   // 196차: 로고를 한 번 누를 때마다 onTap(홈으로) — 10번째(로그아웃 창)는 onTap 없이 창만
   testWidgets('한 번 누를 때마다 onTap, 10번째는 로그아웃 창', (tester) async {

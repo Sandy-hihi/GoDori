@@ -106,13 +106,17 @@ class HoldToExit extends StatefulWidget {
   @visibleForTesting
   static void debugResetTaps() => _HoldToExitState._resetTaps();
 
+  /// 431차 시험용: 연타 사이 최대 간격 — 실제 시계(DateTime.now)로 재서, PC가 바쁘면 시험 속 '빠른 연타' 사이가
+  /// 0.7초를 넘어 횟수가 처음부터 다시 세져 코드 검사가 가끔 실패했음 → 시험에서는 넉넉하게
+  @visibleForTesting
+  static Duration debugMaxGap = const Duration(milliseconds: 700);
+
   @override
   State<HoldToExit> createState() => _HoldToExitState();
 }
 
 class _HoldToExitState extends State<HoldToExit> {
   static const _tapsNeeded = 10;
-  static const _maxGap = Duration(milliseconds: 700);
 
   // 196차: 로고를 한 번 누르면 홈으로 돌아가서 내부 화면의 로고(이 위젯)가 사라짐
   // → 연타 횟수를 화면끼리 같이 써야 내부 화면에서도 10번이 이어서 셈
@@ -129,7 +133,7 @@ class _HoldToExitState extends State<HoldToExit> {
     if (_dialogOpen) return;
     final now = DateTime.now();
     final last = _lastTap;
-    _taps = (last != null && now.difference(last) <= _maxGap) ? _taps + 1 : 1;
+    _taps = (last != null && now.difference(last) <= HoldToExit.debugMaxGap) ? _taps + 1 : 1;
     _lastTap = now;
     if (_taps >= _tapsNeeded) {
       _taps = 0;

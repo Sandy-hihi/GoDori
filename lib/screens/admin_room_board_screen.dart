@@ -9,6 +9,8 @@ import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/toss_pos_service.dart';
 import 'package:boardpad/services/stay_service.dart';
+import 'package:boardpad/services/room_layout_service.dart';
+import 'package:boardpad/widgets/room_layout_editor.dart';
 import 'package:boardpad/widgets/stay_dialogs.dart';
 import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/widgets/admin_busy_dialog.dart';
@@ -54,6 +56,7 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
   static int? _lastCount;
   static DateTime? _lastAt;
   RoomBoardState? _filter; // null = 전체
+  RoomLayout? _layout; // 429차: 방 배치(토스 테이블 화면처럼) — 없으면 방 번호 순서
   Map<String, String> _guestNames = {}; // 377차: 손님 구분 ID → 이름 (입실 표시용, 이용 요금 설정에서 한 번 읽음)
 
   @override
@@ -116,6 +119,10 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
         });
       }
     }));
+    // 429차: 방 배치 (설정 문서 1개 — 이번 실행 동안 기억)
+    RoomLayoutService.load().then((l) {
+      if (mounted) setState(() => _layout = l);
+    }).catchError((_) {});
     // 377차: 입실 표시용 손님 구분 이름 (설정 문서 1개 — 이번 실행 동안 기억)
     StayService.guestTypes().then((list) {
       if (mounted) setState(() => _guestNames = {for (final g in list) g.id: g.name});
@@ -131,6 +138,7 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
       s.cancel();
     }
     _tick?.cancel();
+    _pages.dispose();
     super.dispose();
   }
 
@@ -157,7 +165,10 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
       selectedColor: color,
       backgroundColor: Colors.white,
       side: BorderSide(color: color.withValues(alpha: 0.6)),
-      onSelected: (_) => setState(() => _filter = value),
+      onSelected: (_) => setState(() {
+        _filter = value;
+        _page = 0; // 430차: '전체'로 돌아오면 첫 구역부터
+      }),
     );
   }
 
@@ -189,6 +200,12 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
             const SizedBox(width: 8),
             Text('진행 중 주문 $orders건 · 확인 안 한 호출 $calls건',
                 style: TextStyle(color: calls > 0 ? Colors.redAccent : Colors.black54, fontWeight: FontWeight.w600)),
+            // 429차: 방 배치 바꾸기 (토스 테이블 화면처럼)
+            TextButton.icon(
+              onPressed: () => _editLayout([for (final e in board) e.room]),
+              icon: const Icon(Icons.dashboard_customize_outlined, size: 18),
+              label: const Text('배치 바꾸기'),
+            ),
           ],
         ),
         if (_tossKnown && !_tossPos)
@@ -255,7 +272,14 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
       borderRadius: BorderRadius.circular(14),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
-        onTap: () => _showDetail(e),
+        // 429차: 빈 방(주문·호출·입실 기록 없음)은 바로 입실(인원 넣기) 창
+        onTap: () {
+          if (_quickCheckin(e)) {
+            showStayPeopleDialog(context, room: e.room);
+          } else {
+            _showDetail(e);
+          }
+        },
         child: Container(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
           decoration: BoxDecoration(
@@ -366,6 +390,29 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
   }
 
   // ───────────────────────── 방 누르면: 자세히 ─────────────────────────
+  bool _quickCheckin(RoomBoardEntry e) =>
+      _guestNames.isNotEmpty && // 이용 요금 설정이 있는 매장만 (없으면 예전처럼 자세히 창)
+      e.state == RoomBoardState.empty && e.stay == null && e.stayClosedByPosAt == null && e.orders.isEmpty && e.calls.isEmpty && e.posBill == null;
+
+  // ───────────────────────── 429·430차: 방 배치 바꾸기 (구역마다 끌어서 옮기기·크기 조절) ─────────────────────────
+  Future<void> _editLayout(List<int> rooms) async {
+    final r = await showRoomLayoutEditor(context, rooms: rooms, layout: _layout);
+    if (r == null || !mounted) return;
+    final next = r.reset || r.layout == null || r.layout!.placed.isEmpty ? null : r.layout;
+    try {
+      await RoomLayoutService.save(next);
+      if (mounted) {
+        setState(() {
+          _layout = next;
+          _page = 0;
+        });
+        if (_pages.hasClients) _pages.jumpToPage(0);
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text('배치를 저장하지 못했어요: $e')));
+    }
+  }
+
   void _showDetail(RoomBoardEntry e) {
     Widget title(String t) => Padding(
           padding: const EdgeInsets.only(top: 16, bottom: 6),
@@ -494,6 +541,99 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
     );
   }
 
+  // 430차: 구역마다 한 화면에 맞춰 그림 — 위 탭 + 옆으로 밀기. 배치에 없는 방은 마지막 페이지(예전 격자)
+  int _page = 0;
+  final PageController _pages = PageController(keepPage: false); // 다시 붙으면 늘 첫 구역부터(_page = 0과 맞춤)
+
+  Widget _layoutPages(List<RoomBoardEntry> board, DateTime now, Color? Function(RoomBoardEntry) groupColor) {
+    final l = _layout!;
+    final byRoom = {for (final e in board) e.room: e};
+    final rest = [for (final e in board) if (!l.placed.contains(e.room)) e];
+    final names = [for (final z in l.zones) z.name, if (rest.isNotEmpty) '그 밖의 방'];
+    final page = _page.clamp(0, names.length - 1);
+    bool hot(int i) {
+      final rooms = i < l.zones.length ? [for (final it in l.zones[i].items) byRoom[it.room]] : rest;
+      return rooms.any((e) => e != null && (e.state == RoomBoardState.awaitingPay || e.calls.isNotEmpty));
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (names.length > 1) ...[
+        Wrap(spacing: 8, runSpacing: 6, children: [
+          for (var i = 0; i < names.length; i++)
+            ChoiceChip(
+              label: Row(mainAxisSize: MainAxisSize.min, children: [
+                Text(names[i], style: TextStyle(fontWeight: FontWeight.bold, color: page == i ? Colors.white : kAdminAccent)),
+                if (hot(i)) ...[
+                  const SizedBox(width: 6),
+                  Container(width: 8, height: 8, decoration: const BoxDecoration(color: _orange, shape: BoxShape.circle)),
+                ],
+              ]),
+              selected: page == i,
+              showCheckmark: false,
+              selectedColor: kAdminAccent,
+              backgroundColor: Colors.white,
+              onSelected: (_) {
+                setState(() => _page = i);
+                if (_pages.hasClients) _pages.animateToPage(i, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+              },
+            ),
+        ]),
+        const SizedBox(height: 10),
+      ],
+      Expanded(
+        child: PageView.builder(
+          controller: _pages,
+          itemCount: names.length,
+          onPageChanged: (i) => setState(() => _page = i),
+          itemBuilder: (_, i) {
+            if (i >= l.zones.length) {
+              return GridView.builder(
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 280, mainAxisExtent: 196, crossAxisSpacing: 14, mainAxisSpacing: 14),
+                itemCount: rest.length,
+                itemBuilder: (_, k) => _roomCard(rest[k], now, groupColor(rest[k])),
+              );
+            }
+            final z = l.zones[i];
+            return LayoutBuilder(builder: (context, c) {
+              final unit = (c.maxWidth / kLayoutW).clamp(0.0, c.maxHeight / kLayoutH);
+              return Align(
+                alignment: Alignment.topCenter,
+                child: SizedBox(
+                  width: unit * kLayoutW,
+                  height: unit * kLayoutH,
+                  child: Stack(children: [
+                    for (final it in z.items)
+                      if (byRoom[it.room] != null)
+                        Positioned(
+                          left: it.x * unit,
+                          top: it.y * unit,
+                          width: it.w * unit,
+                          height: it.h * unit,
+                          child: Padding(
+                            padding: EdgeInsets.all((unit * 0.25).clamp(2.0, 7.0)),
+                            child: _fitCard(byRoom[it.room]!, now, groupColor(byRoom[it.room]!)),
+                          ),
+                        ),
+                  ]),
+                ),
+              );
+            });
+          },
+        ),
+      ),
+    ]);
+  }
+
+  /// 칸이 작으면 카드를 같은 비율로 줄여서(글자 크기째) 넣음 — 최소 220×196 크기로 그린 뒤 맞춤
+  Widget _fitCard(RoomBoardEntry e, DateTime now, Color? groupColor) => LayoutBuilder(builder: (context, c) {
+        final w = c.maxWidth, h = c.maxHeight;
+        if (w <= 0 || h <= 0) return const SizedBox.shrink();
+        final k = [220 / w, 196 / h, 1.0].reduce((a, b) => a > b ? a : b);
+        if (k <= 1.0) return _roomCard(e, now, groupColor);
+        return FittedBox(fit: BoxFit.contain, child: SizedBox(width: w * k, height: h * k, child: _roomCard(e, now, groupColor)));
+      });
+
   Widget _body(bool narrow) {
     if (_error != null) {
       return Center(child: Text(_error!, style: const TextStyle(color: Colors.redAccent)));
@@ -518,7 +658,10 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
         Expanded(
           child: shown.isEmpty
               ? const Center(child: Text('해당하는 방이 없어요.', style: TextStyle(color: Colors.black45)))
-              : GridView.builder(
+              // 429차: 배치가 있으면(전체 보기일 때) 그 칸대로 — 배치에 없는 방은 맨 아래
+              : _filter == null && _layout != null
+                  ? _layoutPages(board, now, groupColor)
+                  : GridView.builder(
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                     maxCrossAxisExtent: 280,
                     mainAxisExtent: 196,
