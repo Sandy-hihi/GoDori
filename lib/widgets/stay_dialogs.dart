@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'package:boardpad/services/room_settings_service.dart';
 import 'package:boardpad/services/stay_service.dart';
@@ -87,11 +88,25 @@ class _PeopleDialogState extends State<_PeopleDialog> {
   int? _ago; // null = 그대로(고치기) / 0 = 지금
   bool _busy = false;
   String? _error;
+  final _agoCtl = TextEditingController(text: '0');
 
   @override
   void initState() {
     super.initState();
     _ago = widget.edit == null ? 0 : null;
+  }
+
+  @override
+  void dispose() {
+    _agoCtl.dispose();
+    super.dispose();
+  }
+
+  /// 433차: 온 시각을 '몇 분 전'으로 정함(0~720). 칩·+−·직접 입력이 모두 여기로
+  void _setAgo(int? v, {bool fromText = false}) {
+    final int? n = v == null ? null : (v < 0 ? 0 : (v > 720 ? 720 : v));
+    setState(() => _ago = n);
+    if (!fromText) _agoCtl.text = '${n ?? 0}';
   }
 
   int get _total => _n.values.fold(0, (s, n) => s + n);
@@ -134,7 +149,11 @@ class _PeopleDialogState extends State<_PeopleDialog> {
     return ToolDialogShell(
       icon: widget.adding ? Icons.person_add_alt_1 : Icons.login_rounded,
       title: title,
-      subtitle: widget.adding ? '늦게 온 인원은 지금(또는 고른 시각)부터 따로 계산해요.' : '손님 구분마다 인원을 넣어 주세요.',
+      subtitle: widget.edit != null
+          ? '요금제(손님 구분)를 바꾸려면 원래 구분은 0명으로, 바꿀 구분에 인원을 넣어 주세요.'
+          : widget.adding
+              ? '늦게 온 인원은 지금(또는 고른 시각)부터 따로 계산해요.'
+              : '손님 구분마다 인원을 넣어 주세요.',
       width: 520,
       leftActions: [
         if (widget.edit != null)
@@ -179,8 +198,41 @@ class _PeopleDialogState extends State<_PeopleDialog> {
         Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
           const Text('온 시각', style: TextStyle(fontWeight: FontWeight.w600)),
           if (widget.edit != null) ToolChip(label: '그대로 (${_hm(widget.edit!.at)})', selected: _ago == null, onTap: _busy ? null : () => setState(() => _ago = null)),
-          for (final m in const [0, 5, 10, 15, 20, 30, 45, 60])
-            ToolChip(label: m == 0 ? '지금' : '$m분 전', selected: _ago == m, onTap: _busy ? null : () => setState(() => _ago = m)),
+          for (final m in const [0, 5, 10])
+            ToolChip(label: m == 0 ? '지금' : '$m분 전', selected: _ago == m, onTap: _busy ? null : () => _setAgo(m)),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          const Text('직접 입력', style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(width: 10),
+          IconButton.filledTonal(
+            onPressed: _busy ? null : () => _setAgo((_ago ?? 0) - 5),
+            icon: const Icon(Icons.remove),
+            tooltip: '5분 빼기',
+          ),
+          SizedBox(
+            width: 72,
+            child: TextField(
+              controller: _agoCtl,
+              enabled: !_busy,
+              textAlign: TextAlign.center,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(3)],
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              decoration: const InputDecoration(isDense: true, border: OutlineInputBorder()),
+              onChanged: (t) => _setAgo(int.tryParse(t) ?? 0, fromText: true),
+            ),
+          ),
+          const SizedBox(width: 6),
+          const Text('분 전'),
+          const SizedBox(width: 6),
+          IconButton.filledTonal(
+            onPressed: _busy ? null : () => _setAgo((_ago ?? 0) + 5),
+            icon: const Icon(Icons.add),
+            tooltip: '5분 더하기',
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Text('→ ${_hm(arrival)}에 왔어요', style: const TextStyle(color: Colors.black54))),
         ]),
         if (_error != null)
           Padding(padding: const EdgeInsets.only(top: 10), child: Text(_error!, style: const TextStyle(color: Colors.redAccent))),
@@ -408,6 +460,11 @@ class StaySection extends StatelessWidget {
               ]),
             ),
           ),
+      if (s != null)
+        const Padding(
+          padding: EdgeInsets.only(top: 2),
+          child: Text('손님 수를 잘못 넣었거나 요금제를 바꿔야 하면 위 줄(연필)을 눌러 고쳐요.', style: TextStyle(fontSize: 12.5, color: Colors.black45)),
+        ),
       const SizedBox(height: 8),
       Wrap(spacing: 8, runSpacing: 8, children: [
         if (s == null && closedByPosAt != null)
@@ -432,6 +489,13 @@ class StaySection extends StatelessWidget {
             label: const Text('입실', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
           )
         else ...[
+          if (s.groups.length == 1)
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size(120, 48)),
+              onPressed: () => act((c) => showStayPeopleDialog(c, room: room, edit: s.groups.first)),
+              icon: const Icon(Icons.swap_horiz_rounded),
+              label: const Text('요금제 변경', style: TextStyle(fontSize: 16)),
+            ),
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(minimumSize: const Size(120, 48)),
             onPressed: () => act((c) => showStayPeopleDialog(c, room: room, adding: true)),

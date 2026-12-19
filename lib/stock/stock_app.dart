@@ -52,6 +52,11 @@ class StockApp extends StatelessWidget {
           colorScheme: ColorScheme.fromSeed(seedColor: kAdminAccent, primary: kAdminAccent),
           scaffoldBackgroundColor: _bg,
           appBarTheme: const AppBarTheme(backgroundColor: kAdminAccent, foregroundColor: Colors.white),
+          // 434차: 아이폰(웹)에서 화면 옮길 때 기본 옆으로 밀기+그림자 전환이 느려서 가벼운 페이드 전환으로
+          pageTransitionsTheme: const PageTransitionsTheme(builders: {
+            TargetPlatform.iOS: FadeUpwardsPageTransitionsBuilder(),
+            TargetPlatform.android: FadeUpwardsPageTransitionsBuilder(),
+          }),
         ),
         home: const StockGate(),
       );
