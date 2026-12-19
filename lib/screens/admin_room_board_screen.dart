@@ -595,19 +595,25 @@ class _AdminRoomBoardScreenState extends State<AdminRoomBoardScreen> {
               );
             }
             final z = l.zones[i];
+            // 432차: 판 전체가 아니라 방이 놓인 범위만 화면에 맞춤 — 편집기에서 가운데 일부에만 놓아도 빈 테두리 없이 크게
+            final shownItems = [for (final it in z.items) if (byRoom[it.room] != null) it];
+            if (shownItems.isEmpty) return const Center(child: Text('이 구역에 보일 방이 없어요.', style: TextStyle(color: Colors.black45)));
+            final minX = shownItems.map((it) => it.x).reduce((a, b) => a < b ? a : b);
+            final minY = shownItems.map((it) => it.y).reduce((a, b) => a < b ? a : b);
+            final bw = shownItems.map((it) => it.x + it.w).reduce((a, b) => a > b ? a : b) - minX;
+            final bh = shownItems.map((it) => it.y + it.h).reduce((a, b) => a > b ? a : b) - minY;
             return LayoutBuilder(builder: (context, c) {
-              final unit = (c.maxWidth / kLayoutW).clamp(0.0, c.maxHeight / kLayoutH);
+              final unit = (c.maxWidth / bw).clamp(0.0, c.maxHeight / bh);
               return Align(
                 alignment: Alignment.topCenter,
                 child: SizedBox(
-                  width: unit * kLayoutW,
-                  height: unit * kLayoutH,
+                  width: unit * bw,
+                  height: unit * bh,
                   child: Stack(children: [
-                    for (final it in z.items)
-                      if (byRoom[it.room] != null)
+                    for (final it in shownItems)
                         Positioned(
-                          left: it.x * unit,
-                          top: it.y * unit,
+                          left: (it.x - minX) * unit,
+                          top: (it.y - minY) * unit,
                           width: it.w * unit,
                           height: it.h * unit,
                           child: Padding(
