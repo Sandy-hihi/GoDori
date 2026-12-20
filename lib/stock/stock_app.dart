@@ -949,6 +949,10 @@ class _StockCountScreenState extends State<StockCountScreen> {
   String _filter = 'all'; // all | todo | low
   String? _category; // null = 전체
   bool _finishing = false;
+  // 436차: 한 품목 숫자를 한동안(90초) 안 만지다 다시 고치면 '기존 N → M'을 카드에 보여 줌
+  //   (다른 장소에서 센 뒤 [+]를 몇 번 눌렀는지·원래 몇 개였는지 잊어버려 다시 세던 문제). 이 화면을 연 동안만 기억
+  static const _burstGap = Duration(seconds: 90);
+  final Map<String, _CountEdit> _edits = {};
 
   @override
   void initState() {
@@ -1008,6 +1012,14 @@ class _StockCountScreenState extends State<StockCountScreen> {
 
   void _save(StockItem it, num? value) {
     HapticFeedback.selectionClick();
+    final now = DateTime.now();
+    final e = _edits[it.id];
+    if (e == null || now.difference(e.at) > _burstGap) {
+      _edits[it.id] = _CountEdit(_count?.counts[it.id], now); // 새로 고치기 시작 — 지금까지 값이 '기존'
+    } else {
+      e.at = now;
+    }
+    if (mounted) setState(() {});
     // 기다리지 않음 — 인터넷이 끊겨도 휴대폰에 먼저 저장되고 화면은 바로 바뀜(연결되면 올라감)
     StockService.setCount(widget.countId, it.id, value).catchError((Object e) {
       if (mounted) {
@@ -1051,6 +1063,19 @@ class _StockCountScreenState extends State<StockCountScreen> {
       }
       current = next;
     }
+  }
+
+  /// 435차: [중간 저장] — 센 숫자는 누를 때마다 이미 저장되므로(조사는 안 끝남) 저장 상태를 알려 주고 나감.
+  ///   홈의 '진행 중인 조사 → 이어서 세기'로 다시 들어와 이어서 셀 수 있음
+  void _saveAndExit() {
+    final m = ScaffoldMessenger.of(context);
+    final pending = _count?.pending ?? false;
+    m.showSnackBar(SnackBar(
+      content: Text(pending
+          ? '휴대폰에 저장했어요. 인터넷이 연결되면 올라가요. 홈의 \'이어서 세기\'로 이어서 세요.'
+          : '저장했어요. 홈의 \'이어서 세기\'로 이어서 셀 수 있어요. (재고에는 아직 반영 안 됨)'),
+    ));
+    Navigator.of(context).maybePop();
   }
 
   Future<void> _finish() async {
@@ -1174,7 +1199,18 @@ class _StockCountScreenState extends State<StockCountScreen> {
               ),
             ]),
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 10),
+          if (_editable)
+            OutlinedButton(
+              onPressed: _finishing ? null : _saveAndExit,
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 50),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              child: const Text('중간 저장', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+            ),
+          if (_editable) const SizedBox(width: 8),
           if (_editable)
             ElevatedButton(
               onPressed: _finishing ? null : _finish,
@@ -1349,6 +1385,7 @@ class _StockCountScreenState extends State<StockCountScreen> {
                   const SizedBox(height: 2),
                   Text(sub, style: TextStyle(fontSize: 13, color: low ? _red : Colors.black54)),
                 ],
+                if (_editChip(it, v) case final chip?) chip,
               ]),
             ),
             _roundButton(Icons.remove, !_editable || v == null || v <= 0 ? null : () => _save(it, v - 1 < 0 ? 0 : v - 1)),
@@ -1368,6 +1405,22 @@ class _StockCountScreenState extends State<StockCountScreen> {
     );
   }
 
+  /// 436차: '기존 24 → 31 (+7)' — 이전에 센 값이 있었고 지금 다르게 고쳤을 때만
+  Widget? _editChip(StockItem it, num? now) {
+    final e = _edits[it.id];
+    if (e == null || e.from == null || now == null || now == e.from) return null;
+    final d = now - e.from!;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(color: const Color(0xFFFFF1DC), borderRadius: BorderRadius.circular(8)),
+        child: Text('기존 ${stockNum(e.from!)} → ${stockNum(now)} (${d > 0 ? '+' : '−'}${stockNum(d.abs())})',
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: _orange)),
+      ),
+    );
+  }
+
   Widget _roundButton(IconData icon, VoidCallback? onTap) => SizedBox(
         width: 46,
         height: 46,
@@ -1376,6 +1429,13 @@ class _StockCountScreenState extends State<StockCountScreen> {
           icon: Icon(icon),
         ),
       );
+}
+
+/// 436차: 한 품목을 고치기 시작할 때의 값(from)과 마지막으로 만진 시각
+class _CountEdit {
+  final num? from;
+  DateTime at;
+  _CountEdit(this.from, this.at);
 }
 
 class _KeypadResult {
