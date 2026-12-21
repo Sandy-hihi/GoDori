@@ -13,6 +13,9 @@
 //     POST /api/stay/cancel   { room }                              입실 취소(요금 없이 지움)
 //     POST /api/stay/quote    { room }                              지금 퇴실하면 얼마인지 + 포스 줄
 //     POST /api/stay/checkout { room, atMs, v, send }               계산 창에서 본 그 시각(atMs)·그 입실 기록(v)으로 퇴실 — send면 포스로
+//     439차 부분 퇴실: quote·checkout에 leave: [{ groupId, people }]를 주면 그 사람들만 계산·퇴실(나머지는 그대로 남음)
+//       — 묶음은 지우지 않고 인원만 줄임(첫 묶음/늦게 온 묶음 구분이 바뀌지 않게, 인원 0 묶음은 화면에서 숨김)
+//       — stay.left에 먼저 나간 기록(최근 20개)을 남기고, 마지막 퇴실 때 stayLast.left로 옮김
 //     POST /api/stay/preview  { pricing, groups: [{ elapsedMin, people, daysAgo?, at? }] }  관리자 웹 설정 미리보기(저장 전 설정으로)
 //   비용: 입실·추가·고치기·퇴실마다 roomStatus 쓰기 1(+읽기 1), 퇴실·계산 때 설정 읽기 1, 포스로 보내면 주문 문서 쓰기 1. 포스 상품 목록은 toss-routes 1분 기억
 
@@ -165,15 +168,112 @@ function createStayRoutes({ data, toss = null, now = () => Date.now(), httpError
   function groupsOf(stay) {
     return (stay && Array.isArray(stay.groups) ? stay.groups : []).map((g) => ({ id: String(g.id), atMs: Number(g.at), people: g.people || {} }));
   }
+  const keepLeft = (stay) => (stay && Array.isArray(stay.left) && stay.left.length ? { left: stay.left } : {});
+  const hasPeople = (groups) => groups.some((g) => peopleCount(g.people));
 
-  async function quote(storeId, room, atMs) {
+  /// 439차: 부분 퇴실할 사람 — body.leave [{ groupId, people }] → { 묶음 ID: { 손님 구분: 인원 } }. 없으면 null
+  function leaveOf(body, stay, pricing) {
+    if (body.leave == null) return null;
+    if (!Array.isArray(body.leave)) throw bad('먼저 나갈 손님이 올바르지 않아요.');
+    const groups = groupsOf(stay);
+    const out = {};
+    let n = 0;
+    for (const x of body.leave.slice(0, MAX_GROUPS)) {
+      const gid = String((x && x.groupId) || '');
+      const g = groups.find((y) => y.id === gid);
+      if (!g) throw httpError(409, 'CHANGED', '그사이 입실 기록이 바뀌었어요. 다시 열어 주세요.');
+      const p = cleanPeople(x.people, pricing);
+      for (const [k, v] of Object.entries(out[gid] || {})) p[k] = (p[k] || 0) + v; // 같은 묶음이 두 번 오면 합침
+      n -= peopleCount(out[gid] || {});
+      for (const [k, v] of Object.entries(p)) {
+        if (v > (Number(g.people[k]) || 0)) throw httpError(409, 'CHANGED', '먼저 나갈 인원이 입실 인원보다 많아요. 다시 열어 주세요.');
+      }
+      if (peopleCount(p)) {
+        out[gid] = p;
+        n += peopleCount(p);
+      }
+    }
+    if (!n) throw bad('먼저 나갈 손님을 한 명 이상 골라 주세요.');
+    const all = groups.reduce((s, g) => s + peopleCount(g.people), 0);
+    if (n >= all) throw httpError(409, 'ALL_LEAVE', '모두 나가면 [퇴실 · 요금 계산]으로 퇴실해 주세요.');
+    return out;
+  }
+  /// 439차: 입실 때 포스에 넣은 것 중 먼저 나가는 사람 몫 — 묶음마다 min(나가는 인원, 넣은 인원)
+  function sentPart(sent, leave) {
+    if (!sent || !sent.people) return null;
+    const people = {};
+    for (const [k, v] of Object.entries(leave || {})) {
+      const m = Math.min(v, Number(sent.people[k]) || 0);
+      if (m > 0) people[k] = m;
+    }
+    return { people, plans: sent.plans || {} };
+  }
+
+  async function quote(storeId, room, atMs, body = {}) {
     const pricing = await pricingOf(storeId);
     const stay = await data.getStay(storeId, room);
-    if (!stay || !groupsOf(stay).length) throw httpError(409, 'NO_STAY', '입실 기록이 없는 방이에요.');
-    const q = quoteStay(pricing, groupsOf(stay), atMs);
+    if (!stay || !hasPeople(groupsOf(stay))) throw httpError(409, 'NO_STAY', '입실 기록이 없는 방이에요.');
+    const leave = leaveOf(body, stay, pricing);
+    // 439차: 부분 퇴실이면 나가는 사람만 (묶음 순서는 그대로 — 첫 묶음/늦게 온 묶음 포스 상품이 바뀌지 않게)
+    const groups = groupsOf(stay).map((g) => (leave ? { ...g, people: leave[g.id] || {} } : g));
+    const q = quoteStay(pricing, groups, atMs);
     if (!q.ok) throw httpError(409, 'PRICING', q.error);
-    const pos = await posFor(storeId, pricing, q, await sentOf(storeId, stay, pricing));
-    return { pricing, stay, q, pos };
+    const sent = await sentOf(storeId, stay, pricing);
+    if (leave) {
+      const byGroup = {};
+      const already = [];
+      (stay.groups || []).forEach((g, i) => {
+        const part = sentPart(g && g.sent, leave[String(g.id)]);
+        if (!part || !peopleCount(part.people)) return;
+        byGroup[String(g.id)] = part;
+        already.push(...checkinPosLines(pricing, part.people, Number(g.at), i === 0).lines.map((l) => l.label));
+      });
+      // 아직 포스에 안 들어간 입실 주문이 있으면 그대로 막음(pending) — 나가는 사람 몫만 보여 줌
+      for (const g of groupsOf(stay)) if (!byGroup[g.id] && sent.sentByGroup[g.id]) byGroup[g.id] = { people: {}, plans: sent.sentByGroup[g.id].plans };
+      sent.sentByGroup = byGroup;
+      sent.already = already;
+    }
+    const pos = await posFor(storeId, pricing, q, sent);
+    return { pricing, stay, q, pos, leave };
+  }
+
+  /// 439차: 부분 퇴실 — 나가는 사람 요금만 포스로(또는 직접 입력), 입실 기록은 인원만 줄여 남김
+  async function partialCheckout({ storeId, room, atMs, t, stay, q, pos, leave, send, text }) {
+    const n = Object.values(leave).reduce((s, p) => s + peopleCount(p), 0);
+    const groups = (stay.groups || []).map((g) => {
+      const out = leave[String(g.id)];
+      if (!out) return g;
+      const people = { ...(g.people || {}) };
+      for (const [k, v] of Object.entries(out)) {
+        const left = (Number(people[k]) || 0) - v;
+        if (left > 0) people[k] = left;
+        else delete people[k];
+      }
+      let sent = g.sent || null;
+      if (sent && sent.people) {
+        const part = sentPart(sent, out);
+        sent = { ...sent, people: { ...sent.people } };
+        for (const [k, v] of Object.entries(part.people)) {
+          const left = (Number(sent.people[k]) || 0) - v;
+          if (left > 0) sent.people[k] = left;
+          else delete sent.people[k];
+        }
+      }
+      return { ...g, people, ...(sent ? { sent } : {}) };
+    });
+    const rec = { at: atMs, people: n, total: q.total, sent: send, ...(pos.nothing ? { nothing: true } : {}), lines: text.slice(0, 10) };
+    const next = { ...stay, v: (Number(stay.v) || 0) + 1, groups, left: [...(Array.isArray(stay.left) ? stay.left : []), rec].slice(-20) };
+    const order = send ? {
+      kind: 'stay', origin: 'stay', room: `#${room}`, time: seoulTime(atMs), price: String(q.total - (pos.alreadyAmount || 0)),
+      items: [`먼저 퇴실 (${n}명)`, ...text].slice(0, 40), notes: '이용 요금 — 일부 손님 먼저 퇴실', status: 'completed', flow: 'serve',
+      lines: [], posLines: pos.raw.map((l) => ({ itemId: String(l.itemId), qty: l.qty, label: l.label, ...(l.choiceId != null ? { optionId: String(l.optionId), choiceId: String(l.choiceId) } : {}) })),
+      tossPos: { state: 'queued', mode: 'plugin', queuedAt: new Date(t).toISOString() },
+    } : null;
+    const r = await data.leaveStay(storeId, room, Number(stay.v) || 0, { stay: next, order });
+    if (r.conflict) throw httpError(409, 'CHANGED', '그사이 입실 기록이 바뀌었어요. 다시 계산해 주세요.');
+    if (send && toss && toss.markQueued) toss.markQueued(storeId);
+    console.log(`[입실] ${storeId} ${room}번 부분 퇴실 ${n}명 ${q.total}원 ${send ? `→ 포스(주문 ${r.orderId})` : '(직접 입력)'} · ${text.join(' | ')}`);
+    return { ok: true, partial: true, people: n, total: q.total, sent: send, orderId: r.orderId || null, text, pos: { mode: pos.mode, lines: pos.lines } };
   }
 
   async function route(req, path, ctx) {
@@ -199,7 +299,7 @@ function createStayRoutes({ data, toss = null, now = () => Date.now(), httpError
         const ci = checkinOrder(pricing, link, room, people, at, !groups.length);
         if (ci.order) g.sent = addSent(null, people, ci.plans);
         // 검사 1: 새 입실은 v를 지금 시각(ms)부터 — 퇴실 뒤 새 손님의 v가 옛 계산 창의 v와 겹치지 않게
-        const next = { v: groups.length ? (Number(stay.v) || 0) + 1 : Math.max(now(), (Number(stay && stay.v) || 0) + 1), startedAt: groups.length ? Number(stay.startedAt) || at : at, groups: [...groups, g] };
+        const next = { v: groups.length ? (Number(stay.v) || 0) + 1 : Math.max(now(), (Number(stay && stay.v) || 0) + 1), startedAt: groups.length ? Number(stay.startedAt) || at : at, groups: [...groups, g], ...(groups.length ? keepLeft(stay) : {}) };
         return {
           stay: next, order: ci.order, orderGroupId: g.id,
           result: { ok: true, added: !!groups.length, groupId: g.id, stay: next, posSent: ci.order ? ci.labels : [], posWarn: ci.warn },
@@ -262,8 +362,9 @@ function createStayRoutes({ data, toss = null, now = () => Date.now(), httpError
           : groups.filter((_, j) => j !== i);
         if (!peopleCount(people) && old.sent && old.sent.people) posFix = fixText(pricing, old.sent.people, Number(old.at), i === 0);
         const extra = { posSent: ci.order ? ci.labels : [], posWarn: ci.warn, posFix };
-        if (!list.length) return { stay: null, result: { ok: true, stay: null, ...extra } };
-        const next = { v: (Number(stay.v) || 0) + 1, startedAt: Math.min(...list.map((g) => Number(g.at))), groups: list };
+        // 439차: 부분 퇴실로 인원 0인 묶음만 남으면 입실 기록도 끝 (그 묶음은 이미 요금을 냈음)
+        if (!hasPeople(list)) return { stay: null, result: { ok: true, stay: null, ...extra } };
+        const next = { v: (Number(stay.v) || 0) + 1, startedAt: Math.min(...list.map((g) => Number(g.at))), groups: list, ...keepLeft(stay) };
         return { stay: next, order: ci.order, orderGroupId: groupId, result: { ok: true, stay: next, ...extra } };
       });
       if (r.posSent.length && toss && toss.markQueued) toss.markQueued(storeId);
@@ -295,9 +396,11 @@ function createStayRoutes({ data, toss = null, now = () => Date.now(), httpError
     if (path === '/api/stay/quote') {
       const room = roomOf(body);
       const atMs = now();
-      const { stay, q, pos } = await quote(storeId, room, atMs);
+      const { stay, q, pos, leave } = await quote(storeId, room, atMs, body);
       const { raw, ...posView } = pos;
-      return { ok: true, atMs, v: Number(stay.v) || 0, quote: q, pos: posView, text: quoteText(q) };
+      // 439차: 사람이 없는 묶음(부분 퇴실로 다 나감·이번에 안 나가는 묶음)은 계산 내역에서 뺌
+      const view = { ...q, groups: q.groups.filter((g) => g.items.length) };
+      return { ok: true, atMs, v: Number(stay.v) || 0, quote: view, pos: posView, text: quoteText(q), partial: !!leave };
     }
 
     if (path === '/api/stay/checkout') {
@@ -307,7 +410,7 @@ function createStayRoutes({ data, toss = null, now = () => Date.now(), httpError
       if (!Number.isFinite(atMs) || atMs > t + 60000 || t - atMs > QUOTE_FRESH_MS) {
         throw httpError(409, 'STALE_QUOTE', '계산한 지 오래됐어요. 다시 계산해 주세요.');
       }
-      const { stay, q, pos } = await quote(storeId, room, atMs);
+      const { stay, q, pos, leave } = await quote(storeId, room, atMs, body);
       if ((Number(stay.v) || 0) !== Math.trunc(Number(body.v))) {
         throw httpError(409, 'CHANGED', '그사이 인원이 바뀌었어요. 다시 계산해 주세요.');
       }
@@ -318,8 +421,10 @@ function createStayRoutes({ data, toss = null, now = () => Date.now(), httpError
       const send = body.send === true;
       if (send && !pos.canSend) throw httpError(409, 'CANNOT_SEND', pos.reason || '이 매장은 포스로 보낼 수 없어요. 포스에 직접 입력해 주세요.');
       const text = quoteText(q);
+      if (leave) return partialCheckout({ storeId, room, atMs, t, stay, q, pos, leave, send, text });
       const people = groupsOf(stay).reduce((s, g) => s + peopleCount(g.people), 0);
       const last = {
+        ...keepLeft(stay), // 439차: 먼저 나간 기록
         at: atMs, startedAt: Number(stay.startedAt) || null, people, total: q.total, sent: send,
         lines: text.slice(0, 40), posLines: pos.lines.slice(0, 40), // 손님 패드도 읽는 문서라 직원 uid는 안 남김
       };
@@ -419,6 +524,25 @@ function createFirestoreStayData(db, { FieldValue }) {
       for (const d of docs) if (d.exists) out[d.id] = String((d.get('tossPos') || {}).state || '');
       return out;
     },
+    // 439차: 부분 퇴실 — 계산한 그 입실 기록(v)일 때만 stay를 줄인 것으로 바꾸고, 포스로 보내면 주문 문서도 같이
+    async leaveStay(storeId, room, v, { stay: next, order }) {
+      return db.runTransaction(async (tx) => {
+        const ref = roomRef(storeId, room);
+        const d = await tx.get(ref);
+        const stay = d.exists ? d.get('stay') : null;
+        if (!stay || (Number(stay.v) || 0) !== v) return { conflict: true };
+        let orderId = null;
+        if (order) {
+          const oref = store(storeId).collection('orders').doc();
+          orderId = oref.id;
+          tx.set(oref, { ...order, timestamp: FieldValue.serverTimestamp() });
+          const rec = next.left[next.left.length - 1];
+          if (rec) rec.orderId = orderId;
+        }
+        tx.set(ref, { stay: next, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        return { ok: true, orderId };
+      });
+    },
     // 퇴실 — 계산한 그 입실 기록(v)일 때만: stay 지우고 stayLast, 포스로 보내면 주문 문서도 같이(한 번에)
     async finishStay(storeId, room, v, { last, order }) {
       return db.runTransaction(async (tx) => {
@@ -477,6 +601,18 @@ function createMemoryStayData({ pricing = {}, rooms = {} } = {}) {
       const out = {};
       for (const o of orders) if (ids.includes(o.id)) out[o.id] = String((o.tossPos || {}).state || '');
       return out;
+    },
+    async leaveStay(s, r, v, { stay: next, order }) {
+      const cur = (rooms[s] || {})[r] || {};
+      if (!cur.stay || (Number(cur.stay.v) || 0) !== v) return { conflict: true };
+      let orderId = null;
+      if (order) {
+        orderId = `o${orders.length + 1}`;
+        orders.push({ id: orderId, ...order });
+        next.left[next.left.length - 1].orderId = orderId;
+      }
+      rooms[s][r] = { ...cur, stay: next };
+      return { ok: true, orderId };
     },
     async finishStay(s, r, v, { last, order }) {
       const cur = (rooms[s] || {})[r] || {};

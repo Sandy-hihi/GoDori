@@ -28,11 +28,22 @@ class StayGroup {
   int get count => people.values.fold(0, (s, n) => s + n);
 }
 
+/// 439차: 먼저 나간 손님 기록 (stay.left)
+class StayLeft {
+  final DateTime at;
+  final int people;
+  final int total;
+  final bool sent;
+  final bool nothing; // 입실 때 포스에 다 넣어서 더 넣을 게 없었음
+  const StayLeft(this.at, this.people, this.total, this.sent, [this.nothing = false]);
+}
+
 class RoomStay {
   final int v;
   final DateTime startedAt;
-  final List<StayGroup> groups;
-  const RoomStay(this.v, this.startedAt, this.groups);
+  final List<StayGroup> groups; // 439차: 부분 퇴실로 0명이 된 묶음은 뺌
+  final List<StayLeft> left;
+  const RoomStay(this.v, this.startedAt, this.groups, [this.left = const []]);
   int get people => groups.fold(0, (s, g) => s + g.count);
 
   static RoomStay? fromStatus(Map<String, dynamic>? s) {
@@ -53,9 +64,17 @@ class RoomStay {
               },
             ),
     ];
+    groups.removeWhere((g) => g.count == 0); // 439차: 부분 퇴실로 다 나간 묶음
     if (groups.isEmpty) return null;
     final started = st['startedAt'] is num ? DateTime.fromMillisecondsSinceEpoch((st['startedAt'] as num).toInt()) : groups.first.at;
-    return RoomStay(st['v'] is num ? (st['v'] as num).toInt() : 0, started, groups);
+    final left = <StayLeft>[
+      if (st['left'] is List)
+        for (final x in st['left'] as List)
+          if (x is Map && x['at'] is num)
+            StayLeft(DateTime.fromMillisecondsSinceEpoch((x['at'] as num).toInt()), x['people'] is num ? (x['people'] as num).toInt() : 0,
+                x['total'] is num ? (x['total'] as num).toInt() : 0, x['sent'] == true, x['nothing'] == true),
+    ];
+    return RoomStay(st['v'] is num ? (st['v'] as num).toInt() : 0, started, groups, left);
   }
 }
 
@@ -236,11 +255,13 @@ class StayService {
   /// 428차: 포스 결제로 정리된 입실 기록 되살리기
   static Future<void> restore(int room) => _call('/api/stay/restore', {'room': room});
 
-  static Future<StayQuote> quote(int room) async => StayQuote.fromJson(await _call('/api/stay/quote', {'room': room}));
+  /// [leave] 439차 부분 퇴실 — [{groupId, people: {손님 구분: 인원}}] 그 사람들만 계산
+  static Future<StayQuote> quote(int room, {List<Map<String, dynamic>>? leave}) async =>
+      StayQuote.fromJson(await _call('/api/stay/quote', {'room': room, if (leave != null) 'leave': leave}));
 
-  /// 계산 창에서 본 그 시각(atMs)·그 입실 기록(v)으로 퇴실. send면 포스로
-  static Future<Map<String, dynamic>> checkout(StayQuote q, int room, {required bool send}) =>
-      _call('/api/stay/checkout', {'room': room, 'atMs': q.atMs, 'v': q.v, 'total': q.total, 'send': send}); // total: 계산 창 금액과 다르면 서버가 거절
+  /// 계산 창에서 본 그 시각(atMs)·그 입실 기록(v)으로 퇴실. send면 포스로. [leave]면 그 사람들만 먼저 퇴실
+  static Future<Map<String, dynamic>> checkout(StayQuote q, int room, {required bool send, List<Map<String, dynamic>>? leave}) =>
+      _call('/api/stay/checkout', {'room': room, 'atMs': q.atMs, 'v': q.v, 'total': q.total, 'send': send, if (leave != null) 'leave': leave}); // total: 계산 창 금액과 다르면 서버가 거절
 
   /// 관리자 웹 설정 미리보기 — 저장 전 설정으로
   static Future<StayQuote> preview(Map<String, dynamic> pricing, List<Map<String, dynamic>> groups) async =>

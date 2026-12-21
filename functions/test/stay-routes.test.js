@@ -309,3 +309,93 @@ test('428차: 포스 결제로 정리된 입실 기록 되살리기', async () =
   data.rooms.platform6[6] = { stayLast: { at: now() - 13 * 3600000, closedBy: 'pos', stay } };
   assert.equal((await call('/api/stay/restore', { room: 6 })).status, 409); // 12시간 지남
 });
+
+test('439차: 부분 퇴실 — 나가는 사람만 계산·포스로, 남은 사람은 그대로, 마지막 퇴실에 기록', async () => {
+  const pricing = {
+    ...PRICING, sendOnCheckin: true,
+    guests: [
+      { id: 'g', name: '일반', plan: 'normal', pos: { first: '50', extra: '51' } },
+      { id: 'a', name: '올데이', plan: 'allday' },
+    ],
+  };
+  const { call, data, tick } = setup({ pricing });
+  await call('/api/stay/checkin', { room: 3, people: { g: 3, a: 1 } }); // 14:00
+  data.orders[0].tossPos.state = 'sent';
+  tick(30);
+  await call('/api/stay/checkin', { room: 3, people: { g: 1 } }); // 14:30 늦게 온 1명
+  data.orders[1].tossPos.state = 'sent';
+  const st = data.rooms.platform6[3].stay;
+  const [g1, g2] = st.groups;
+  tick(60); // 15:30
+  // 잘못된 요청
+  assert.equal((await call('/api/stay/quote', { room: 3, leave: [] })).status, 400);
+  assert.equal((await call('/api/stay/quote', { room: 3, leave: [{ groupId: g1.id, people: { g: 4 } }] })).error, 'CHANGED');
+  assert.equal((await call('/api/stay/quote', { room: 3, leave: [{ groupId: 'zz', people: { g: 1 } }] })).error, 'CHANGED');
+  assert.equal((await call('/api/stay/quote', { room: 3, leave: [{ groupId: g1.id, people: { g: 3, a: 1 } }, { groupId: g2.id, people: { g: 1 } }] })).error, 'ALL_LEAVE');
+  // 처음 묶음에서 일반 1명 + 올데이 1명 먼저 퇴실 (90분)
+  const leave = [{ groupId: g1.id, people: { g: 1, a: 1 } }];
+  const q = (await call('/api/stay/quote', { room: 3, leave })).body;
+  assert.equal(q.partial, true);
+  assert.equal(q.quote.groups.length, 1); // 사람 없는 묶음은 안 보임
+  assert.equal(q.quote.total, 3600 + 8000); // 1시간 30분 3,600 + 올데이 8,000
+  assert.deepEqual(q.pos.lines.map((l) => l.label), ['일반 1시간 30분 × 1']); // 인원·정액은 입실 때 넣음
+  assert.equal(q.pos.alreadyAmount, 8000);
+  assert.deepEqual(q.pos.already, ['일반 × 1', 'ALL DAY PASS × 1']);
+  assert.equal(q.pos.canSend, true);
+  const out = await call('/api/stay/checkout', { room: 3, atMs: q.atMs, v: q.v, total: q.quote.total, send: true, leave });
+  assert.equal(out.status, 200);
+  assert.equal(out.body.partial, true);
+  const o = data.orders[data.orders.length - 1];
+  assert.equal(o.kind, 'stay');
+  assert.equal(o.price, '3600');
+  assert.equal(o.items[0], '먼저 퇴실 (2명)');
+  // 남은 사람: 처음 묶음 일반 2, 늦게 온 1 — 포스에 넣은 인원도 줄어듦
+  const s2 = data.rooms.platform6[3].stay;
+  assert.ok(s2);
+  assert.deepEqual(s2.groups[0].people, { g: 2 });
+  assert.deepEqual(s2.groups[0].sent.people, { g: 2 });
+  assert.equal(s2.left.length, 1);
+  assert.equal(s2.left[0].orderId, o.id);
+  // 옛 계산 창(v)으로 다시 부분 퇴실 못 함
+  assert.equal((await call('/api/stay/checkout', { room: 3, atMs: q.atMs, v: q.v, total: q.quote.total, send: true, leave })).error, 'CHANGED');
+  // 인원 추가해도 먼저 나간 기록 유지
+  await call('/api/stay/checkin', { room: 3, people: { g: 1 } });
+  data.orders[data.orders.length - 1].tossPos.state = 'sent';
+  assert.equal(data.rooms.platform6[3].stay.left.length, 1);
+  // 나머지 퇴실: 남은 사람만 계산, stayLast에 먼저 나간 기록
+  tick(10);
+  const q2 = (await call('/api/stay/quote', { room: 3 })).body;
+  assert.equal(q2.quote.groups[0].items[0].qty, 2);
+  assert.ok(q2.quote.groups.every((g) => g.items.length)); // 빈 묶음 제목 없음
+  const end = await call('/api/stay/checkout', { room: 3, atMs: q2.atMs, v: q2.v, total: q2.quote.total, send: false }); // 시험용 포스 목록엔 40·10분 옵션이 없어 직접 입력으로
+  assert.equal(end.status, 200);
+  assert.equal(data.rooms.platform6[3].stay, null);
+  assert.equal(data.rooms.platform6[3].stayLast.left.length, 1);
+});
+
+test('439차: 부분 퇴실 — 처음 묶음이 다 나가도 늦게 온 사람은 그대로 / 남은 사람을 고치기로 0명 만들면 입실 끝', async () => {
+  const { call, data, tick } = setup({ mode: 'manual' });
+  await call('/api/stay/checkin', { room: 5, people: { g: 1 } });
+  tick(20);
+  await call('/api/stay/checkin', { room: 5, people: { g: 2 } });
+  const [g1, g2] = data.rooms.platform6[5].stay.groups;
+  tick(60);
+  const leave = [{ groupId: g1.id, people: { g: 1 } }];
+  const q = (await call('/api/stay/quote', { room: 5, leave })).body;
+  assert.equal(q.pos.canSend, false); // 연동 안 한 매장은 직접 입력
+  assert.equal((await call('/api/stay/checkout', { room: 5, atMs: q.atMs, v: q.v, total: q.quote.total, send: true, leave })).error, 'CANNOT_SEND');
+  const out = await call('/api/stay/checkout', { room: 5, atMs: q.atMs, v: q.v, total: q.quote.total, send: false, leave });
+  assert.equal(out.status, 200);
+  assert.equal(data.orders.length, 0);
+  const s = data.rooms.platform6[5].stay;
+  assert.equal(s.groups.length, 2); // 묶음 순서 유지(첫 묶음은 0명)
+  assert.deepEqual(s.groups[0].people, {});
+  // 늦게 온 묶음은 퇴실 때 '추가' 묶음 그대로
+  const q2 = (await call('/api/stay/quote', { room: 5 })).body;
+  assert.equal(q2.quote.total, 2 * 2400);
+  assert.equal(q2.quote.groups.length, 1); // 다 나간 첫 묶음은 안 보임
+  // 남은 2명을 고치기로 0명 → 입실 기록 끝
+  const e = await call('/api/stay/group', { room: 5, groupId: g2.id, people: {} });
+  assert.equal(e.status, 200);
+  assert.equal(data.rooms.platform6[5].stay, null);
+});
