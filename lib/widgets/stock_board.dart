@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:boardpad/services/hangul_search.dart';
 import 'package:boardpad/services/stock_live_service.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
@@ -42,7 +43,7 @@ class _StockBoardState extends State<StockBoard> {
   late final Stream<List<StockItem>> _items = StockService.watchItems(activeOnly: !widget.admin);
   final _search = TextEditingController();
   String _category = '';
-  String _sort = 'order'; // order · low · high · short(부족만)
+  String _sort = 'order'; // order · recent(최근 사용 순) · low · high · short(부족만)
   String? _selected;
 
   @override
@@ -55,20 +56,30 @@ class _StockBoardState extends State<StockBoard> {
     final q = _search.text.trim().toLowerCase();
     var list = all.where((e) {
       if (_category.isNotEmpty && e.categoryLabel != _category) return false;
-      if (q.isNotEmpty && !e.name.toLowerCase().contains(q) && !e.category.toLowerCase().contains(q)) return false;
+      if (q.isNotEmpty && !hangulMatch(e.name, q) && !hangulMatch(e.category, q)) return false;
       if (_sort == 'short' && !e.low) return false;
       return true;
     }).toList();
     num key(StockItem e) => e.qty ?? -1;
     if (_sort == 'low') list.sort((a, b) => key(a).compareTo(key(b)));
     if (_sort == 'high') list.sort((a, b) => key(b).compareTo(key(a)));
+    // 최근 사용 순: 수량이 마지막으로 바뀐 시각이 최근인 것부터, 한 번도 안 바뀐 품목은 맨 아래(기본 순서 유지)
+    if (_sort == 'recent') {
+      list.sort((a, b) {
+        final x = a.qtyAt, y = b.qtyAt;
+        if (x == null && y == null) return 0;
+        if (x == null) return 1;
+        if (y == null) return -1;
+        return y.compareTo(x);
+      });
+    }
     return list;
   }
 
   Widget _list(List<StockItem> all, List<StockItem> list, bool wide) {
     final cats = {for (final e in all) e.categoryLabel}.toList()..sort();
     // 258차: 기본 순서·재고 적은 순·많은 순·부족만 칩 4개 → [정렬] 버튼 하나, 누르면 고르는 메뉴 (카테고리 옆 한 줄)
-    const sorts = {'order': '기본 순서', 'low': '재고 적은 순', 'high': '재고 많은 순', 'short': '부족한 것만'};
+    const sorts = {'order': '기본 순서', 'recent': '최근 사용 순', 'low': '재고 적은 순', 'high': '재고 많은 순', 'short': '부족한 것만'};
     final sortButton = PopupMenuButton<String>(
       tooltip: '정렬 방식',
       initialValue: _sort,
@@ -105,7 +116,7 @@ class _StockBoardState extends State<StockBoard> {
         onChanged: (_) => setState(() {}),
         decoration: InputDecoration(
           prefixIcon: const Icon(Icons.search),
-          hintText: '품목 이름 검색',
+          hintText: '품목 이름 검색 (초성도 돼요: ㅁㄱㅇㅇ)',
           isDense: true,
           filled: true,
           fillColor: Colors.white,
@@ -575,7 +586,7 @@ class _StockAdjustDialogState extends State<StockAdjustDialog> {
             child: TextField(
               controller: _value,
               enabled: !_busy,
-              autofocus: !phone, // 257차: 휴대폰은 +/− 버튼을 주로 써서 키보드를 바로 띄우지 않음
+              autofocus: false, // 437차: 창이 열려도 키보드를 바로 띄우지 않음 — 가운데 숫자 칸을 눌러야 올라옴 (257차엔 휴대폰만 그랬음)
               textAlign: TextAlign.center,
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],

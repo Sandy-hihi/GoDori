@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:boardpad/services/hangul_search.dart';
 import 'package:boardpad/services/stock_live_service.dart';
 import 'package:boardpad/services/stock_service.dart';
 import 'package:boardpad/widgets/admin_page.dart';
@@ -399,7 +400,7 @@ class _StockReportDialogState extends State<_StockReportDialog> {
           TextField(
             controller: _search,
             onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: '품목 찾기', isDense: true, border: OutlineInputBorder()),
+            decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: '품목 찾기 (초성도 돼요)', isDense: true, border: OutlineInputBorder()),
           ),
           const SizedBox(height: 6),
           Expanded(
@@ -409,7 +410,7 @@ class _StockReportDialogState extends State<_StockReportDialog> {
                 if (snap.hasError) return const Center(child: Text('품목 목록을 못 읽었어요 — 아래에 직접 써 주세요.'));
                 if (!snap.hasData) return const Center(child: CircularProgressIndicator());
                 final q = _search.text.trim().toLowerCase();
-                final list = snap.data!.where((e) => q.isEmpty || e.name.toLowerCase().contains(q)).toList();
+                final list = snap.data!.where((e) => q.isEmpty || hangulMatch(e.name, q)).toList();
                 return ListView.builder(
                   itemCount: list.length,
                   itemBuilder: (context, i) {

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:boardpad/services/hangul_search.dart';
 import 'package:boardpad/services/store_features.dart';
 import 'package:boardpad/services/stock_live_service.dart';
 import 'package:boardpad/services/stock_service.dart';
@@ -249,7 +250,7 @@ class _OwnerItemsScreenState extends State<OwnerItemsScreen> {
             final q = _search.text.trim().toLowerCase();
             final list = _all.where((e) {
               if (_lowOnly && !(e.active && e.low)) return false;
-              if (q.isNotEmpty && !e.name.toLowerCase().contains(q) && !e.category.toLowerCase().contains(q)) return false;
+              if (q.isNotEmpty && !hangulMatch(e.name, q) && !hangulMatch(e.category, q)) return false;
               return true;
             }).toList();
             final groups = groupStockItems(list);
@@ -263,7 +264,7 @@ class _OwnerItemsScreenState extends State<OwnerItemsScreen> {
                       onChanged: (_) => setState(() {}),
                       decoration: InputDecoration(
                         prefixIcon: const Icon(Icons.search),
-                        hintText: '품목 이름 검색',
+                        hintText: '품목 이름 검색 (초성도 돼요)',
                         isDense: true,
                         filled: true,
                         fillColor: Colors.white,
