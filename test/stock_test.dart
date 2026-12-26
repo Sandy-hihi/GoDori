@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:boardpad/services/stock_live_service.dart';
 import 'package:boardpad/services/stock_service.dart';
 import 'package:boardpad/stock/stock_app.dart';
 
@@ -7,6 +8,25 @@ void main() {
   const cola = StockItem(id: 'a', name: '콜라', category: '음료', unit: '캔', order: 20, minQty: 24);
   const cup = StockItem(id: 'b', name: '종이컵', category: '소모품', unit: '줄', order: 10, minQty: 5);
   const cider = StockItem(id: 'c', name: '사이다', category: '음료', unit: '캔', order: 30);
+
+  test('442차 로트: 읽기(이상한 값 버림·날짜 순)·유통기한 모름·유통기한 목록 합치기', () {
+    final it = StockItem.fromMap('m', {
+      'name': '우유', 'unit': '팩', 'qty': 9,
+      'lots': [{'exp': '2027-03-31', 'qty': 4}, {'exp': '2026-12-31', 'qty': 2}, {'exp': '2027-01-01', 'qty': 0}, 'x'],
+    });
+    expect(it.lots.map((l) => l.exp).toList(), ['2026-12-31', '2027-03-31']);
+    expect(it.unknownQty, 3);
+    expect(cola.lots, isEmpty);
+    expect(cola.unknownQty, 0);
+    const old = Expiry(id: 'e', name: '소분', expires: '2027-01-15');
+    final m = Expiry.merged([old], [it, cola]);
+    expect(m.map((e) => e.expires).toList(), ['2026-12-31', '2027-01-15', '2027-03-31']);
+    expect(m.first.qty, '2팩');
+    expect(m.first.lotQty, 2);
+    expect(m.first.daysLeft(DateTime.utc(2026, 12, 30, 16)), 0); // 한국 12/31 01시
+    expect(const StockChange('m', 'add', 2, expires: '2027-01-01').toMap()['expires'], '2027-01-01');
+    expect(const StockChange('m', 'add', 2).toMap().containsKey('expires'), false);
+  });
 
   test('정렬·카테고리 묶기: 순서대로, 카테고리는 첫 항목 순서', () {
     final g = groupStockItems([cola, cider, cup]);

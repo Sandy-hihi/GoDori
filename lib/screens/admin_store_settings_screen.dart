@@ -713,14 +713,24 @@ class _AdminStoreSettingsScreenState extends State<AdminStoreSettingsScreen> {
                   children: [
                     Icon(icon ?? s.icon, size: 18, color: active ? _navy : Colors.black45),
                     const SizedBox(width: 10),
+                    // 440차: 이름은 줄바꿈 없이(한 글자씩 세로로 갈라지지 않게), 값은 남은 폭 안에서 오른쪽 정렬·최대 2줄·넘치면 …
+                    Text(label,
+                        softWrap: false,
+                        style: TextStyle(
+                            color: active ? _navy : Colors.black87,
+                            fontWeight: active ? FontWeight.w600 : FontWeight.normal)),
+                    const SizedBox(width: 12),
                     Expanded(
-                      child: Text(label,
-                          style: TextStyle(
-                              color: active ? _navy : Colors.black87,
-                              fontWeight: active ? FontWeight.w600 : FontWeight.normal)),
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: DefaultTextStyle.merge(
+                          textAlign: TextAlign.right,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          child: value,
+                        ),
+                      ),
                     ),
-                    const SizedBox(width: 8),
-                    value,
                   ],
                 ),
                 if (note != null)

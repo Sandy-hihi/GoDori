@@ -290,6 +290,9 @@ function stayPosLines(pricing, quote, catalogById = null, sentByGroup = {}) {
   }
   for (const x of merged.values()) {
     const plan = pricing.plans.find((p) => p.id === x.planId);
+    // 440차: 1인 요금이 0원인 시간 요금 줄(예: '직원' 0원 시간 요금제)은 포스에 넣지 않음 — 넣어도 0원이고, 분 옵션 연결이 없어 퇴실을 막던 문제.
+    //   0원 정액은 포스 상품을 연결해 둔 경우만 넣음(직원 표시용으로 일부러 연결한 매장), 연결이 없으면 그냥 건너뜀
+    if (!x.unitAmount && (plan.kind !== 'flat' || !plan.pos.itemId)) continue;
     if (plan.kind === 'flat') {
       if (!plan.pos.itemId) problems.push(`'${plan.name}' 요금제에 포스 상품이 연결되지 않았어요.`);
       else lines.push({ itemId: plan.pos.itemId, qty: x.qty, label: `${plan.name} × ${x.qty}` });

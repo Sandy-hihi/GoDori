@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
 
 import 'package:boardpad/services/admin_session.dart';
+import 'package:boardpad/services/stock_service.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/services/usage_meter.dart';
 import 'package:boardpad/utils/csv_export.dart';
@@ -67,8 +68,9 @@ class StockChange {
   final String itemId;
   final String mode; // 'set' 지금 수량으로 | 'add' 더하기(빼기는 음수)
   final num value;
-  const StockChange(this.itemId, this.mode, this.value);
-  Map<String, dynamic> toMap() => {'itemId': itemId, 'mode': mode, 'value': value};
+  final String expires; // 442차: 입고(더하기)할 때 유통기한 'YYYY-MM-DD' — 없으면 ''
+  const StockChange(this.itemId, this.mode, this.value, {this.expires = ''});
+  Map<String, dynamic> toMap() => {'itemId': itemId, 'mode': mode, 'value': value, if (expires.isNotEmpty) 'expires': expires};
 }
 
 class StockLogChange {
@@ -154,6 +156,14 @@ class StockReport {
       );
 }
 
+int? expiryDaysLeft(String expires, DateTime now) {
+  final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(expires);
+  if (m == null) return null;
+  final e = DateTime.utc(int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!));
+  final k = now.toUtc().add(const Duration(hours: 9));
+  return e.difference(DateTime.utc(k.year, k.month, k.day)).inDays;
+}
+
 class Expiry {
   final String id;
   final String name;
@@ -167,6 +177,8 @@ class Expiry {
   final String doneBy;
   final String itemId; // 320차: 연결한 재고 품목(stock_items 문서 ID) — 없으면 ''
   final String itemName; // 320차: 연결할 때의 품목 이름(재고 목록을 안 읽고 보여 주려고 같이 저장) — 예전 업무 소분 기록은 ''일 수 있음
+  final num? lotQty; // 442차: 로트면 그 수량
+  final String lotUnit;
   const Expiry({
     required this.id,
     required this.name,
@@ -180,6 +192,8 @@ class Expiry {
     this.doneBy = '',
     this.itemId = '',
     this.itemName = '',
+    this.lotQty,
+    this.lotUnit = '',
   });
 
   factory Expiry.fromMap(String id, Map<String, dynamic> d) => Expiry(
@@ -197,16 +211,31 @@ class Expiry {
         itemName: '${d['itemName'] ?? ''}',
       );
 
+  /// 442차: 재고 품목의 로트를 유통기한 목록 한 줄로 (source 'lot' — 문서가 아니라 품목 수량의 일부라 [다 씀] 없이 저절로 줄어듦)
+  static List<Expiry> fromLots(Iterable<StockItem> items) => [
+        for (final it in items)
+          for (final l in it.lots)
+            Expiry(
+              id: 'lot:${it.id}:${l.exp}',
+              name: it.name,
+              qty: '${stockNum(l.qty)}${it.unit}',
+              expires: l.exp,
+              source: 'lot',
+              itemId: it.id,
+              itemName: it.name,
+              lotQty: l.qty,
+              lotUnit: it.unit,
+            ),
+      ];
+
+  /// 예전 유통기한 기록 + 로트를 날짜 빠른 순으로
+  static List<Expiry> merged(Iterable<Expiry> list, Iterable<StockItem> items) =>
+      [...list, ...fromLots(items)]..sort((a, b) => a.expires.compareTo(b.expires));
+
   static const statusNames = {'active': '보관 중', 'used': '다 씀', 'discarded': '버림'};
 
   /// 한국 날짜 기준 남은 날 (오늘 0, 지났으면 음수). 날짜가 이상하면 null
-  int? daysLeft(DateTime now) {
-    final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(expires);
-    if (m == null) return null;
-    final e = DateTime.utc(int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!));
-    final k = now.toUtc().add(const Duration(hours: 9));
-    return e.difference(DateTime.utc(k.year, k.month, k.day)).inDays;
-  }
+  int? daysLeft(DateTime now) => expiryDaysLeft(expires, now);
 
   /// 'D-3' · '오늘까지' · '1일 지남'
   static String dayLabel(int? d) => d == null
@@ -264,6 +293,24 @@ class StockLiveService {
     });
     return (j['alerted'] as num?)?.toInt() ?? 0;
   }
+
+  /// 442차: 로트 폐기('waste' — 재고에서 뺌) · 유통기한 모르는 재고에 날짜 붙이기('label' — 수량 그대로). qty = 화면에서 본 개수
+  static Future<void> changeLot(String itemId, {required String action, required String expires, required num qty, String by = '', String source = ''}) =>
+      _post('/api/stock/lot', {
+        'itemId': itemId,
+        'action': action,
+        'expires': expires,
+        'qty': qty,
+        if (by.trim().isNotEmpty) 'by': by.trim(),
+        if (source.isNotEmpty) 'source': source,
+      });
+
+  /// 442차: 로트가 있는 품목만 구독 (유통기한 화면 — 읽기 = 로트 있는 품목 수). 매장 패드는 이미 구독 중인 재고 목록을 같이 써서 안 부름
+  static Stream<List<StockItem>> watchLotItems() => StoreScope.col('stock_items')
+      .where('lots', isNull: false)
+      .snapshots()
+      .metered()
+      .map((s) => [for (final d in s.docs) StockItem.fromMap(d.id, d.data())].where((e) => e.active).toList());
 
   /// 292차: 패드 주문 자동 차감 되돌리기 (관리자 웹·매장 패드·사장님) — 뺀 만큼 다시 더함, 한 번만
   static Future<void> undoOrder(String logId) async {

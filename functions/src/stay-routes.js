@@ -261,7 +261,7 @@ function createStayRoutes({ data, toss = null, now = () => Date.now(), httpError
       }
       return { ...g, people, ...(sent ? { sent } : {}) };
     });
-    const rec = { at: atMs, people: n, total: q.total, sent: send, ...(pos.nothing ? { nothing: true } : {}), lines: text.slice(0, 10) };
+    const rec = { at: atMs, people: n, total: q.total, sent: send, ...(pos.nothing ? { nothing: pos.already.length ? 'checkin' : 'zero' } : {}), lines: text.slice(0, 10) };
     const next = { ...stay, v: (Number(stay.v) || 0) + 1, groups, left: [...(Array.isArray(stay.left) ? stay.left : []), rec].slice(-20) };
     const order = send ? {
       kind: 'stay', origin: 'stay', room: `#${room}`, time: seoulTime(atMs), price: String(q.total - (pos.alreadyAmount || 0)),

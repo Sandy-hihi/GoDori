@@ -26,7 +26,6 @@ class StockReportsAndExpiries extends StatefulWidget {
 
 class _StockReportsAndExpiriesState extends State<StockReportsAndExpiries> {
   late final Stream<List<StockReport>> _reports = StockLiveService.watchReports(limit: 50);
-  late final Stream<List<Expiry>> _expiries = StockLiveService.watchActiveExpiries();
 
   // 241차: 공통 카드 모양(admin_page.dart) + 제목 앞 아이콘
   Widget _card(String title, Widget child) => Container(
@@ -84,12 +83,7 @@ class _StockReportsAndExpiriesState extends State<StockReportsAndExpiries> {
 
   Widget _expiryCard() => _card(
         '유통기한 (보관 중)',
-        StreamBuilder<List<Expiry>>(
-          stream: _expiries,
-          builder: (context, snap) => snap.hasError
-              ? Text('읽지 못했어요: ${snap.error}', style: const TextStyle(color: _red))
-              : ExpiryBoard(list: snap.data ?? const [], loading: !snap.hasData, by: '관리자 웹'),
-        ),
+        const ExpiryBoardLive(by: '관리자 웹'),
       );
 
   @override

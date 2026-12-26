@@ -34,8 +34,8 @@ class StayLeft {
   final int people;
   final int total;
   final bool sent;
-  final bool nothing; // 입실 때 포스에 다 넣어서 더 넣을 게 없었음
-  const StayLeft(this.at, this.people, this.total, this.sent, [this.nothing = false]);
+  final String nothing; // 포스에 넣을 게 없었음: 'checkin'(입실 때 다 넣음) · 'zero'(0원이라 넣을 게 없음) · ''
+  const StayLeft(this.at, this.people, this.total, this.sent, [this.nothing = '']);
 }
 
 class RoomStay {
@@ -72,7 +72,7 @@ class RoomStay {
         for (final x in st['left'] as List)
           if (x is Map && x['at'] is num)
             StayLeft(DateTime.fromMillisecondsSinceEpoch((x['at'] as num).toInt()), x['people'] is num ? (x['people'] as num).toInt() : 0,
-                x['total'] is num ? (x['total'] as num).toInt() : 0, x['sent'] == true, x['nothing'] == true),
+                x['total'] is num ? (x['total'] as num).toInt() : 0, x['sent'] == true, x['nothing'] == true ? 'checkin' : x['nothing'] is String ? x['nothing'] as String : ''),
     ];
     return RoomStay(st['v'] is num ? (st['v'] as num).toInt() : 0, started, groups, left);
   }

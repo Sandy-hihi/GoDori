@@ -399,3 +399,47 @@ test('439차: 부분 퇴실 — 처음 묶음이 다 나가도 늦게 온 사람
   assert.equal(e.status, 200);
   assert.equal(data.rooms.platform6[5].stay, null);
 });
+
+test('440차: 1인 0원 요금제(직원)는 포스에 시간 줄을 안 넣음 — 분 옵션이 없어도 퇴실 막지 않음', async () => {
+  const pricing = {
+    ...PRICING, sendOnCheckin: true,
+    plans: [...PRICING.plans, { id: 'staff', name: '직원', kind: 'time', minMinutes: 60, hourPrice: 0, unitPrice: 0, pos: { hours: {} } }],
+    guests: [{ id: 'g', name: '일반', plan: 'normal' }, { id: 's', name: '직원', plan: 'staff' }],
+  };
+  const { call, data, tick } = setup({ pricing });
+  await call('/api/stay/checkin', { room: 8, people: { s: 1 } });
+  data.orders[0].tossPos.state = 'sent';
+  tick(80);
+  const q = (await call('/api/stay/quote', { room: 8 })).body;
+  assert.equal(q.quote.total, 0);
+  assert.deepEqual(q.pos.lines, []);
+  assert.equal(q.pos.reason, '');
+  assert.equal(q.pos.nothing, true);
+  // 일반 손님과 같이 있으면 일반 손님 줄만
+  await call('/api/stay/checkin', { room: 8, people: { g: 1 } });
+  data.orders[data.orders.length - 1].tossPos.state = 'sent';
+  tick(60);
+  const q2 = (await call('/api/stay/quote', { room: 8 })).body;
+  assert.deepEqual(q2.pos.lines.map((l) => l.label), ['일반 1시간 × 1']);
+  const out = await call('/api/stay/checkout', { room: 8, atMs: q2.atMs, v: q2.v, total: q2.quote.total, send: true });
+  assert.equal(out.status, 200);
+});
+
+test('440차: 입실 때 포스에 안 넣는 매장 — 직원(0원)만 퇴실하면 넣을 것 없음, 직접 퇴실 됨', async () => {
+  const pricing = {
+    ...PRICING, countPos: {},
+    plans: [...PRICING.plans, { id: 'staff', name: '직원', kind: 'time', minMinutes: 60, hourPrice: 0, unitPrice: 0, pos: { hours: {} } }],
+    guests: [{ id: 'g', name: '일반', plan: 'normal' }, { id: 's', name: '직원', plan: 'staff' }],
+  };
+  const { call, data, tick } = setup({ pricing });
+  await call('/api/stay/checkin', { room: 9, people: { s: 1, g: 1 } });
+  const gid = data.rooms.platform6[9].stay.groups[0].id;
+  tick(80);
+  const leave = [{ groupId: gid, people: { s: 1 } }];
+  const q = (await call('/api/stay/quote', { room: 9, leave })).body;
+  assert.equal(q.pos.nothing, true);
+  assert.deepEqual(q.pos.already, []);
+  const out = await call('/api/stay/checkout', { room: 9, atMs: q.atMs, v: q.v, total: q.quote.total, send: false, leave });
+  assert.equal(out.status, 200);
+  assert.equal(data.rooms.platform6[9].stay.left[0].nothing, 'zero');
+});

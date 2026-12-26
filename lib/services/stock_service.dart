@@ -7,13 +7,25 @@ import 'package:boardpad/services/store_scope.dart';
 ///
 /// Firestore (매장마다, 보안 규칙은 firestore.rules '재고관리' — 신청한 매장(features.stock)만)
 ///   stores/{매장}/stock_items/{id}  = { name, category, unit, order, minQty?, active, memo, createdAt, updatedAt,
-///                                       qty?, qtyAt?, qtyBy?, lowAlertDay?, alertOn? }
+///                                       qty?, qtyAt?, qtyBy?, lowAlertDay?, alertOn?, lots? [{ exp, qty }] (442차 유통기한별 수량 — 서버만 씀) }
 ///        사장님이 관리자 웹에서 만들고 고침. 재고 앱은 읽기만
 ///        239차: qty(지금 수량)는 서버만 씀(/api/stock/qty — lib/services/stock_live_service.dart), alertOn = 사장님이 켠 '부족 알림'
 ///   stores/{매장}/stock_counts/{id} = { title, status 'open'|'done', counts { 항목ID: 숫자 }, items { 항목ID: {name, category, unit, minQty} },
 ///                                       counter(센 사람 이름), startedBy 'owner'|'staff', startedAt, updatedAt, finishedAt, note, itemCount }
 ///        재고 앱에서 '재고 조사 시작' → 항목마다 숫자를 넣으면 바로 counts.{항목ID}에 저장(인터넷이 끊겨도 휴대폰에 모았다가 올림)
 ///        → '조사 끝내기'면 status 'done' + 그때 항목 이름·단위(items)를 같이 저장(나중에 항목 이름을 바꾸거나 지워도 기록은 그대로)
+/// 442차: 로트 — 유통기한별 수량 (서버 functions/src/stock-lots.js가 씀, 빠른 날짜 순). 합이 qty보다 적으면 나머지는 '유통기한 모름'
+class StockLot {
+  final String exp; // 'YYYY-MM-DD'
+  final num qty;
+  const StockLot(this.exp, this.qty);
+
+  static List<StockLot> listFrom(Object? raw) => [
+        for (final x in (raw is List ? raw : const []))
+          if (x is Map && x['exp'] is String && x['qty'] is num && (x['qty'] as num) > 0) StockLot(x['exp'] as String, x['qty'] as num),
+      ]..sort((a, b) => a.exp.compareTo(b.exp));
+}
+
 class StockItem {
   final String id;
   final String name;
@@ -27,6 +39,7 @@ class StockItem {
   final DateTime? qtyAt;
   final String qtyBy;
   final bool alertOn; // 239차: 적정 재고보다 적어지면 사장님 폰 알림
+  final List<StockLot> lots; // 442차: 유통기한별 수량
 
   const StockItem({
     required this.id,
@@ -41,7 +54,14 @@ class StockItem {
     this.qtyAt,
     this.qtyBy = '',
     this.alertOn = false,
+    this.lots = const [],
   });
+
+  /// 442차: 유통기한을 모르는 수량 (지금 수량 − 로트 합)
+  num get unknownQty {
+    final u = (qty ?? 0) - lots.fold<num>(0, (n, l) => n + l.qty);
+    return u <= 0 ? 0 : (u * 1000).round() / 1000;
+  }
 
   /// 239차: 지금 수량이 적정 재고보다 적은지
   bool get low => qty != null && minQty != null && qty! < minQty!;
@@ -59,6 +79,7 @@ class StockItem {
         qtyAt: d['qtyAt'] is Timestamp ? (d['qtyAt'] as Timestamp).toDate() : null,
         qtyBy: (d['qtyBy'] ?? '').toString(),
         alertOn: d['alertOn'] == true,
+        lots: StockLot.listFrom(d['lots']),
       );
 
   /// 조사 기록(stock_counts.items)에 남길 모양

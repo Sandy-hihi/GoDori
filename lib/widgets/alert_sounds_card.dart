@@ -59,8 +59,9 @@ class _AlertSoundsCardState extends State<AlertSoundsCard> {
     final files = _cfg.values.where((c) => c.hasFile).length;
     final vols = _cfg.values.where((c) => c.db != 0).length;
     final base = (files == 0 && vols == 0) ? '모두 기본음' : '소리 파일 $files개 · 크기 조절 $vols개';
-    final stale = _stale.enabled ? ' · 지연 주문 ${_stale.minutes}분 넘으면 ${_stale.repeatMinutes}분마다' : '';
-    final low = _low.enabled ? ' · 배터리 ${_low.percent}% 이하 알림' : '';
+    // 440차: 요약표에 들어가게 짧게
+    final stale = _stale.enabled ? ' · 지연 ${_stale.minutes}분/${_stale.repeatMinutes}분마다' : '';
+    final low = _low.enabled ? ' · 배터리 ${_low.percent}%' : '';
     AlertSoundsCard.summary.value = '$base$stale$low';
   }
 

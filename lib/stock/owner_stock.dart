@@ -80,7 +80,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
             stream: _expiries,
             builder: (context, snap) {
               final now = DateTime.now();
-              final soon = (snap.data ?? const <Expiry>[]).where((e) => (e.daysLeft(now) ?? 99) <= _soonDays).length;
+              final soon = Expiry.merged(snap.data ?? const <Expiry>[], widget.items).where((e) => (e.daysLeft(now) ?? 99) <= _soonDays).length;
               return _stat(
                 icon: Icons.event_busy_outlined,
                 label: '유통기한 임박',
@@ -793,27 +793,15 @@ class _OwnerTasksScreenState extends State<OwnerTasksScreen> {
 
 // ───────────────────────── 유통기한 ─────────────────────────
 
-class OwnerExpiryScreen extends StatefulWidget {
+class OwnerExpiryScreen extends StatelessWidget {
   const OwnerExpiryScreen({super.key});
-
-  @override
-  State<OwnerExpiryScreen> createState() => _OwnerExpiryScreenState();
-}
-
-class _OwnerExpiryScreenState extends State<OwnerExpiryScreen> {
-  late final Stream<List<Expiry>> _expiries = StockLiveService.watchActiveExpiries();
 
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('유통기한', style: TextStyle(fontWeight: FontWeight.bold))),
         body: Padding(
           padding: const EdgeInsets.all(12),
-          child: StreamBuilder<List<Expiry>>(
-            stream: _expiries,
-            builder: (context, snap) => snap.hasError
-                ? Center(child: Text('읽지 못했어요: ${snap.error}', style: const TextStyle(color: _red)))
-                : ExpiryBoard(list: snap.data ?? const [], loading: !snap.hasData, by: '사장님'),
-          ),
+          child: const ExpiryBoardLive(by: '사장님'),
         ),
       );
 }

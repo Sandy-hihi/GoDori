@@ -32,6 +32,13 @@
 //   취소(CANCELLED, 또는 결제 없이 완료)면 뺀 만큼 되돌림(사유 '주문 취소'). 같은 신호가 여러 번 와도 결과가 같음(차이만 반영)
 //   비용(포스 주문 1건·신호 n번): 읽기 n×(장부 1 + 바뀐 품목 k) · 쓰기 처음 2k+2 / 취소 때 2k+2 (메뉴·연결 목록은 30분 기억)
 const { parseMapEntry } = require('./toss');
+// 442차: 로트(유통기한별 수량) — qty 계산은 그대로 두고, qty가 바뀔 때 lots 꼬리표만 따라가게 함. 읽기·쓰기 횟수는 안 늘어남(같은 문서에 같이 씀)
+//   POST /api/stock/qty 의 changes[]에 expires('YYYY-MM-DD')를 넣으면(더하기일 때만) 그 유통기한 로트로 들어감
+//   POST /api/stock/lot { itemId, action: 'waste', expires, qty } → 그 로트를 재고에서 뺌(사유 폐기). qty = 화면에서 본 개수
+//                       { itemId, action: 'label', expires, qty } → 유통기한 모르는 재고에 날짜 붙이기(수량 그대로)
+//   443차: 주문이 뺀 유통기한을 같이 적어 둠 — 포스 장부 stockPosLedger.lots { 품목ID: [{exp,qty}] }, 패드 주문 기록 stockLogs.changes[].lots
+//     → 취소·되돌리기 때 '유통기한 모름'이 아니라 빠졌던 유통기한으로 돌아감(같은 문서에 칸만 더함, 쓰기 횟수 그대로)
+const { validDay, lotChange, orderLots, planWaste, planLabel } = require('./stock-lots');
 
 const MAX_CHANGES = 500;
 const MAX_VALUE = 1_000_000;
@@ -48,6 +55,7 @@ const POS_FRESH_MS = 14 * 24 * 3600 * 1000; // 플러그인(0.5.0)이 줄 신호
 const POS_MARK_EVERY_MS = 60 * 60 * 1000;
 const CANCEL_REASON = 'cancel';
 const MAX_POS_LINES = 200;
+const QTY_CHUNK = 200;
 
 const round3 = (n) => Math.round(n * 1000) / 1000;
 const same = (a, b) => String(a == null ? '' : a).trim() === String(b == null ? '' : b).trim();
@@ -151,6 +159,48 @@ function planPosLedger(wanted, applied, qtyOf) {
   }
   return { next, moves };
 }
+
+// 442차: 수량 바꾸기 계산 (실제 서버·시험용이 같이 씀) — 수량 식은 239차 그대로, 로트만 따라감
+//   get(id) → 품목 문서 | undefined. lots: 품목 → 바뀐 로트 | null, expires: 품목 → 이번에 들어온 유통기한
+function resultOf(id, d, before, after) {
+  return {
+    id, name: String(d.name || ''), unit: String(d.unit || ''), before, after,
+    minQty: typeof d.minQty === 'number' ? d.minQty : null, alertOn: d.alertOn === true, lowAlertDay: d.lowAlertDay || '',
+  };
+}
+function runQtyChanges(changes, get, { today, reason }) {
+  const st = new Map(); // id → { first, qty, lots }
+  const logChanges = [];
+  const expires = new Map();
+  for (const c of changes) {
+    const d = get(c.itemId);
+    if (!d) continue;
+    const s = st.get(c.itemId) || { first: typeof d.qty === 'number' ? d.qty : null, qty: typeof d.qty === 'number' ? d.qty : null, lots: d.lots };
+    const before = s.qty;
+    const after = Math.max(0, c.mode === 'add' ? (before || 0) + c.value : c.value);
+    const l = lotChange({ lots: s.lots }, before, after, { today, exp: c.expires || '', waste: reason === 'waste' });
+    if (l) { s.lots = l; s.lotsChanged = true; }
+    if (c.expires) expires.set(c.itemId, c.expires);
+    s.qty = after;
+    st.set(c.itemId, s);
+    logChanges.push({ itemId: c.itemId, name: String(d.name || ''), unit: String(d.unit || ''), mode: c.mode, value: c.value, before, after });
+  }
+  const results = [];
+  const lots = new Map();
+  for (const [id, s] of st) {
+    results.push(resultOf(id, get(id), s.first, s.qty));
+    lots.set(id, s.lotsChanged ? s.lots : null);
+  }
+  return { results, logChanges, lots, expires };
+}
+const takenField = (taken) => (taken.length ? { lots: taken } : {});
+// 포스 장부에 적을 '빼 간 로트' — 아직 뺀 채인 품목 것만
+function ledgerLots(taken, applied) {
+  const out = {};
+  for (const [id, l] of Object.entries(taken)) if (applied[id] > 0 && l && l.length) out[id] = l;
+  return Object.keys(out).length ? { lots: out } : {};
+}
+const lotNote = (note, expires) => [note, expires ? `유통기한 ${expires}` : ''].filter(Boolean).join(' · ').slice(0, 130);
 
 // '주문 #3 · 아메리카노 x2, 콜라 x1' (100자까지)
 function orderNote(doc) {
@@ -322,7 +372,9 @@ function createStockLiveRoutes({ data, notify = async () => 0, httpError, now = 
         if (!itemId || itemId.includes('/')) throw httpError(400, 'BAD_ITEM', '어느 품목인지 알 수 없어요.');
         if (!Number.isFinite(value) || Math.abs(value) > MAX_VALUE) throw httpError(400, 'BAD_VALUE', '숫자를 확인해 주세요.');
         if (mode === 'set' && value < 0) throw httpError(400, 'BAD_VALUE', '수량은 0 이상이에요.');
-        return { itemId, mode, value };
+        const expires = str(c && c.expires, 10);
+        if (expires && !validDay(expires)) throw httpError(400, 'BAD_EXPIRES', '유통기한 날짜를 확인해 주세요.');
+        return { itemId, mode, value, ...(expires && mode === 'add' && value > 0 ? { expires } : {}) };
       });
       const source = SOURCES.includes(body.source) ? body.source : (user.admin === true ? 'pad' : 'phone');
       const reason = REASONS.includes(body.reason) ? body.reason
@@ -334,6 +386,31 @@ function createStockLiveRoutes({ data, notify = async () => 0, httpError, now = 
       });
       const alerted = await alertLow(user.store, results, at); // 부족 알림 — 사장님이 고른 품목만, 하루 한 번
       return { ok: true, items: results.map((r) => ({ id: r.id, before: r.before, after: r.after })), alerted };
+    }
+
+    // 442차: 로트 폐기·유통기한 붙이기
+    if (path === '/api/stock/lot' && req.method === 'POST') {
+      const user = await guard(req, ctx);
+      ctx.rate(`stock-lot:${user.store}`, 60, 60 * 1000, '유통기한');
+      const body = req.body || {};
+      const itemId = str(body.itemId, 64);
+      const expires = str(body.expires, 10);
+      const qty = Number(body.qty);
+      if (!itemId || itemId.includes('/')) throw httpError(400, 'BAD_ITEM', '어느 품목인지 알 수 없어요.');
+      if (!validDay(expires)) throw httpError(400, 'BAD_EXPIRES', '유통기한 날짜를 확인해 주세요.');
+      if (!Number.isFinite(qty) || round3(qty) <= 0 || qty > MAX_VALUE) throw httpError(400, 'BAD_VALUE', '개수를 확인해 주세요.');
+      if (body.action !== 'waste' && body.action !== 'label') throw httpError(400, 'BAD_ACTION', '무엇을 할지 알 수 없어요.');
+      const at = now();
+      const by = whoOf(user, body.by, user.staffName);
+      const source = SOURCES.includes(body.source) ? body.source : (user.admin === true ? 'pad' : 'phone');
+      const r = await data.changeLot(user.store, itemId, { action: body.action, expires, qty: round3(qty), by, source, at });
+      if (r.error === 'NO_ITEM') throw httpError(404, 'NO_ITEM', '없는 품목이에요.');
+      if (r.error === 'NO_LOT') throw httpError(409, 'NO_LOT', '이미 다 쓰거나 폐기한 유통기한이에요.');
+      if (r.error === 'CHANGED') throw httpError(409, 'CHANGED', '그사이 수량이 바뀌었어요. 바뀐 개수를 확인하고 다시 눌러 주세요.');
+      if (r.error === 'TOO_MANY') throw httpError(409, 'TOO_MANY', `유통기한을 모르는 재고가 ${numText(r.unknown)}개뿐이에요. 새로 들어온 것이면 입고로 넣어 주세요.`);
+      if (r.error === 'FULL') throw httpError(409, 'FULL', '유통기한을 더 나눌 수 없어요. 지난 것을 먼저 폐기 처리해 주세요.');
+      const alerted = await alertLow(user.store, r.results, at);
+      return { ok: true, items: r.results.map((x) => ({ id: x.id, before: x.before, after: x.after })), alerted };
     }
 
     // 292차: 주문 차감 되돌리기 — 관리자(웹·매장 패드)·사장님만, 한 번만
@@ -408,65 +485,76 @@ function createFirestoreStockLive(db) {
   const { FieldValue, Timestamp } = require('firebase-admin/firestore');
   const store = (s) => db.collection('stores').doc(s);
   const items = (s) => store(s).collection('stock_items');
+  // 442차: 바뀐 로트만 같이 씀 — 없으면 칸을 지움(로트 안 쓰는 품목은 예전 모양 그대로)
+  const lotField = (lots) => (lots ? { lots: lots.length ? lots : FieldValue.delete() } : {});
   return {
     async getItem(s, id) {
       const d = await items(s).doc(id).get();
       return d.exists ? d.data() : null;
     },
     // 바뀐 품목 결과 [{ id, name, unit, before, after, minQty, alertOn, lowAlertDay }] — 없는 품목은 건너뜀
+    // 442차: 트랜잭션으로 — 예전엔 읽고 나서 따로 써서, 수량 조정과 포스 주문이 겹치면 한쪽이 사라질 수 있었음
+    //   품목 200개씩(보통 한 번). 기록(stockLogs)은 마지막 묶음에 하나
     async applyQty(s, changes, { source, reason, by, note, countId, at }) {
-      const ids = [...new Set(changes.map((c) => c.itemId))];
-      const docs = await db.getAll(...ids.map((id) => items(s).doc(id)));
-      const cur = new Map();
-      for (const d of docs) if (d.exists) cur.set(d.id, d.data());
-      const results = [];
-      const logChanges = [];
-      const after = new Map();
-      for (const c of changes) {
-        const d = cur.get(c.itemId);
-        if (!d) continue;
-        const before = after.has(c.itemId) ? after.get(c.itemId) : (typeof d.qty === 'number' ? d.qty : null);
-        const next = Math.max(0, c.mode === 'add' ? (before || 0) + c.value : c.value);
-        after.set(c.itemId, next);
-        logChanges.push({ itemId: c.itemId, name: String(d.name || ''), unit: String(d.unit || ''), mode: c.mode, value: c.value, before, after: next });
-      }
-      const seen = new Set();
-      for (const lc of [...logChanges].reverse()) {
-        if (seen.has(lc.itemId)) continue;
-        seen.add(lc.itemId);
-        const d = cur.get(lc.itemId);
-        const first = logChanges.find((x) => x.itemId === lc.itemId);
-        results.unshift({
-          id: lc.itemId, name: lc.name, unit: lc.unit, before: first.before, after: lc.after,
-          minQty: typeof d.minQty === 'number' ? d.minQty : null, alertOn: d.alertOn === true, lowAlertDay: d.lowAlertDay || '',
-        });
-      }
-      if (!results.length) return results;
       const ts = Timestamp.fromMillis(at);
-      let batch = db.batch();
-      let n = 0;
-      for (const r of results) {
-        batch.update(items(s).doc(r.id), { qty: r.after, qtyAt: ts, qtyBy: by });
-        // 품목 입출고 기록 — 바뀐 게 없으면(같은 숫자) 안 남김
-        if (r.before !== r.after) {
-          batch.set(items(s).doc(r.id).collection('history').doc(), {
-            at: ts, delta: r.after - (r.before || 0), before: r.before, after: r.after, reason, source, by,
-            ...(note ? { note } : {}),
-          });
-          n++;
-        }
-        if (++n >= 400) {
-          await batch.commit();
-          batch = db.batch();
-          n = 0;
-        }
+      const today = seoulDay(at);
+      const ids = [...new Set(changes.map((c) => c.itemId))];
+      const allResults = [];
+      const allLogs = [];
+      for (let i = 0; i < ids.length; i += QTY_CHUNK) {
+        const part = new Set(ids.slice(i, i + QTY_CHUNK));
+        const last = i + QTY_CHUNK >= ids.length;
+        const r = await db.runTransaction(async (tx) => {
+          const docs = await tx.getAll(...[...part].map((id) => items(s).doc(id)));
+          const cur = new Map();
+          for (const d of docs) if (d.exists) cur.set(d.id, d.data());
+          const st = runQtyChanges(changes.filter((c) => part.has(c.itemId)), (id) => cur.get(id), { today, reason });
+          for (const x of st.results) {
+            tx.update(items(s).doc(x.id), { qty: x.after, qtyAt: ts, qtyBy: by, ...lotField(st.lots.get(x.id)) });
+            // 품목 입출고 기록 — 바뀐 게 없으면(같은 숫자) 안 남김
+            if (x.before !== x.after) {
+              const n = lotNote(note, st.expires.get(x.id));
+              tx.set(items(s).doc(x.id).collection('history').doc(), {
+                at: ts, delta: x.after - (x.before || 0), before: x.before, after: x.after, reason, source, by, ...(n ? { note: n } : {}),
+              });
+            }
+          }
+          const logs = [...allLogs, ...st.logChanges];
+          if (last && logs.length) {
+            tx.set(store(s).collection('stockLogs').doc(), {
+              source, reason, by, at: ts, changes: logs, ...(note ? { note } : {}), ...(countId ? { countId } : {}),
+            });
+          }
+          return st;
+        });
+        allResults.push(...r.results);
+        allLogs.push(...r.logChanges);
       }
-      batch.set(store(s).collection('stockLogs').doc(), {
-        source, reason, by, at: ts, changes: logChanges,
-        ...(note ? { note } : {}), ...(countId ? { countId } : {}),
+      return allResults;
+    },
+    // 442차: 로트 폐기·유통기한 붙이기
+    async changeLot(s, itemId, m) {
+      const ts = Timestamp.fromMillis(m.at);
+      const ref = items(s).doc(itemId);
+      return db.runTransaction(async (tx) => {
+        const d = await tx.get(ref);
+        if (!d.exists) return { error: 'NO_ITEM' };
+        const cur = d.data();
+        const p = m.action === 'waste' ? planWaste(cur, m.expires, m.qty) : planLabel(cur, m.expires, m.qty);
+        if (p.error) return p;
+        if (m.action === 'label') {
+          tx.update(ref, lotField(p.lots));
+          return { results: [] };
+        }
+        const note = lotNote('', m.expires);
+        tx.update(ref, { qty: p.after, qtyAt: ts, qtyBy: m.by, ...lotField(p.lots) });
+        tx.set(ref.collection('history').doc(), { at: ts, delta: round3(p.after - p.before), before: p.before, after: p.after, reason: 'waste', source: m.source, by: m.by, note });
+        tx.set(store(s).collection('stockLogs').doc(), {
+          source: m.source, reason: 'waste', by: m.by, at: ts, note,
+          changes: [{ itemId, name: String(cur.name || ''), unit: String(cur.unit || ''), mode: 'add', value: round3(p.after - p.before), before: p.before, after: p.after }],
+        });
+        return { results: [resultOf(itemId, cur, p.before, p.after)] };
       });
-      await batch.commit();
-      return results;
     },
     // 292차: 매장 스위치 (settings/stockConfig.orderDeduct)
     async getStockConfig(s) {
@@ -481,6 +569,7 @@ function createFirestoreStockLive(db) {
         const docs = await tx.getAll(...refs);
         const results = [];
         const logChanges = [];
+        const lots = new Map(); // 442차
         docs.forEach((d, i) => {
           if (!d.exists) return;
           const cur = d.data();
@@ -489,7 +578,9 @@ function createFirestoreStockLive(db) {
           const before = cur.qty;
           const after = Math.max(0, round3(before + c.value));
           if (after === before) return; // 이미 0개 — 쓸 것 없음
-          logChanges.push({ itemId: c.itemId, name: String(cur.name || ''), unit: String(cur.unit || ''), mode: 'add', value: c.value, before, after });
+          const ol = orderLots(cur, before, after, [], seoulDay(meta.at));
+          lots.set(c.itemId, ol.lots);
+          logChanges.push({ itemId: c.itemId, name: String(cur.name || ''), unit: String(cur.unit || ''), mode: 'add', value: c.value, before, after, ...takenField(ol.taken) });
           results.push({
             id: c.itemId, name: String(cur.name || ''), unit: String(cur.unit || ''), before, after,
             minQty: typeof cur.minQty === 'number' ? cur.minQty : null, alertOn: cur.alertOn === true, lowAlertDay: cur.lowAlertDay || '',
@@ -497,7 +588,7 @@ function createFirestoreStockLive(db) {
         });
         if (!results.length) return results;
         for (const r of results) {
-          tx.update(items(s).doc(r.id), { qty: r.after, qtyAt: ts, qtyBy: meta.by });
+          tx.update(items(s).doc(r.id), { qty: r.after, qtyAt: ts, qtyBy: meta.by, ...lotField(lots.get(r.id)) });
           if (r.before !== r.after) {
             tx.set(items(s).doc(r.id).collection('history').doc(), {
               at: ts, delta: round3(r.after - r.before), before: r.before, after: r.after, reason: meta.reason, source: meta.source, by: meta.by, note: meta.note,
@@ -531,6 +622,7 @@ function createFirestoreStockLive(db) {
       return db.runTransaction(async (tx) => {
         const ld = await tx.get(lref);
         const applied = ld.exists && ld.data().applied && typeof ld.data().applied === 'object' ? ld.data().applied : {};
+        const taken = { ...((ld.exists && ld.data().lots) || {}) }; // 443차
         const ids = [...new Set([...Object.keys(wanted), ...Object.keys(applied)])].filter((id) => id && !id.includes('/'));
         if (!ids.length) return { results: [] };
         const docs = await tx.getAll(...ids.map((id) => items(s).doc(id)));
@@ -554,14 +646,16 @@ function createFirestoreStockLive(db) {
           });
           const reason = m.value < 0 ? meta.deductReason : meta.restoreReason;
           const note = m.value < 0 ? meta.deductNote : meta.restoreNote;
-          tx.update(items(s).doc(m.itemId), { qty: after, qtyAt: ts, qtyBy: meta.by });
+          const ol = orderLots(d, before, after, taken[m.itemId], seoulDay(meta.at));
+          taken[m.itemId] = ol.taken;
+          tx.update(items(s).doc(m.itemId), { qty: after, qtyAt: ts, qtyBy: meta.by, ...lotField(ol.lots) });
           tx.set(items(s).doc(m.itemId).collection('history').doc(), { at: ts, delta: ch.value, before, after, reason, source: meta.source, by: meta.by, note });
         }
         for (const [list, reason, note] of [[logs.out, meta.deductReason, meta.deductNote], [logs.back, meta.restoreReason, meta.restoreNote]]) {
           if (!list.length) continue;
           tx.set(store(s).collection('stockLogs').doc(), { source: meta.source, reason, by: meta.by, at: ts, note, orderId: meta.orderId, changes: list });
         }
-        tx.set(lref, { applied: plan.next, at: ts, expireAt: Timestamp.fromMillis(meta.at + 14 * 24 * 3600 * 1000) });
+        tx.set(lref, { applied: plan.next, ...ledgerLots(taken, plan.next), at: ts, expireAt: Timestamp.fromMillis(meta.at + 14 * 24 * 3600 * 1000) });
         return { results };
       });
     },
@@ -576,16 +670,18 @@ function createFirestoreStockLive(db) {
         if (L.source !== ORDER_SOURCE || L.reason !== ORDER_REASON) return { error: 'NOT_ORDER' };
         if (L.undoneAt) return { error: 'ALREADY' };
         const back = (Array.isArray(L.changes) ? L.changes : [])
-          .map((c) => ({ itemId: String(c.itemId || ''), value: round3((Number(c.before) || 0) - (Number(c.after) || 0)) }))
+          .map((c) => ({ itemId: String(c.itemId || ''), value: round3((Number(c.before) || 0) - (Number(c.after) || 0)), lots: c.lots }))
           .filter((c) => c.itemId && !c.itemId.includes('/') && c.value > 0);
         const docs = back.length ? await tx.getAll(...back.map((c) => items(s).doc(c.itemId))) : [];
         const results = [];
         const logChanges = [];
+        const lots = new Map(); // 443차
         docs.forEach((d, i) => {
           if (!d.exists) return;
           const cur = d.data();
           const before = typeof cur.qty === 'number' ? cur.qty : 0;
           const after = round3(before + back[i].value);
+          lots.set(back[i].itemId, orderLots(cur, before, after, back[i].lots, seoulDay(meta.at)).lots);
           logChanges.push({ itemId: back[i].itemId, name: String(cur.name || ''), unit: String(cur.unit || ''), mode: 'add', value: back[i].value, before, after });
           results.push({
             id: back[i].itemId, name: String(cur.name || ''), unit: String(cur.unit || ''), before, after,
@@ -594,7 +690,7 @@ function createFirestoreStockLive(db) {
         });
         const note = `되돌림 · ${String(L.note || '')}`.slice(0, 100);
         for (const r of results) {
-          tx.update(items(s).doc(r.id), { qty: r.after, qtyAt: ts, qtyBy: meta.by });
+          tx.update(items(s).doc(r.id), { qty: r.after, qtyAt: ts, qtyBy: meta.by, ...lotField(lots.get(r.id)) });
           tx.set(items(s).doc(r.id).collection('history').doc(), {
             at: ts, delta: round3(r.after - r.before), before: r.before, after: r.after, reason: meta.reason, source: ORDER_SOURCE, by: meta.by, note,
           });
@@ -620,6 +716,7 @@ function createFirestoreStockLive(db) {
 }
 
 function createMemoryStockLive(seed = {}) {
+  const setLots = (d, lots) => { if (lots && lots.length) d.lots = lots; else if (lots) delete d.lots; }; // 442차
   const st = { items: JSON.parse(JSON.stringify(seed)), logs: [], reports: [], history: {} }; // items: { store: { id: doc } }, history: { id: [..] }
   return {
     st,
@@ -627,24 +724,29 @@ function createMemoryStockLive(seed = {}) {
       return (st.items[s] || {})[id] || null;
     },
     async applyQty(s, changes, meta) {
-      const out = new Map();
-      const logChanges = [];
-      for (const c of changes) {
-        const d = (st.items[s] || {})[c.itemId];
-        if (!d) continue;
-        const before = typeof d.qty === 'number' ? d.qty : null;
-        const next = Math.max(0, c.mode === 'add' ? (before || 0) + c.value : c.value);
-        if (!out.has(c.itemId)) out.set(c.itemId, { id: c.itemId, name: d.name, unit: d.unit || '', before, minQty: typeof d.minQty === 'number' ? d.minQty : null, alertOn: d.alertOn === true, lowAlertDay: d.lowAlertDay || '' });
-        out.get(c.itemId).after = next;
-        d.qty = next;
+      const box = st.items[s] || {};
+      const r = runQtyChanges(changes, (id) => box[id], { today: seoulDay(meta.at), reason: meta.reason });
+      for (const x of r.results) {
+        const d = box[x.id];
+        d.qty = x.after;
         d.qtyBy = meta.by;
-        logChanges.push({ itemId: c.itemId, name: d.name, mode: c.mode, value: c.value, before, after: next });
+        setLots(d, r.lots.get(x.id));
+        const note = lotNote(meta.note, r.expires.get(x.id));
+        if (x.before !== x.after) (st.history[x.id] ||= []).push({ delta: x.after - (x.before || 0), before: x.before, after: x.after, reason: meta.reason, by: meta.by, ...(note ? { note } : {}) });
       }
-      if (out.size) st.logs.push({ ...meta, changes: logChanges });
-      for (const r of out.values()) {
-        if (r.before !== r.after) (st.history[r.id] ||= []).push({ delta: r.after - (r.before || 0), before: r.before, after: r.after, reason: meta.reason, by: meta.by });
-      }
-      return [...out.values()];
+      if (r.results.length) st.logs.push({ ...meta, changes: r.logChanges });
+      return r.results;
+    },
+    async changeLot(s, itemId, m) {
+      const d = (st.items[s] || {})[itemId];
+      if (!d) return { error: 'NO_ITEM' };
+      const p = m.action === 'waste' ? planWaste(d, m.expires, m.qty) : planLabel(d, m.expires, m.qty);
+      if (p.error) return p;
+      setLots(d, p.lots);
+      if (m.action === 'label') return { results: [] };
+      d.qty = p.after;
+      (st.history[itemId] ||= []).push({ delta: round3(p.after - p.before), before: p.before, after: p.after, reason: 'waste', by: m.by, note: lotNote('', m.expires) });
+      return { results: [resultOf(itemId, d, p.before, p.after)] };
     },
     async markLow(s, ids, day) {
       for (const id of ids) st.items[s][id].lowAlertDay = day;
@@ -662,8 +764,10 @@ function createMemoryStockLive(seed = {}) {
         const before = d.qty;
         const after = Math.max(0, round3(before + c.value));
         if (after === before) continue;
+        const ol = orderLots(d, before, after, [], seoulDay(meta.at));
+        setLots(d, ol.lots);
         d.qty = after;
-        logChanges.push({ itemId: c.itemId, name: d.name, unit: d.unit || '', mode: 'add', value: c.value, before, after });
+        logChanges.push({ itemId: c.itemId, name: d.name, unit: d.unit || '', mode: 'add', value: c.value, before, after, ...takenField(ol.taken) });
         results.push({ id: c.itemId, name: d.name, unit: d.unit || '', before, after, minQty: typeof d.minQty === 'number' ? d.minQty : null, alertOn: d.alertOn === true, lowAlertDay: d.lowAlertDay || '' });
       }
       if (results.length) st.logs.push({ id: `L${st.logs.length + 1}`, ...meta, changes: logChanges });
@@ -693,6 +797,9 @@ function createMemoryStockLive(seed = {}) {
         const before = d.qty;
         const after = Math.max(0, round3(before + m.value));
         if (after === before) continue;
+        const ol = orderLots(d, before, after, (L.lots ||= {})[m.itemId], seoulDay(meta.at));
+        L.lots[m.itemId] = ol.taken;
+        setLots(d, ol.lots);
         d.qty = after;
         const reason = m.value < 0 ? meta.deductReason : meta.restoreReason;
         st.logs.push({ id: `L${st.logs.length + 1}`, source: meta.source, reason, by: meta.by, orderId: meta.orderId, note: m.value < 0 ? meta.deductNote : meta.restoreNote, changes: [{ itemId: m.itemId, value: after - before, before, after }] });
@@ -712,6 +819,7 @@ function createMemoryStockLive(seed = {}) {
         const v = round3(c.before - c.after);
         if (!d || !(v > 0)) continue;
         const before = typeof d.qty === 'number' ? d.qty : 0;
+        setLots(d, orderLots(d, before, round3(before + v), c.lots, seoulDay(meta.at)).lots);
         d.qty = round3(before + v);
         results.push({ id: c.itemId, name: d.name, unit: d.unit || '', before, after: d.qty, minQty: null, alertOn: false, lowAlertDay: '' });
       }

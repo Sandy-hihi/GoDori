@@ -7,6 +7,7 @@ import 'package:boardpad/services/hangul_search.dart';
 import 'package:boardpad/services/stock_live_service.dart';
 import 'package:boardpad/widgets/admin_page.dart';
 import 'package:boardpad/widgets/game_admin/tool_dialog_kit.dart';
+import 'package:boardpad/widgets/month_date_picker.dart';
 import 'package:boardpad/services/stock_service.dart';
 
 /// 239차 재고 '지금 수량' 화면 — 토스 POS 재고관리처럼 왼쪽 품목 목록 + 오른쪽 품목 상세(입출고 기록 표)
@@ -29,7 +30,8 @@ String _time(DateTime? t, DateTime now) {
 }
 
 class StockBoard extends StatefulWidget {
-  const StockBoard({super.key, this.admin = false, this.by = '', this.source = ''});
+  const StockBoard({super.key, this.admin = false, this.by = '', this.source = '', this.shared});
+  final AsyncSnapshot<List<StockItem>>? shared; // 442차: 바깥(매장 패드 [재고] 탭)이 이미 구독한 목록 — 있으면 따로 구독 안 함(읽기 안 늘게)
   final bool admin;
   final String by; // 바꾼 사람 (비우면 서버가 '매장 패드'·'관리자 웹'·'직원'으로)
   final String source; // 'pad' · 'web' · 'phone' (비우면 admin이면 web, 아니면 pad)
@@ -223,37 +225,38 @@ class _StockBoardState extends State<StockBoard> {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<List<StockItem>>(
-      stream: _items,
-      builder: (context, snap) {
-        if (snap.hasError) {
-          return Center(child: Text('재고를 읽지 못했어요: ${snap.error}', style: const TextStyle(color: _red)));
-        }
-        final all = snap.data;
-        if (all == null) return const Center(child: CircularProgressIndicator());
-        if (all.isEmpty) {
-          return const Center(
-            child: Text('재고 품목이 아직 없어요.\n사장님이 관리자 웹 \'재고관리 > 재고 항목\'에서 만들면 여기에 나와요.',
-                textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: Colors.black54, height: 1.5)),
-          );
-        }
-        final list = _filtered(all);
-        return LayoutBuilder(builder: (context, c) {
-          final wide = c.maxWidth >= 760;
-          if (!wide) return _list(all, list, false);
-          final sel = all.where((e) => e.id == _selected).firstOrNull ?? (list.isNotEmpty ? list.first : null);
-          return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            SizedBox(width: 330, child: _list(all, list, true)),
-            const SizedBox(width: 16),
-            Expanded(
-              child: sel == null
-                  ? const Center(child: Text('품목을 골라 주세요.', style: TextStyle(color: Colors.black45)))
-                  : _StockDetail(key: ValueKey(sel.id), itemId: sel.id, admin: widget.admin, by: widget.by, source: widget.sourceOrDefault),
-            ),
-          ]);
-        });
-      },
-    );
+    final shared = widget.shared;
+    if (shared != null) return _content(context, shared);
+    return StreamBuilder<List<StockItem>>(stream: _items, builder: _content);
+  }
+
+  Widget _content(BuildContext context, AsyncSnapshot<List<StockItem>> snap) {
+    if (snap.hasError) {
+      return Center(child: Text('재고를 읽지 못했어요: ${snap.error}', style: const TextStyle(color: _red)));
+    }
+    final all = snap.data;
+    if (all == null) return const Center(child: CircularProgressIndicator());
+    if (all.isEmpty) {
+      return const Center(
+        child: Text('재고 품목이 아직 없어요.\n사장님이 관리자 웹 \'재고관리 > 재고 항목\'에서 만들면 여기에 나와요.',
+            textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: Colors.black54, height: 1.5)),
+      );
+    }
+    final list = _filtered(all);
+    return LayoutBuilder(builder: (context, c) {
+      final wide = c.maxWidth >= 760;
+      if (!wide) return _list(all, list, false);
+      final sel = all.where((e) => e.id == _selected).firstOrNull ?? (list.isNotEmpty ? list.first : null);
+      return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SizedBox(width: 330, child: _list(all, list, true)),
+        const SizedBox(width: 16),
+        Expanded(
+          child: sel == null
+              ? const Center(child: Text('품목을 골라 주세요.', style: TextStyle(color: Colors.black45)))
+              : _StockDetail(key: ValueKey(sel.id), itemId: sel.id, admin: widget.admin, by: widget.by, source: widget.sourceOrDefault),
+        ),
+      ]);
+    });
   }
 }
 
@@ -300,6 +303,40 @@ class _StockDetailState extends State<_StockDetail> {
     if (res != null && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(res)));
   }
 
+  /// 442차: 유통기한별 수량 — 칩을 누르면 [폐기 처리], '유통기한 모름'을 누르면 날짜 붙이기
+  Widget _lots(StockItem it) {
+    final now = DateTime.now();
+    Widget chip(String text, Color color, VoidCallback onTap) => ActionChip(
+          label: Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: color)),
+          backgroundColor: color.withValues(alpha: 0.08),
+          side: BorderSide(color: color.withValues(alpha: 0.25)),
+          visualDensity: VisualDensity.compact,
+          onPressed: onTap,
+        );
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 92), // 많으면 이 안에서 스크롤 — 아래 기록 표를 밀지 않게
+        child: SingleChildScrollView(
+          child: Wrap(spacing: 8, runSpacing: 6, children: [
+            for (final l in it.lots)
+              () {
+                final d = expiryDaysLeft(l.exp, now);
+                final color = d == null || d > 3 ? _navy : d <= 1 ? _red : const Color(0xFFE67E22);
+                return chip('${l.exp.replaceAll('-', '.')} · ${stockNum(l.qty)}${it.unit} · ${Expiry.dayLabel(d)}', color,
+                    () => confirmWasteLot(context, itemId: it.id, name: it.name, unit: it.unit, lot: l, by: widget.by, source: widget.source));
+              }(),
+            if (it.unknownQty > 0)
+              chip(it.lots.isEmpty ? '유통기한 넣기' : '유통기한 모름 ${stockNum(it.unknownQty)}${it.unit}', Colors.black54, () async {
+                final msg = await showDialog<String>(context: context, builder: (_) => _LotLabelDialog(item: it, by: widget.by, source: widget.source));
+                if (msg != null && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+              }),
+          ]),
+        ),
+      ),
+    );
+  }
+
   Future<void> _toggle(Future<void> Function() f) async {
     try {
       await f();
@@ -315,7 +352,7 @@ class _StockDetailState extends State<_StockDetail> {
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      child: LayoutBuilder(builder: (context, box) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 12, runSpacing: 8, children: [
           Text(it.name, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
           if (widget.admin) ...[
@@ -373,6 +410,7 @@ class _StockDetailState extends State<_StockDetail> {
             label: const Text('수량 조정', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           ),
         ]),
+        if ((it.qty ?? 0) > 0 && box.maxHeight >= 440) _lots(it), // 키보드가 떠서 낮아지면 숨김(넘치지 않게)
         const Divider(height: 28),
         Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
           ToolSegment<String>(
@@ -468,7 +506,162 @@ class _StockDetailState extends State<_StockDetail> {
             },
           ),
         ),
-      ]),
+      ])),
+    );
+  }
+}
+
+/// 442차: 유통기한 고르기 → 'YYYY-MM-DD' (닫으면 null)
+Future<String?> pickExpiryDay(BuildContext context, {String current = ''}) async {
+  final now = DateTime.now();
+  final first = now.subtract(const Duration(days: 365));
+  final last = now.add(const Duration(days: 3650));
+  final cur = DateTime.tryParse(current);
+  final d = await showMonthDatePicker(
+    context: context,
+    firstDate: first,
+    lastDate: last,
+    initialDate: cur != null && cur.isAfter(first) && cur.isBefore(last) ? cur : now.add(const Duration(days: 30)),
+    helpText: '유통기한',
+  );
+  if (d == null) return null;
+  return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+}
+
+/// 442차: 유통기한 고르는 칸 (비울 수 있음)
+class ExpiryDayButton extends StatelessWidget {
+  const ExpiryDayButton({super.key, required this.value, required this.onChanged, this.hint = '날짜 고르기', this.clearable = true});
+  final String value; // 'YYYY-MM-DD' 또는 ''
+  final ValueChanged<String>? onChanged;
+  final String hint;
+  final bool clearable;
+
+  @override
+  Widget build(BuildContext context) => Row(children: [
+        Expanded(
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size.fromHeight(48),
+              foregroundColor: value.isEmpty ? kAdminMuted : _navy,
+              side: const BorderSide(color: kAdminBorder),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+            onPressed: onChanged == null
+                ? null
+                : () async {
+                    final v = await pickExpiryDay(context, current: value);
+                    if (v != null) onChanged!(v);
+                  },
+            icon: const Icon(Icons.event),
+            label: Text(value.isEmpty ? hint : value.replaceAll('-', '.'), style: const TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        ),
+        if (clearable && value.isNotEmpty)
+          IconButton(tooltip: '유통기한 지우기', onPressed: onChanged == null ? null : () => onChanged!(''), icon: const Icon(Icons.close)),
+      ]);
+}
+
+/// 442차: 로트 [폐기 처리] 확인 창 → 재고에서 뺌
+Future<void> confirmWasteLot(BuildContext context,
+    {required String itemId, required String name, required String unit, required StockLot lot, String by = '', String source = ''}) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('폐기 처리할까요?', style: TextStyle(fontWeight: FontWeight.bold)),
+      content: Text('$name — 유통기한 ${lot.exp.replaceAll('-', '.')}, ${stockNum(lot.qty)}$unit\n'
+          '이 수량이 재고에서 빠지고 입출고 기록에 폐기로 남아요.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('닫기')),
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('폐기 처리', style: TextStyle(color: _red, fontWeight: FontWeight.bold)),
+        ),
+      ],
+    ),
+  );
+  if (ok != true || !context.mounted) return;
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    await StockLiveService.changeLot(itemId, action: 'waste', expires: lot.exp, qty: lot.qty, by: by, source: source);
+    messenger.showSnackBar(SnackBar(content: Text('$name ${stockNum(lot.qty)}$unit 폐기 처리했어요.')));
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text('$e')));
+  }
+}
+
+/// 442차: 이미 있는 재고(유통기한 모름)에 날짜 붙이기 — 수량은 그대로
+class _LotLabelDialog extends StatefulWidget {
+  const _LotLabelDialog({required this.item, required this.by, required this.source});
+  final StockItem item;
+  final String by;
+  final String source;
+
+  @override
+  State<_LotLabelDialog> createState() => _LotLabelDialogState();
+}
+
+class _LotLabelDialogState extends State<_LotLabelDialog> {
+  late final _qty = TextEditingController(text: _plain(widget.item.unknownQty));
+  String _exp = '';
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _qty.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final it = widget.item;
+    final n = num.tryParse(_qty.text.trim());
+    if (n == null || n <= 0 || n > it.unknownQty) {
+      return setState(() => _error = '개수를 확인해 주세요. (유통기한을 모르는 재고 ${stockNum(it.unknownQty)}${it.unit}까지)');
+    }
+    if (_exp.isEmpty) return setState(() => _error = '유통기한을 골라 주세요.');
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await StockLiveService.changeLot(it.id, action: 'label', expires: _exp, qty: n, by: widget.by, source: widget.source);
+      if (mounted) Navigator.pop(context, '${it.name} ${stockNum(n)}${it.unit}에 유통기한을 넣었어요.');
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = '$e';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final it = widget.item;
+    return ToolDialogShell(
+      icon: Icons.event_available_outlined,
+      title: '${it.name} 유통기한 넣기',
+      subtitle: '이미 있는 재고에 날짜만 붙여요. 재고 수량은 바뀌지 않아요.',
+      width: 440,
+      actions: [
+        ToolDialogButton(label: '닫기', onPressed: _busy ? null : () => Navigator.pop(context)),
+        ToolDialogButton(primary: true, label: _busy ? '저장하는 중…' : '저장', onPressed: _busy ? null : _save),
+      ],
+      children: [
+        const ToolFieldLabel('개수'),
+        TextField(
+          controller: _qty,
+          enabled: !_busy,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
+          decoration: toolInput(suffix: it.unit),
+        ),
+        const SizedBox(height: 14),
+        const ToolFieldLabel('유통기한'),
+        ExpiryDayButton(value: _exp, clearable: false, onChanged: _busy ? null : (v) => setState(() => _exp = v)),
+        if (_error != null) ToolNotice(kind: ToolNoticeKind.danger, text: _error!),
+      ],
     );
   }
 }
@@ -489,6 +682,7 @@ class _StockAdjustDialogState extends State<StockAdjustDialog> {
   String _reason = 'use';
   final _value = TextEditingController(text: '1');
   final _note = TextEditingController();
+  String _exp = ''; // 442차: 입고할 때 유통기한 (선택)
   bool _busy = false;
   String? _error;
 
@@ -525,7 +719,7 @@ class _StockAdjustDialogState extends State<StockAdjustDialog> {
     });
     try {
       final alerted = await StockLiveService.changeQty(
-        [StockChange(it.id, _mode == 'set' ? 'set' : 'add', _mode == 'set' ? n : (_mode == 'in' ? n : -n))],
+        [StockChange(it.id, _mode == 'set' ? 'set' : 'add', _mode == 'set' ? n : (_mode == 'in' ? n : -n), expires: _mode == 'in' ? _exp : '')],
         source: widget.source,
         reason: _reason,
         by: widget.by,
@@ -613,6 +807,11 @@ class _StockAdjustDialogState extends State<StockAdjustDialog> {
             Text('${stockNum(_after)}$unit', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: _navy)),
           ]),
         ),
+        if (_mode == 'in') ...[
+          const SizedBox(height: 18),
+          const ToolFieldLabel('유통기한 (선택)'),
+          ExpiryDayButton(value: _exp, hint: '들어온 물건의 유통기한 고르기', onChanged: _busy ? null : (v) => setState(() => _exp = v)),
+        ],
         const SizedBox(height: 18),
         const ToolFieldLabel('이유'),
         Wrap(spacing: 8, runSpacing: 8, children: [

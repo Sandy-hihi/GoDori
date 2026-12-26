@@ -177,7 +177,8 @@ service cloud.firestore {
         allow read: if stockUser();
         allow create, update: if isAdmin() && stockOn()
                               && request.resource.data.keys().hasOnly(['name', 'category', 'unit', 'order', 'minQty', 'active', 'memo', 'createdAt', 'updatedAt',
-                                                                        'qty', 'qtyAt', 'qtyBy', 'lowAlertDay', 'alertOn']) // 239차: 지금 수량(서버가 씀)·부족 알림
+                                                                        'qty', 'qtyAt', 'qtyBy', 'lowAlertDay', 'alertOn',
+                                                                        'lots']) // 239차: 지금 수량(서버가 씀)·부족 알림 · 442차: lots(유통기한별 수량, 서버가 씀)
                               && request.resource.data.name is string
                               && request.resource.data.name.size() >= 1
                               && request.resource.data.name.size() <= 60;

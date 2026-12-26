@@ -378,7 +378,7 @@ class _CheckoutDialogState extends State<_CheckoutDialog> {
         content: Text(send
             ? '${RoomNamesService.current.label(widget.room)} $what — ${stayWon(q.total - q.alreadyAmount)}을 포스 계산서에 넣고 있어요. (몇 초 걸려요)'
             : q.nothing
-                ? '${RoomNamesService.current.label(widget.room)} $what — 포스에는 입실 때 다 넣었어요.'
+                ? '${RoomNamesService.current.label(widget.room)} $what — ${q.posAlready.isNotEmpty ? '포스에는 입실 때 다 넣었어요.' : '포스에 넣을 것이 없어요(0원).'}'
                 : '${RoomNamesService.current.label(widget.room)} $what — ${stayWon(q.total - q.alreadyAmount)}을 포스에 직접 입력해 주세요.'),
       ));
     } catch (e) {
@@ -550,7 +550,7 @@ class StaySection extends StatelessWidget {
         for (final l in s.left) // 439차: 먼저 나간 손님
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 2),
-            child: Text('  ↳ ${_hm(l.at)} ${l.people}명 먼저 퇴실 · ${stayWon(l.total)}${l.sent ? ' (포스로 보냄)' : l.nothing ? ' (입실 때 포스에 넣음)' : ' (포스 직접 입력)'}',
+            child: Text('  ↳ ${_hm(l.at)} ${l.people}명 먼저 퇴실 · ${stayWon(l.total)}${l.sent ? ' (포스로 보냄)' : l.nothing == 'checkin' ? ' (입실 때 포스에 넣음)' : l.nothing == 'zero' ? ' (포스에 넣을 것 없음)' : ' (포스 직접 입력)'}',
                 style: const TextStyle(fontSize: 13.5, color: Colors.black54)),
           ),
       if (s != null)
