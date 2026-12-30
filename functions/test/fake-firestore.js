@@ -34,7 +34,12 @@ function createFakeFirestore() {
     set: async (v, o) => put(doc(path), v, o && o.merge),
     update: async (v) => upd(doc(path), v),
   });
-  const col = (path) => ({ path, doc: (id) => doc(`${path}/${id || `auto${++auto}`}`) });
+  const list = (path) => {
+    const ids = [...docs.keys()].filter((k) => k.startsWith(`${path}/`) && !k.slice(path.length + 1).includes('/'));
+    if (!ids.length) count.reads++; // 빈 조회도 읽기 1
+    return { docs: ids.map((k) => snap(doc(k))) };
+  };
+  const col = (path) => ({ path, isCol: true, get: async () => list(path), doc: (id) => doc(`${path}/${id || `auto${++auto}`}`) });
   const writer = () => {
     const ops = [];
     return { ops, set: (r, v, o) => ops.push(() => put(r, v, o && o.merge)), update: (r, v) => ops.push(() => upd(r, v)) };
@@ -51,7 +56,7 @@ function createFakeFirestore() {
     async runTransaction(fn) {
       const w = writer();
       const read = (f) => { if (w.ops.length) throw new Error('트랜잭션: 쓰기 뒤에 읽음'); return f(); };
-      const r = await fn({ get: async (ref) => read(() => snap(ref)), getAll: async (...refs) => read(() => refs.map(snap)), set: w.set, update: w.update });
+      const r = await fn({ get: async (ref) => read(() => (ref.isCol ? list(ref.path) : snap(ref))), getAll: async (...refs) => read(() => refs.map(snap)), set: w.set, update: w.update });
       w.ops.forEach((f) => f());
       return r;
     },

@@ -18,7 +18,8 @@ import 'package:boardpad/utils/csv_export.dart';
 
 class StockLiveException implements Exception {
   final String message;
-  StockLiveException(this.message);
+  final String code; // 445차: 서버 오류 이름 (예: NO_PACK) — 모르면 ''
+  StockLiveException(this.message, [this.code = '']);
   @override
   String toString() => message;
 }
@@ -28,6 +29,7 @@ class StockReason {
   static const names = {
     'in': '입고', 'use': '사용', 'waste': '폐기', 'count': '재고 조사', 'fix': '수량 수정', 'task': '업무', 'etc': '기타',
     'order': '주문', 'undo': '주문 되돌림', // 292차: 패드 주문 자동 차감 (서버만 씀)
+    'portion': '소분', 'revert': '되돌림', 'split': '소분 사용 변경', // 445차
     'cancel': '주문 취소', // 312차: 토스 포스 주문 취소·결제 없이 비움 → 뺀 재고 되돌림 (서버만 씀)
   };
 
@@ -47,9 +49,17 @@ class StockHistory {
   final String source;
   final String by;
   final String note;
-  const StockHistory(this.id, this.at, this.delta, this.before, this.after, this.reason, this.source, this.by, this.note);
+  final bool pack; // 445차: 소분 전 재고의 기록
+  final bool undone;
+  final Map<String, (num d, num left)> lots; // 445차: 로트 ID → (바뀐 양, 그 뒤 남은 양)
+  const StockHistory(this.id, this.at, this.delta, this.before, this.after, this.reason, this.source, this.by, this.note,
+      {this.pack = false, this.undone = false, this.lots = const {}});
 
   bool get isIn => delta > 0;
+
+  /// 되돌릴 수 있는 기록인지 (마지막 판단은 서버 — 이미 쓴 입고·소분은 서버가 막음)
+  bool get revertable =>
+      !undone && lots.isNotEmpty && const ['in', 'use', 'waste', 'etc', 'portion'].contains(reason) && source != 'order' && source != 'pos';
 
   factory StockHistory.fromMap(String id, Map<String, dynamic> d) => StockHistory(
         id,
@@ -61,7 +71,53 @@ class StockHistory {
         '${d['source'] ?? ''}',
         '${d['by'] ?? ''}',
         '${d['note'] ?? ''}',
+        pack: d['of'] == 'pack',
+        undone: d['undoneAt'] != null,
+        lots: {
+          for (final x in (d['lots'] is List ? d['lots'] as List : const []))
+            if (x is Map && x['id'] is String && x['d'] is num && x['left'] is num) x['id'] as String: (x['d'] as num, x['left'] as num),
+        },
       );
+}
+
+/// 445차: 입고·소분 한 건의 기록 (stock_items/{id}/lots/{로트}) — 처음 수량. 지금 남은 양은 품목 문서의 lots·packs
+class StockLotRecord {
+  final String id;
+  final bool pack; // true 소분 전 · false 사용 재고(소분)
+  final String exp;
+  final String on;
+  final num qty0;
+  final DateTime? at;
+  final String by;
+  const StockLotRecord(this.id, this.pack, this.exp, this.on, this.qty0, this.at, this.by);
+  factory StockLotRecord.fromMap(String id, Map<String, dynamic> d) => StockLotRecord(
+        id,
+        d['of'] == 'pack',
+        '${d['exp'] ?? ''}',
+        '${d['on'] ?? ''}',
+        d['qty0'] is num ? d['qty0'] as num : 0,
+        d['at'] is Timestamp ? (d['at'] as Timestamp).toDate() : null,
+        '${d['by'] ?? ''}',
+      );
+}
+
+/// 446차: 상품 상세의 이력 표 한 줄 = 기록 + 지금 남은 양
+class StockLotRow {
+  final String id;
+  final num? qty0; // 442차에 만든 로트는 처음 수량을 모름
+  final num left;
+  final String exp;
+  final String on;
+  const StockLotRow(this.id, this.qty0, this.left, this.exp, this.on);
+  bool get soldOut => left <= 0;
+
+  /// 기록([records], 최신 순)과 남은 로트([open])를 합쳐 최신 순으로
+  static List<StockLotRow> build(List<StockLotRecord> records, List<StockLot> open) {
+    final left = {for (final l in open) l.id: l};
+    final rows = [for (final r in records) StockLotRow(r.id, r.qty0, left.remove(r.id)?.qty ?? 0, r.exp, r.on)];
+    final rest = left.values.toList()..sort((a, b) => b.on.compareTo(a.on));
+    return [...rows, for (final l in rest) StockLotRow(l.id, null, l.qty, l.exp, l.on)];
+  }
 }
 
 class StockChange {
@@ -69,8 +125,18 @@ class StockChange {
   final String mode; // 'set' 지금 수량으로 | 'add' 더하기(빼기는 음수)
   final num value;
   final String expires; // 442차: 입고(더하기)할 때 유통기한 'YYYY-MM-DD' — 없으면 ''
-  const StockChange(this.itemId, this.mode, this.value, {this.expires = ''});
-  Map<String, dynamic> toMap() => {'itemId': itemId, 'mode': mode, 'value': value, if (expires.isNotEmpty) 'expires': expires};
+  final bool pack; // 445차: 소분 전 재고를 바꿈
+  final bool lot; // 445차: 유통기한이 없어도 입고 한 건으로 기록
+  const StockChange(this.itemId, this.mode, this.value, {this.expires = '', this.pack = false, this.lot = false});
+  Map<String, dynamic> toMap() => {'itemId': itemId, 'mode': mode, 'value': value, if (expires.isNotEmpty) 'expires': expires, if (pack) 'of': 'pack', if (lot) 'lot': true};
+
+  /// 446차: 재고 조사에서 센 숫자 {줄 ID: 숫자} → 바꿀 것 (소분 전 줄은 [kPackCountSuffix])
+  static List<StockChange> fromCounts(Map<String, num> counts) => [
+        for (final e in counts.entries)
+          e.key.endsWith(kPackCountSuffix)
+              ? StockChange(e.key.substring(0, e.key.length - kPackCountSuffix.length), 'set', e.value, pack: true)
+              : StockChange(e.key, 'set', e.value),
+      ];
 }
 
 class StockLogChange {
@@ -177,8 +243,6 @@ class Expiry {
   final String doneBy;
   final String itemId; // 320차: 연결한 재고 품목(stock_items 문서 ID) — 없으면 ''
   final String itemName; // 320차: 연결할 때의 품목 이름(재고 목록을 안 읽고 보여 주려고 같이 저장) — 예전 업무 소분 기록은 ''일 수 있음
-  final num? lotQty; // 442차: 로트면 그 수량
-  final String lotUnit;
   const Expiry({
     required this.id,
     required this.name,
@@ -192,8 +256,6 @@ class Expiry {
     this.doneBy = '',
     this.itemId = '',
     this.itemName = '',
-    this.lotQty,
-    this.lotUnit = '',
   });
 
   factory Expiry.fromMap(String id, Map<String, dynamic> d) => Expiry(
@@ -211,21 +273,12 @@ class Expiry {
         itemName: '${d['itemName'] ?? ''}',
       );
 
-  /// 442차: 재고 품목의 로트를 유통기한 목록 한 줄로 (source 'lot' — 문서가 아니라 품목 수량의 일부라 [다 씀] 없이 저절로 줄어듦)
+  /// 442차: 재고 품목의 로트를 유통기한 한 줄로 (임박 개수 세기용 — source 'lot')
   static List<Expiry> fromLots(Iterable<StockItem> items) => [
         for (final it in items)
-          for (final l in it.lots)
-            Expiry(
-              id: 'lot:${it.id}:${l.exp}',
-              name: it.name,
-              qty: '${stockNum(l.qty)}${it.unit}',
-              expires: l.exp,
-              source: 'lot',
-              itemId: it.id,
-              itemName: it.name,
-              lotQty: l.qty,
-              lotUnit: it.unit,
-            ),
+          for (final (l, unit) in [for (final l in it.lots) (l, it.unit), for (final l in it.packs) (l, it.packUnit)])
+            if (l.exp.isNotEmpty)
+              Expiry(id: 'lot:${it.id}:${l.id}', name: it.name, qty: '${stockNum(l.qty)}$unit', expires: l.exp, source: 'lot', itemId: it.id, itemName: it.name),
       ];
 
   /// 예전 유통기한 기록 + 로트를 날짜 빠른 순으로
@@ -268,14 +321,14 @@ class StockLiveService {
           )
           .timeout(const Duration(seconds: 25));
     } catch (_) {
-      throw StockLiveException('서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.');
+      throw StockLiveException('서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.', 'NETWORK'); // 시간이 넘어 끊긴 것이면 서버엔 들어갔을 수도 있음
     }
     Map<String, dynamic> j = {};
     try {
       j = Map<String, dynamic>.from(jsonDecode(utf8.decode(res.bodyBytes)) as Map);
     } catch (_) {}
     if (res.statusCode == 404 && j['message'] == null) throw StockLiveException('서버에 재고 수량 기능이 아직 배포되지 않았어요.');
-    if (res.statusCode != 200) throw StockLiveException((j['message'] ?? '저장하지 못했어요. (${res.statusCode})').toString());
+    if (res.statusCode != 200) throw StockLiveException((j['message'] ?? '저장하지 못했어요. (${res.statusCode})').toString(), '${j['error'] ?? ''}');
     return j;
   }
 
@@ -294,23 +347,74 @@ class StockLiveService {
     return (j['alerted'] as num?)?.toInt() ?? 0;
   }
 
-  /// 442차: 로트 폐기('waste' — 재고에서 뺌) · 유통기한 모르는 재고에 날짜 붙이기('label' — 수량 그대로). qty = 화면에서 본 개수
-  static Future<void> changeLot(String itemId, {required String action, required String expires, required num qty, String by = '', String source = ''}) =>
+  /// 442차: 로트 폐기('waste' — 재고에서 뺌) · 기록 없는 재고에 유통기한 붙이기('label' — 수량 그대로). qty = 화면에서 본 개수
+  static Future<void> changeLot(String itemId,
+          {required String action, String lotId = '', String expires = '', required num qty, bool pack = false, String by = '', String source = ''}) =>
       _post('/api/stock/lot', {
         'itemId': itemId,
         'action': action,
-        'expires': expires,
+        if (lotId.isNotEmpty) 'lotId': lotId,
+        if (expires.isNotEmpty) 'expires': expires,
         'qty': qty,
+        if (pack) 'of': 'pack',
         if (by.trim().isNotEmpty) 'by': by.trim(),
         if (source.isNotEmpty) 'source': source,
       });
 
-  /// 442차: 로트가 있는 품목만 구독 (유통기한 화면 — 읽기 = 로트 있는 품목 수). 매장 패드는 이미 구독 중인 재고 목록을 같이 써서 안 부름
-  static Stream<List<StockItem>> watchLotItems() => StoreScope.col('stock_items')
-      .where('lots', isNull: false)
+  /// 445차: 소분 — 소분 전 1개가 줄고 소분 [count]개가 늘어남. [key]가 같으면 두 번 보내도 한 번만(8~40자)
+  ///   소분 전이 없으면 code 'NO_PACK' → [force]로 다시 부르면 소분만 등록
+  ///   응답이 끊기면 같은 key로 한 번 더 보냄. true = 이 호출 전에 이미 들어가 있던 소분
+  static Future<bool> portion(String itemId,
+          {required num count, required String expires, required String key, bool force = false, String by = '', String source = '', String note = ''}) async {
+    final body = {
+      'itemId': itemId,
+      'count': count,
+      'expires': expires,
+      'key': key,
+      if (force) 'force': true,
+      if (by.trim().isNotEmpty) 'by': by.trim(),
+      if (source.isNotEmpty) 'source': source,
+      if (note.trim().isNotEmpty) 'note': note.trim(),
+    };
+    try {
+      return (await _post('/api/stock/portion', body))['already'] == true;
+    } on StockLiveException catch (e) {
+      if (e.code != 'NETWORK') rethrow;
+      await _post('/api/stock/portion', body);
+      return false;
+    }
+  }
+
+  /// 445차: 입고·사용·폐기·소분 되돌리기
+  static Future<void> revert(String itemId, String historyId, {String by = '', String source = ''}) =>
+      _post('/api/stock/undo', {'itemId': itemId, 'historyId': historyId, if (by.trim().isNotEmpty) 'by': by.trim(), if (source.isNotEmpty) 'source': source});
+
+  /// 445차: 소분 사용 켜기·끄기 (관리자 웹·사장님만)
+  static Future<void> setSplit(String itemId, bool on, {String unit = ''}) =>
+      _post('/api/stock/split', {'itemId': itemId, 'on': on, if (unit.trim().isNotEmpty) 'unit': unit.trim()});
+
+  static CollectionReference<Map<String, dynamic>> _itemSub(String itemId, String name) => StoreScope.col('stock_items').doc(itemId).collection(name);
+
+  /// 446차: 입고·소분 기록 (최신 순)
+  static Stream<List<StockLotRecord>> watchLots(String itemId, {int limit = 50}) => _itemSub(itemId, 'lots')
+      .orderBy('at', descending: true)
+      .limit(limit)
       .snapshots()
       .metered()
-      .map((s) => [for (final d in s.docs) StockItem.fromMap(d.id, d.data())].where((e) => e.active).toList());
+      .map((s) => [for (final d in s.docs) StockLotRecord.fromMap(d.id, d.data())]);
+
+  static Future<List<StockLotRecord>> loadLots(String itemId) async {
+    final s = await _itemSub(itemId, 'lots').orderBy('at', descending: true).limit(csvLimit).get().metered();
+    return [for (final d in s.docs) StockLotRecord.fromMap(d.id, d.data())];
+  }
+
+  /// 446차: 로트 하나의 변동 내역 (오래된 것부터 — 같음 조건 하나라 색인 없음)
+  static Future<List<StockHistory>> lotHistory(String itemId, String lotId) async {
+    final s = await _itemSub(itemId, 'history').where('lotIds', arrayContains: lotId).get().metered();
+    final list = [for (final d in s.docs) StockHistory.fromMap(d.id, d.data())];
+    final zero = DateTime.fromMillisecondsSinceEpoch(0);
+    return list..sort((a, b) => (a.at ?? zero).compareTo(b.at ?? zero));
+  }
 
   /// 292차: 패드 주문 자동 차감 되돌리기 (관리자 웹·매장 패드·사장님) — 뺀 만큼 다시 더함, 한 번만
   static Future<void> undoOrder(String logId) async {
@@ -484,6 +588,35 @@ class StockLiveService {
         [
           for (final e in list)
             [e.createdAt, e.name, e.qty, e.expires, e.source == 'task' ? '업무(소분)' : '직접', e.by, Expiry.statusNames[e.status] ?? e.status, e.doneAt, e.doneBy, e.itemName],
+        ],
+      );
+
+  /// 446차: 현재 재고 CSV — 남아 있는 입고·소분 건마다 한 줄, 기록 없는 재고·품절 상품도 한 줄
+  static String itemsCsv(List<StockItem> items) => toCsv(
+        ['제품명', '카테고리', '구분', '남은 양', '단위', '유통기한', '입고·소분 날짜', '상태'],
+        [
+          for (final it in items)
+            for (final (label, qty, unit, lots, unknown) in [
+              if (it.split) ('소분 전', it.packQty, it.packUnit, it.packs, it.unknownPack),
+              (it.split ? '소분' : '재고', it.qty, it.unit, it.lots, it.unknownQty),
+            ]) ...[
+              for (final l in lots) [it.name, it.category, label, l.qty, unit, l.exp, l.on, '미품절'],
+              if (unknown > 0) [it.name, it.category, label, unknown, unit, '', '', '미품절'],
+              if ((qty ?? 0) <= 0) [it.name, it.category, label, qty, unit, '', '', qty == null ? '' : '품절'],
+            ],
+        ],
+      );
+
+  /// 446차: 상품 하나의 입고·소분 이력 CSV
+  static String lotsCsv(StockItem it, List<StockLotRecord> records) => toCsv(
+        ['제품명', '구분', '수량', '남은 양', '단위', '유통기한', '날짜', '품절 여부', '한 사람'],
+        [
+          for (final pack in [if (it.split) true, false])
+            for (final r in StockLotRow.build([for (final x in records) if (x.pack == pack) x], pack ? it.packs : it.lots))
+              [
+                it.name, it.split ? (pack ? '소분 전' : '소분') : '입고', r.qty0, r.left, pack ? it.packUnit : it.unit, r.exp, r.on, r.soldOut ? '품절' : '미품절',
+                records.where((x) => x.id == r.id).firstOrNull?.by ?? '',
+              ],
         ],
       );
 }

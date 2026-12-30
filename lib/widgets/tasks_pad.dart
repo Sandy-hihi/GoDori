@@ -383,7 +383,7 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
   final Map<String, bool> _fCheck = {};
   final Map<String, String> _fChoice = {};
   final List<_ExpiryRow> _rows = [_ExpiryRow()];
-  Map<String, num?> _stockQty = const {}; // 377차: 소분 품목에 이은 재고 품목의 지금 수량(재고 ID → 수량)
+  Map<String, StockItem>? _stock; // 377차: 소분 품목에 이은 재고 품목(재고 ID → 품목). null = 아직 안 읽음
   bool _busy = false;
   String? _error;
 
@@ -403,8 +403,8 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
   /// 377차: 소분 완료 창을 열 때 이은 재고 품목의 지금 수량을 한 번 읽음(품목마다 읽기 1) — 실패해도 입력은 그대로 됨
   Future<void> _loadStockQty() async {
     try {
-      final q = await StockService.loadQtys([for (final p in t.portions) p.stockItemId]);
-      if (mounted) setState(() => _stockQty = q);
+      final q = await StockService.loadSome([for (final p in t.portions) p.stockItemId]);
+      if (mounted) setState(() => _stock = q);
     } catch (_) {}
   }
 
@@ -463,6 +463,60 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
     return null;
   }
 
+  /// 446차: 소분한 것을 재고에 — 소분 쓰는 상품은 소분(소분 전 1개 줄고 소분이 늘어남), 아니면 유통기한과 함께 더함
+  ///   못 넣은 것은 유통기한을 잃지 않게 따로 적는 유통기한 목록에 남기고 안내 글을 돌려줌
+  Future<String?> _savePortions(List<({PortionLink link, num count, String expires})> list, String logId, String who) async {
+    final failed = <String>[];
+    final noPack = <String>[];
+    var stock = _stock ?? const <String, StockItem>{};
+    var known = true; // 품목을 다 읽었는지 — 못 읽었으면 소분 상품인지 서버에 먼저 물어봄
+    try {
+      final missing = {for (final p in list) p.link.stockItemId}.where((id) => !stock.containsKey(id)).toList();
+      if (missing.isNotEmpty) stock = {...stock, ...await StockService.loadSome(missing)};
+    } catch (_) {
+      known = false;
+    }
+    for (final (i, p) in list.indexed) {
+      final id = p.link.stockItemId;
+      final item = stock[id];
+      Future<void> plain() =>
+          StockLiveService.changeQty([StockChange(id, 'add', p.count, expires: p.expires, lot: true)], source: 'task', by: who, note: t.title);
+      Future<void> send(bool force) => StockLiveService.portion(id,
+          count: p.count, expires: p.expires, key: '$logId-$i', force: force, by: who, source: 'task', note: t.title);
+      try {
+        if (item == null && known) throw StockLiveException('재고 품목이 지워졌어요. 사장님께 업무 설정을 다시 이어 달라고 해 주세요.');
+        if (item != null && !item.split) {
+          await plain();
+        } else {
+          try {
+            await send(false);
+          } on StockLiveException catch (e) {
+            if (e.code == 'NOT_SPLIT') {
+              await plain();
+            } else if (e.code == 'NO_PACK') {
+              await send(true); // 이미 소분한 것이니 소분 수량은 넣고, 소분 전이 비어 있던 것만 알려 줌
+              noPack.add(p.link.stockName);
+            } else {
+              rethrow;
+            }
+          }
+        }
+      } catch (e) {
+        if (e is StockLiveException && e.code == 'NETWORK') {
+          failed.add('${p.link.stockName}: 응답이 끊겼어요. 재고에 들어갔는지 확인해 주세요');
+          continue; // 들어갔을 수도 있어서 유통기한을 따로 또 만들지 않음
+        }
+        failed.add('${p.link.stockName}: $e');
+        try {
+          await StockLiveService.addExpiry(name: p.link.name, qty: '${p.count}', expires: p.expires, source: 'task', by: who, itemId: id, itemName: p.link.stockName, taskLogId: logId);
+        } catch (_) {}
+      }
+    }
+    if (failed.isNotEmpty) return '\'${t.title}\' 완료는 저장했는데 재고에 넣지 못한 것이 있어요 — ${failed.join(' / ')}';
+    if (noPack.isNotEmpty) return '소분은 넣었어요. ${noPack.toSet().join(', ')}의 소분 전 재고가 0이라 줄이지 못했으니 입고를 확인해 주세요.';
+    return null;
+  }
+
   String get _who => (widget.fixedName ?? (widget.staff.isEmpty ? _typedName.text : (_name ?? _typedName.text))).trim();
 
   Future<void> _save() async {
@@ -484,9 +538,9 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
       customStock = stock;
     }
     // 314차: 재고 품목을 이은 소분 품목 → 입력한 재고 수를 재고에도 넣음
-    final stockChanges = <StockChange>[];
+    final portions = <({PortionLink link, num count, String expires})>[]; // 446차: 한 줄 = 소분 한 번(봉지 하나)
+    final separate = <ExpiryEntry>[]; // 재고 품목을 안 이은 소분 — 따로 적는 유통기한으로
     if (problem == null && t.kind == TaskKind.expiry) {
-      const mode = 'add'; // 377차: 소분은 늘 방금 소분한 수만 적어 기존 재고에 더함
       for (final r in _rows) {
         final n = r.name.text.trim();
         if (n.isEmpty && r.qty.text.trim().isEmpty && r.expires == null) continue;
@@ -501,16 +555,28 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
             problem = '\'$n\' 소분한 개수를 숫자로 적어 주세요.';
             break;
           }
-          final at = stockChanges.indexWhere((c) => c.itemId == link.stockItemId);
-          if (at >= 0) {
-            stockChanges[at] = StockChange(link.stockItemId, 'add', stockChanges[at].value + q);
-          } else {
-            stockChanges.add(StockChange(link.stockItemId, mode, q));
-          }
         }
         final e = r.expires!;
-        items.add(ExpiryEntry(n, r.qty.text.trim(),
-            '${e.year}-${e.month.toString().padLeft(2, '0')}-${e.day.toString().padLeft(2, '0')}'));
+        final day = '${e.year}-${e.month.toString().padLeft(2, '0')}-${e.day.toString().padLeft(2, '0')}';
+        final entry = ExpiryEntry(n, r.qty.text.trim(), day);
+        items.add(entry);
+        if (link == null) {
+          separate.add(entry);
+        } else {
+          final item = _stock?[link.stockItemId];
+          if (item != null && item.split) {
+            // 서버가 거절할 날짜는 업무를 완료로 저장하기 전에 막음
+            final today = dateKey(kst(DateTime.now()));
+            final src = item.nextPackExp(today);
+            if (day.compareTo(today) < 0) problem = '\'$n\' 소분 유통기한이 이미 지난 날짜예요.';
+            if (problem == null && src.isNotEmpty && src.compareTo(today) >= 0 && day.compareTo(src) > 0 && !portions.any((p) => p.link.stockItemId == link.stockItemId)) {
+              problem = '\'$n\' 소분 유통기한이 원래 유통기한($src)보다 늦어요.';
+            }
+            if (problem != null) break;
+          }
+          final q = num.parse(r.qty.text.trim());
+          if (q > 0) portions.add((link: link, count: q, expires: day));
+        }
       }
       if (problem == null && items.isEmpty) problem = '소분한 품목을 하나 이상 적어 주세요.';
     }
@@ -532,6 +598,7 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
         value: value,
         note: _note.text,
         items: items,
+        expiries: separate,
         answers: answers,
       );
       widget.onName?.call(who);
@@ -550,13 +617,7 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
           stockWarn = '\'${t.title}\' 완료는 저장했는데 재고(${t.stockName})에 넣지 못했어요: $e';
         }
       }
-      if (stockChanges.isNotEmpty) {
-        try {
-          await StockLiveService.changeQty(stockChanges, source: 'task', by: who, note: t.title);
-        } catch (e) {
-          stockWarn = '\'${t.title}\' 완료·유통기한은 저장했는데 재고에 넣지 못했어요: $e';
-        }
-      }
+      if (portions.isNotEmpty) stockWarn = await _savePortions(portions, logId, who) ?? stockWarn;
       // 317차: 직접 만든 유형 — 숫자 칸에 이은 재고 반영 + 사장님 알림
       if (customStock.isNotEmpty) {
         try {
@@ -732,8 +793,8 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
                 if (t.portionFor(r.name.text.trim()) != null)
                   Builder(builder: (context) {
                     final link = t.portionFor(r.name.text.trim())!;
-                    final has = _stockQty.containsKey(link.stockItemId);
-                    final cur = _stockQty[link.stockItemId];
+                    final has = _stock != null;
+                    final cur = _stock?[link.stockItemId]?.qty;
                     return Container(
                       margin: const EdgeInsets.only(bottom: 8),
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -822,11 +883,13 @@ class _TaskCompleteDialogState extends State<TaskCompleteDialog> {
                     padding: const EdgeInsets.only(top: 4, left: 2),
                     child: Builder(builder: (context) {
                       final link = t.portionFor(r.name.text.trim())!;
-                      final cur = _stockQty[link.stockItemId];
+                      final item = _stock?[link.stockItemId];
+                      final cur = item?.qty;
                       final add = num.tryParse(r.qty.text.trim());
                       final sum = (cur != null && add != null && add >= 0) ? ' → ${_fmtQty(cur)} + ${_fmtQty(add)} = ${_fmtQty(cur + add)}개가 돼요' : '';
                       return Text(
-                        '방금 소분한 개수만 적어 주세요. 재고 \'${link.stockName}\'에 이 수만큼 더해져요.$sum',
+                        '방금 소분한 개수만 적어 주세요. 재고 \'${link.stockName}\'에 이 수만큼 더해져요.$sum'
+                        '${item != null && item.split ? '\n소분 전 재고는 한 줄마다 1${item.packUnit}씩 줄어요 (지금 ${stockNum(item.packQty)}${item.packUnit}). 여러 봉지를 뜯었으면 줄을 나눠 적어 주세요.' : ''}',
                         style: const TextStyle(fontSize: 13, color: Colors.black54),
                       );
                     }),

@@ -747,7 +747,7 @@ exports.popularRanks = onSchedule(
 );
 
 // 364차: 오래된 기록 자동 정리 — 매일 05:20(한국, 영업 시간 밖). 패드 주문 14개월 · 재고 기록 14개월 · 업무 기록 6개월 · 직원 호출 3개월
-//   품목별 재고 이력(stock_items/*/history)도 14개월. 매장·종류마다 하루 최대 2,000건 지움(남으면 다음 날). 비용: 지우는 문서마다 읽기 1 + 삭제 1 (src/retention.js)
+//   재고 입출고·품목별 이력은 445차부터 안 지움. 매장·종류마다 하루 최대 2,000건 지움(남으면 다음 날). 비용: 지우는 문서마다 읽기 1 + 삭제 1 (src/retention.js)
 exports.recordRetention = onSchedule(
   {
     region: REGION,

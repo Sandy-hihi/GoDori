@@ -178,7 +178,9 @@ service cloud.firestore {
         allow create, update: if isAdmin() && stockOn()
                               && request.resource.data.keys().hasOnly(['name', 'category', 'unit', 'order', 'minQty', 'active', 'memo', 'createdAt', 'updatedAt',
                                                                         'qty', 'qtyAt', 'qtyBy', 'lowAlertDay', 'alertOn',
-                                                                        'lots']) // 239차: 지금 수량(서버가 씀)·부족 알림 · 442차: lots(유통기한별 수량, 서버가 씀)
+                                                                        'lots', // 239차: 지금 수량(서버가 씀)·부족 알림 · 442차: lots(유통기한별 수량, 서버가 씀)
+                                                                        // 445차: 소분 전 재고(서버가 씀) + 소분 설정(단위·발주 기준·소분 후 며칠)
+                                                                        'split', 'splitAt', 'packQty', 'packs', 'packUnit', 'packMin', 'portionDays', 'packAlertDay', 'shortDay'])
                               && request.resource.data.name is string
                               && request.resource.data.name.size() >= 1
                               && request.resource.data.name.size() <= 60;
@@ -202,6 +204,11 @@ service cloud.firestore {
       }
       // 239차: 품목마다 입출고 기록(토스 재고관리처럼 품목 상세 표) — 서버만 씀
       match /stock_items/{itemId}/history/{hid} {
+        allow read: if stockUser();
+        allow write: if false;
+      }
+      // 445차: 입고·소분 한 건마다 기록(처음 수량·유통기한·날짜) — 서버만 씀
+      match /stock_items/{itemId}/lots/{lotId} {
         allow read: if stockUser();
         allow write: if false;
       }

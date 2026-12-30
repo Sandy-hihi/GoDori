@@ -796,11 +796,12 @@ class TaskService {
     num? value,
     String note = '',
     List<ExpiryEntry> items = const [],
+    List<ExpiryEntry>? expiries, // 446차: 따로 적는 유통기한 목록에 넣을 것 (null이면 items 모두) — 재고 품목을 이은 소분은 재고 쪽에 유통기한이 들어가서 뺌
     List<TaskAnswer> answers = const [],
   }) async {
     final batch = FirebaseFirestore.instance.batch();
     final logRef = _logs.doc();
-    for (final e in items.take(20)) {
+    for (final e in (expiries ?? items).take(20)) {
       batch.set(
         StoreScope.col('expiries').doc(),
         StockLiveService.expiryDoc(name: e.name, qty: e.qty, expires: e.expires, source: 'task', by: doneBy, taskLogId: logRef.id),

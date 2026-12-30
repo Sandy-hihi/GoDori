@@ -19,7 +19,7 @@ test('보관 기준 날짜 — 한국 날짜, 달 끝 처리, 해 넘김', () =>
   const plan = retentionPlan(now);
   assert.deepEqual(plan.map((p) => [p.col, p.months]), RULES.map((r) => [r.col, r.months]));
   assert.deepEqual(Object.fromEntries(plan.map((p) => [p.col, p.months])), {
-    orders: 14, staff_calls: 3, stockLogs: 14, stockReports: 14, expiries: 14, stock_counts: 14, taskLogs: 6, stock_items: 14,
+    orders: 14, staff_calls: 3, stockReports: 14, stock_counts: 14, taskLogs: 6, // 445차: 재고 입출고·유통기한 기록은 계속 보관
   });
 });
 
@@ -43,15 +43,15 @@ test('매장마다 기간 지난 것만 지움 (경계 날짜는 남김)', async
   const logs = [];
   const r = await runRetention({ data: createMemoryRetention(stores), nowMs: now, log: (m) => logs.push(m) });
   assert.equal(r.stores, 2);
-  assert.equal(r.deleted, 6);
+  assert.equal(r.deleted, 4);
   assert.deepEqual(stores.platform6.orders.map((d) => d.id), ['edge', 'new']);
   assert.deepEqual(stores.platform6.staff_calls.map((d) => d.id), ['c2']);
   assert.deepEqual(stores.platform6.taskLogs.map((d) => d.id), ['t2']);
-  assert.deepEqual(stores.platform6.stockLogs, []);
-  assert.deepEqual(stores.platform6['stock_items/*/history'].map((d) => d.id), ['h2']);
+  assert.equal(stores.platform6.stockLogs.length, 1); // 445차: 오래돼도 안 지움
+  assert.deepEqual(stores.platform6['stock_items/*/history'].map((d) => d.id), ['h1', 'h2']);
   assert.equal(stores.platform6.stock_items.length, 1);
   assert.deepEqual(stores.test1.orders, []);
-  assert.deepEqual(r.byRule, { orders: 2, staff_calls: 1, taskLogs: 1, stockLogs: 1, stock_items: 1 });
+  assert.deepEqual(r.byRule, { orders: 2, staff_calls: 1, taskLogs: 1 });
   assert.equal(r.errors.length, 0);
   assert.ok(logs.some((l) => l.includes('platform6 패드 주문 1건')));
 });

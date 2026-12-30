@@ -22,10 +22,38 @@ void main() {
     final m = Expiry.merged([old], [it, cola]);
     expect(m.map((e) => e.expires).toList(), ['2026-12-31', '2027-01-15', '2027-03-31']);
     expect(m.first.qty, '2팩');
-    expect(m.first.lotQty, 2);
     expect(m.first.daysLeft(DateTime.utc(2026, 12, 30, 16)), 0); // 한국 12/31 01시
     expect(const StockChange('m', 'add', 2, expires: '2027-01-01').toMap()['expires'], '2027-01-01');
     expect(const StockChange('m', 'add', 2).toMap().containsKey('expires'), false);
+  });
+
+  test('446차 소분 쓰는 상품: 빠른 유통기한·품절·부족·조사 줄·이력 줄', () {
+    final it = StockItem.fromMap('ck', {
+      'name': '치킨', 'unit': '개', 'qty': 5, 'minQty': 3, 'split': true, 'packQty': 3, 'packUnit': '봉', 'packMin': 4,
+      'lots': [{'id': 'b', 'exp': '2027-01-20', 'on': '2026-12-30', 'qty': 5}],
+      'packs': [{'id': 'p2', 'exp': '2027-01-31', 'on': '2026-12-02', 'qty': 1}, {'id': 'p1', 'exp': '2027-01-31', 'on': '2026-12-01', 'qty': 1}, {'id': 'p0', 'exp': '', 'on': '2026-12-03', 'qty': 1}],
+    });
+    expect(it.packs.map((l) => l.id).toList(), ['p0', 'p1', 'p2']);
+    expect(it.firstExp, '2027-01-20');
+    expect(it.low, isTrue); // 소분 전 3 < 4
+    expect(it.soldOut, isFalse);
+    expect(it.unknownPack, 0);
+    expect(it.nextPackExp('2026-12-30'), ''); // 날짜 안 적은 것부터 뜯음
+    final old2 = StockItem.fromMap('l', {'name': 'l', 'split': true, 'packQty': 2, 'packs': [{'id': 'a', 'exp': '2026-12-01', 'qty': 1}, {'id': 'b', 'exp': '2027-01-31', 'qty': 1}]});
+    expect(old2.nextPackExp('2026-12-30'), '2027-01-31'); // 지난 봉지는 맨 나중
+    expect(old2.nextPackExp('2027-03-01'), '2026-12-01');
+    expect(StockItem.fromMap('x', {'name': 'x', 'split': true, 'qty': 0, 'packQty': 0}).soldOut, isTrue);
+    expect(StockItem.fromMap('x', {'name': 'x'}).soldOut, isFalse); // 아직 모름 = 빈칸
+    expect(stockCountRows([cola, it]).map((e) => e.id).toList(), ['a', 'ck__pack', 'ck']);
+    final ch = StockChange.fromCounts({'ck__pack': 2, 'ck': 7}).map((c) => c.toMap()).toList();
+    expect(ch[0], {'itemId': 'ck', 'mode': 'set', 'value': 2, 'of': 'pack'});
+    expect(ch[1], {'itemId': 'ck', 'mode': 'set', 'value': 7});
+    final rows = StockLotRow.build(const [
+      StockLotRecord('p2', true, '2027-01-31', '2026-12-02', 2, null, ''),
+      StockLotRecord('gone', true, '2027-01-31', '2026-11-01', 4, null, ''),
+    ], [const StockLot('2027-01-31', 1, id: 'p2', on: '2026-12-02'), const StockLot('2027-02-01', 3, id: 'old', on: '')]);
+    expect(rows.map((r) => (r.id, r.qty0, r.left, r.soldOut)).toList(), [('p2', 2, 1, false), ('gone', 4, 0, true), ('old', null, 3, false)]);
+    expect(StockLiveService.itemsCsv([it]).split('\r\n').length, 6); // 머리 + 소분 전 3 + 소분 1 + 끝 빈 줄
   });
 
   test('정렬·카테고리 묶기: 순서대로, 카테고리는 첫 항목 순서', () {

@@ -538,15 +538,15 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
         child: ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
           leading: const Icon(Icons.inventory_outlined, color: kAdminAccent, size: 30),
-          title: const Text('현재 재고', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)), // 258차: 지금 재고 → 현재 재고
-          subtitle: const Text('품목별 수량 확인 · 입고·출고', maxLines: 1, overflow: TextOverflow.ellipsis), // 258차: 한 줄로
+          title: const Text('재고', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)), // 258차: 지금 재고 → 현재 재고
+          subtitle: const Text('상품별 수량·유통기한 · 입고·소분·사용', maxLines: 1, overflow: TextOverflow.ellipsis), // 258차: 한 줄로
           trailing: const Icon(Icons.chevron_right),
           onTap: () => Navigator.of(context).push(MaterialPageRoute(
             builder: (_) => Scaffold(
-              appBar: AppBar(title: const Text('현재 재고', style: TextStyle(fontWeight: FontWeight.bold))),
+              appBar: AppBar(title: const Text('재고', style: TextStyle(fontWeight: FontWeight.bold))),
               body: Padding(
                 padding: const EdgeInsets.all(12),
-                child: StockBoard(by: widget.session.by, source: 'phone'),
+                child: StockBoard(by: widget.session.by, source: 'phone', onEdit: widget.session.owner ? editOwnerItem : null),
               ),
             ),
           )),
@@ -696,7 +696,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
 
   Future<void> _start() async {
     if (_starting) return;
-    final items = _items ?? const <StockItem>[];
+    final items = stockCountRows(_items ?? const <StockItem>[]);
     // 247차: 직원은 로그인한 이름으로 (사장님은 지난번에 쓴 이름)
     final name = TextEditingController(text: widget.session.owner ? await StockAuth.lastCounter() : widget.session.name);
     if (!mounted) return;
@@ -811,7 +811,7 @@ class _StockHomeScreenState extends State<StockHomeScreen> {
         _infoCard(Icons.info_outline, '셀 항목이 아직 없어요',
             widget.session.owner ? '위 [품목 관리] → [품목 추가]로 만들면 여기에 바로 나와요.' : '사장님이 품목을 만들면 여기에 바로 나와요.')
       else ...[
-        for (final c in open) _openCard(c, items.length),
+        for (final c in open) _openCard(c, stockCountRows(items).length),
         SizedBox(
           height: 64,
           child: ElevatedButton.icon(
@@ -962,7 +962,7 @@ class _StockCountScreenState extends State<StockCountScreen> {
     }
 
     _subs.add(StockService.watchItems(activeOnly: true).listen((v) {
-      if (mounted) setState(() => _items = v);
+      if (mounted) setState(() => _items = stockCountRows(v)); // 446차: 소분 쓰는 상품은 두 줄
     }, onError: fail));
     _subs.add(StockService.watchCount(widget.countId).listen((v) {
       if (mounted) {
@@ -1131,7 +1131,7 @@ class _StockCountScreenState extends State<StockCountScreen> {
     if (!queued && c.counts.isNotEmpty) {
       try {
         await StockLiveService.changeQty(
-          [for (final e in c.counts.entries) StockChange(e.key, 'set', e.value)],
+          StockChange.fromCounts(c.counts),
           source: 'count',
           by: c.counter,
           countId: widget.countId,
@@ -1589,7 +1589,7 @@ class _StockResultScreenState extends State<StockResultScreen> {
     }
 
     _subs.add(StockService.watchItems().listen((v) {
-      if (mounted) setState(() => _items = v);
+      if (mounted) setState(() => _items = stockCountRows(v)); // 446차: 소분 쓰는 상품은 두 줄
     }, onError: fail));
     _subs.add(StockService.watchCount(widget.countId).listen((v) {
       if (mounted) {

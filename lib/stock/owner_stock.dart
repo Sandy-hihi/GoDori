@@ -8,7 +8,7 @@ import 'package:boardpad/services/task_service.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/period_logs.dart';
 import 'package:boardpad/widgets/stock_order_undo.dart';
-import 'package:boardpad/widgets/stock_pad.dart';
+import 'package:boardpad/widgets/stock_board.dart';
 
 /// 259차: 사장님 재고 앱(master로 로그인)에만 보이는 것
 ///   홈 요약 3칸(부족 품목 · 받은 신고 · 유통기한 임박) + 사장님 메뉴(품목 관리 · 입출고 기록 · 업무 현황 · 유통기한)
@@ -793,15 +793,25 @@ class _OwnerTasksScreenState extends State<OwnerTasksScreen> {
 
 // ───────────────────────── 유통기한 ─────────────────────────
 
+/// 446차: 유통기한 빠른 순으로 연 재고 목록
 class OwnerExpiryScreen extends StatelessWidget {
   const OwnerExpiryScreen({super.key});
 
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('유통기한', style: TextStyle(fontWeight: FontWeight.bold))),
-        body: Padding(
-          padding: const EdgeInsets.all(12),
-          child: const ExpiryBoardLive(by: '사장님'),
+        body: const Padding(
+          padding: EdgeInsets.all(12),
+          child: StockBoard(by: '사장님', source: 'phone', initialSort: 'exp', onEdit: editOwnerItem),
         ),
       );
+}
+
+/// 재고 목록·상세의 [상품 정보 고치기] (사장님 재고 앱) — 같은 이름 확인용으로 품목 목록을 한 번 읽음
+void editOwnerItem(BuildContext context, StockItem item) async {
+  List<StockItem> all = const [];
+  try {
+    all = await StockService.loadItems();
+  } catch (_) {}
+  if (context.mounted) await showOwnerItemForm(context, item, all);
 }

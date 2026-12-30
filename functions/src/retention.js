@@ -1,6 +1,6 @@
 'use strict';
 // 364차: 오래된 기록 자동 정리 — 매일 새벽(한국 시간 05:20) 서버가 매장마다 보관 기간이 지난 기록을 지움 (index.js recordRetention)
-//   사용자 결정(2026-12-13): 패드 주문 14개월 · 재고 기록 14개월 · 업무 기록 6개월 · 직원 호출 3개월
+//   사용자 결정(2026-12-13): 패드 주문 14개월 · 재고 조사·신고 14개월(입출고 이력은 445차부터 계속 보관) · 업무 기록 6개월 · 직원 호출 3개월
 //   TTL(문서마다 expireAt) 대신 서버가 날짜로 찾아 지우는 이유: 직원 호출·업무 기록·재고 조사는 패드·폰 앱이 직접 만들어서
 //   expireAt을 넣으려면 앱 업데이트·보안 규칙이 같이 바뀌어야 하고, 이미 쌓인 예전 문서엔 적용이 안 됨.
 //   비용: 지우는 문서마다 읽기 1 + 삭제 1(평소 하루 수십 건), 매장 목록 읽기(매장 수), 함수 하루 1번.
@@ -14,13 +14,10 @@ const BATCH = 400;
 const RULES = [
   { col: 'orders', field: 'timestamp', type: 'ts', months: 14, label: '패드 주문' }, // 손님 폰 주문(guest)도 같은 컬렉션
   { col: 'staff_calls', field: 'timestamp', type: 'ts', months: 3, label: '직원 호출' },
-  { col: 'stockLogs', field: 'at', type: 'ts', months: 14, label: '재고 입출고 기록' },
   { col: 'stockReports', field: 'at', type: 'ts', months: 14, label: '재고 부족 신고' },
-  { col: 'expiries', field: 'createdAt', type: 'ts', months: 14, label: '유통기한 기록' },
   { col: 'stock_counts', field: 'startedAt', type: 'ts', months: 14, label: '재고 조사' },
   { col: 'taskLogs', field: 'date', type: 'dateKey', months: 6, label: '업무 기록' },
-  // 품목별 재고 이력(stock_items/{품목}/history) — 입출고 기록(stockLogs)과 같은 사건을 품목마다 나눠 둔 것이라 같이 14개월 (364차 사용자 결정)
-  { col: 'stock_items', sub: 'history', field: 'at', type: 'ts', months: 14, label: '품목별 재고 이력' },
+  // 445차(2026-12-30 재고 개선 요청서 2.5): 재고 입출고 기록(stockLogs)·품목별 이력(stock_items/*/history)·유통기한 기록(expiries)은 지우지 않고 계속 보관 (예전 14개월)
 ];
 
 // 한국 날짜로 [months]개월 전 그날 0시 (UTC ms) — 예: 2027-02-13 → 14개월 전 2025-12-13 0시(한국)

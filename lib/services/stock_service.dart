@@ -15,15 +15,27 @@ import 'package:boardpad/services/store_scope.dart';
 ///        재고 앱에서 '재고 조사 시작' → 항목마다 숫자를 넣으면 바로 counts.{항목ID}에 저장(인터넷이 끊겨도 휴대폰에 모았다가 올림)
 ///        → '조사 끝내기'면 status 'done' + 그때 항목 이름·단위(items)를 같이 저장(나중에 항목 이름을 바꾸거나 지워도 기록은 그대로)
 /// 442차: 로트 — 유통기한별 수량 (서버 functions/src/stock-lots.js가 씀, 빠른 날짜 순). 합이 qty보다 적으면 나머지는 '유통기한 모름'
+///   445차: 입고·소분 한 건 = 로트 하나(id). exp ''= 유통기한 안 적음, on = 들어온 날
 class StockLot {
-  final String exp; // 'YYYY-MM-DD'
+  final String exp; // 'YYYY-MM-DD' 또는 ''
   final num qty;
-  const StockLot(this.exp, this.qty);
+  final String id;
+  final String on; // 'YYYY-MM-DD' 또는 ''
+  const StockLot(this.exp, this.qty, {this.id = '', this.on = ''});
 
   static List<StockLot> listFrom(Object? raw) => [
         for (final x in (raw is List ? raw : const []))
-          if (x is Map && x['exp'] is String && x['qty'] is num && (x['qty'] as num) > 0) StockLot(x['exp'] as String, x['qty'] as num),
-      ]..sort((a, b) => a.exp.compareTo(b.exp));
+          if (x is Map && x['exp'] is String && x['qty'] is num && (x['qty'] as num) > 0)
+            StockLot(
+              x['exp'] as String,
+              x['qty'] as num,
+              id: x['id'] is String ? x['id'] as String : 'x${x['exp']}', // 442차 로트는 id가 없음 (서버와 같은 규칙)
+              on: x['on'] is String ? x['on'] as String : '',
+            ),
+      ]..sort((a, b) {
+          final c = a.exp.compareTo(b.exp);
+          return c != 0 ? c : a.on.compareTo(b.on);
+        });
 }
 
 class StockItem {
@@ -40,6 +52,13 @@ class StockItem {
   final String qtyBy;
   final bool alertOn; // 239차: 적정 재고보다 적어지면 사장님 폰 알림
   final List<StockLot> lots; // 442차: 유통기한별 수량
+  // 445차: 소분 쓰는 상품 — qty·lots·unit·minQty는 소분, 아래는 소분 전
+  final bool split;
+  final num? packQty;
+  final List<StockLot> packs;
+  final String packUnit;
+  final num? packMin; // 이보다 적으면 '발주 필요'
+  final int? portionDays; // 소분 후 며칠까지 쓰는지 (소분 창의 유통기한 자동 채움)
 
   const StockItem({
     required this.id,
@@ -55,7 +74,40 @@ class StockItem {
     this.qtyBy = '',
     this.alertOn = false,
     this.lots = const [],
+    this.split = false,
+    this.packQty,
+    this.packs = const [],
+    this.packUnit = '봉',
+    this.packMin,
+    this.portionDays,
   });
+
+  bool get packLow => split && packQty != null && packMin != null && packQty! < packMin!;
+
+  /// 남은 재고가 하나도 없음 (수량을 아직 모르면 false)
+  bool get soldOut => split ? (qty ?? 0) <= 0 && (packQty ?? 0) <= 0 && (qty != null || packQty != null) : qty != null && qty! <= 0;
+
+  /// 남아 있는 것 중 가장 빠른 유통기한 ('' = 적은 것이 없음)
+  String get firstExp {
+    var best = '';
+    for (final l in [...lots, ...packs]) {
+      if (l.exp.isNotEmpty && (best.isEmpty || l.exp.compareTo(best) < 0)) best = l.exp;
+    }
+    return best;
+  }
+
+  /// 다음에 뜯을 소분 전 재고의 유통기한 — 서버와 같은 순서(이력 없는 것 → 날짜 안 적은 것 → 안 지난 것 중 빠른 것 → 지난 것). 모르면 ''
+  ///   [today] = 한국 날짜 'YYYY-MM-DD'
+  String nextPackExp(String today) {
+    if (unknownPack > 0 || packs.isEmpty) return '';
+    return packs.where((l) => l.exp.isEmpty || l.exp.compareTo(today) >= 0).firstOrNull?.exp ?? packs.first.exp;
+  }
+
+  /// 기록(로트) 없이 세어진 소분 전 수량
+  num get unknownPack {
+    final u = (packQty ?? 0) - packs.fold<num>(0, (n, l) => n + l.qty);
+    return u <= 0 ? 0 : (u * 1000).round() / 1000;
+  }
 
   /// 442차: 유통기한을 모르는 수량 (지금 수량 − 로트 합)
   num get unknownQty {
@@ -64,7 +116,7 @@ class StockItem {
   }
 
   /// 239차: 지금 수량이 적정 재고보다 적은지
-  bool get low => qty != null && minQty != null && qty! < minQty!;
+  bool get low => (qty != null && minQty != null && qty! < minQty!) || packLow;
 
   factory StockItem.fromMap(String id, Map<String, dynamic> d) => StockItem(
         id: id,
@@ -80,6 +132,12 @@ class StockItem {
         qtyBy: (d['qtyBy'] ?? '').toString(),
         alertOn: d['alertOn'] == true,
         lots: StockLot.listFrom(d['lots']),
+        split: d['split'] == true,
+        packQty: d['packQty'] is num ? d['packQty'] as num : null,
+        packs: StockLot.listFrom(d['packs']),
+        packUnit: (d['packUnit'] ?? '').toString().trim().isEmpty ? '봉' : d['packUnit'].toString().trim(),
+        packMin: d['packMin'] is num ? d['packMin'] as num : null,
+        portionDays: d['portionDays'] is num ? (d['portionDays'] as num).toInt() : null,
       );
 
   /// 조사 기록(stock_counts.items)에 남길 모양
@@ -167,6 +225,22 @@ class StockCount {
 }
 
 // ── 화면 없는 계산 (test/stock_test.dart) ──
+
+/// 446차: 재고 조사에서 세는 줄 — 소분 쓰는 상품은 '소분 전'·'소분한 것' 두 줄(같은 순서면 이름순이라 '소분 전'이 위). 소분 전 줄의 ID = 품목ID + [kPackCountSuffix]
+const kPackCountSuffix = '__pack';
+List<StockItem> stockCountRows(Iterable<StockItem> items) => [
+      for (final it in items)
+        if (!it.split)
+          it
+        else ...[
+          StockItem(
+            id: '${it.id}$kPackCountSuffix', name: '${it.name} · 소분 전', category: it.category, unit: it.packUnit, order: it.order, minQty: it.packMin,
+            active: it.active, memo: it.memo, qty: it.packQty),
+          StockItem(
+            id: it.id, name: '${it.name} · 소분한 것', category: it.category, unit: it.unit, order: it.order, minQty: it.minQty,
+            active: it.active, memo: it.memo, qty: it.qty),
+        ],
+    ];
 
 /// 순서(order) → 이름 순으로 정렬
 List<StockItem> sortStockItems(Iterable<StockItem> items) {
@@ -345,15 +419,14 @@ class StockService {
   static Stream<StockItem?> watchItem(String id) =>
       _items.doc(id).snapshots().map((d) => d.exists ? StockItem.fromMap(d.id, d.data()!) : null);
 
-  /// 377차: 재고 품목 몇 개의 지금 수량만 한 번 읽기 (소분 완료 창의 '지금 남은 재고' 표시용 — 품목마다 읽기 1). 수량을 모르면 null
-  static Future<Map<String, num?>> loadQtys(Iterable<String> ids) async {
-    final out = <String, num?>{};
+  /// 377차: 재고 품목 몇 개만 한 번 읽기 (소분 완료 창의 '지금 남은 재고' — 품목마다 읽기 1). 없는 품목은 빠짐. 446차: 소분 쓰는지도 봐야 해서 품목째로
+  static Future<Map<String, StockItem>> loadSome(Iterable<String> ids) async {
+    final out = <String, StockItem>{};
     for (final id in ids.toSet()) {
       if (id.isEmpty || id.contains('/')) continue;
       final d = await _items.doc(id).get();
       final data = d.data();
-      final q = data == null ? null : data['qty'];
-      out[id] = q is num ? q : null;
+      if (data != null) out[id] = StockItem.fromMap(id, data);
     }
     return out;
   }
@@ -395,6 +468,17 @@ class StockService {
       await _items.doc(id).update(data);
     }
   }
+
+  /// 446차: 소분 설정 (켜기·끄기는 서버 /api/stock/split — 여기선 단위·기준만)
+  static Future<void> saveSplit(String id, {required String unit, required String packUnit, num? minQty, num? packMin, int? portionDays}) =>
+      _items.doc(id).update({
+        'unit': unit.trim().isEmpty ? '개' : unit.trim(),
+        'packUnit': packUnit.trim().isEmpty ? '봉' : packUnit.trim(),
+        'minQty': minQty,
+        'packMin': packMin,
+        'portionDays': portionDays,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
 
   static Future<int> _nextOrder() async {
     final s = await _items.orderBy('order', descending: true).limit(1).get();

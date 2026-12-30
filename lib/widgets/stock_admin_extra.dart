@@ -3,11 +3,11 @@ import 'package:flutter/material.dart';
 
 import 'package:boardpad/services/file_download.dart';
 import 'package:boardpad/services/stock_live_service.dart';
+import 'package:boardpad/services/stock_service.dart';
 import 'package:boardpad/services/store_scope.dart';
 import 'package:boardpad/utils/csv_export.dart';
 import 'package:boardpad/widgets/admin_colors.dart';
 import 'package:boardpad/widgets/admin_page.dart';
-import 'package:boardpad/widgets/stock_pad.dart';
 
 /// 239차 관리자 웹 '재고관리'에 붙는 화면 — [신고·유통기한] · [기록](CSV)
 const _red = Color(0xFFD64545);
@@ -16,15 +16,15 @@ String _when(DateTime? t) => t == null
     ? ''
     : '${t.month}/${t.day} ${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
-/// 직원 재고 부족 신고(처리 전 먼저) + 보관 중인 유통기한
-class StockReportsAndExpiries extends StatefulWidget {
-  const StockReportsAndExpiries({super.key});
+/// 직원 재고 부족 신고(처리 전 먼저) — 446차: 유통기한은 재고 목록으로 옮김
+class StockReportsPanel extends StatefulWidget {
+  const StockReportsPanel({super.key});
 
   @override
-  State<StockReportsAndExpiries> createState() => _StockReportsAndExpiriesState();
+  State<StockReportsPanel> createState() => _StockReportsPanelState();
 }
 
-class _StockReportsAndExpiriesState extends State<StockReportsAndExpiries> {
+class _StockReportsPanelState extends State<StockReportsPanel> {
   late final Stream<List<StockReport>> _reports = StockLiveService.watchReports(limit: 50);
 
   // 241차: 공통 카드 모양(admin_page.dart) + 제목 앞 아이콘
@@ -37,7 +37,7 @@ class _StockReportsAndExpiriesState extends State<StockReportsAndExpiries> {
               width: 34,
               height: 34,
               decoration: BoxDecoration(color: kAdminAccentSoft, borderRadius: BorderRadius.circular(10)),
-              child: Icon(title.contains('유통') ? Icons.event_busy_outlined : Icons.report_outlined, size: 19, color: kAdminAccent),
+              child: const Icon(Icons.report_outlined, size: 19, color: kAdminAccent),
             ),
             const SizedBox(width: 10),
             Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: kAdminAccent)),
@@ -81,28 +81,8 @@ class _StockReportsAndExpiriesState extends State<StockReportsAndExpiries> {
         ),
       );
 
-  Widget _expiryCard() => _card(
-        '유통기한 (보관 중)',
-        const ExpiryBoardLive(by: '관리자 웹'),
-      );
-
   @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, c) {
-      if (c.maxWidth < 900) {
-        return ListView(children: [
-          SizedBox(height: 420, child: _reportsCard()),
-          const SizedBox(height: 16),
-          SizedBox(height: 520, child: _expiryCard()),
-        ]);
-      }
-      return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Expanded(flex: 4, child: _reportsCard()),
-        const SizedBox(width: 16),
-        Expanded(flex: 5, child: _expiryCard()),
-      ]);
-    });
-  }
+  Widget build(BuildContext context) => _reportsCard();
 }
 
 /// 기록 내려받기 — 입출고(수량 바뀐 것) · 재고 부족 신고 · 유통기한
@@ -166,6 +146,11 @@ class _StockCsvPanelState extends State<StockCsvPanel> {
           csv = StockLiveService.reportsCsv(list);
           n = list.length;
           label = '재고부족신고';
+        case 'now': // 446차: 지금 재고 — 기간과 상관없이 품목 전체를 한 번 읽음
+          final list = await CsvReadGuard.load(gKind, 'now', StockService.loadItems, until: DateTime.now().add(const Duration(days: 1)));
+          csv = StockLiveService.itemsCsv(list);
+          n = list.length;
+          label = '현재재고';
         default:
           final list = await CsvReadGuard.load(gKind, gKey, () => StockLiveService.expiriesRange(from, to), until: to);
           csv = StockLiveService.expiriesCsv(list);
@@ -241,9 +226,10 @@ class _StockCsvPanelState extends State<StockCsvPanel> {
           const SizedBox(height: 4),
           Text('${day(from)} ~ ${day(to.subtract(const Duration(milliseconds: 1)))}', style: const TextStyle(color: Colors.black54)),
           const Divider(height: 24),
+          button('now', '현재 재고', '상품마다 남아 있는 입고·소분 건별 수량·유통기한·날짜·품절 여부 (기간과 상관없음)'),
           button('logs', '입출고 기록', '시각·품목·입고/출고·조정 사유·조정 개수·조정 전/후 재고·어디서·한 사람'),
           button('reports', '재고 부족 신고', '시각·품목·내용·한 사람·처리 여부'),
-          button('expiries', '유통기한', '등록 시각·품목·개수·유통기한·다 씀/버림'),
+          button('expiries', '따로 적은 유통기한', '등록 시각·품목·개수·유통기한·다 씀/버림'),
         ]),
       ),
     ]);

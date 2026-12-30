@@ -16,7 +16,7 @@ import 'package:boardpad/widgets/stock_menu_link.dart';
 
 /// 관리자 웹 '재고관리' (148차) — 재고관리를 신청한 매장(features.stock, 운영자가 켬)만 사이드바에 보임
 ///  - [조사 결과]: 직원이 휴대폰 재고 앱에서 센 숫자 (진행 중인 조사는 실시간), 직전 조사와 차이, 적정 재고보다 적으면 '부족'
-///  - [재고 항목]: 재고 앱에 나올 항목 만들기·고치기·순서·숨기기, '한꺼번에 추가'
+///  - [재고] (446차): 전체 목록 → 상품 상세. [상품 추가·순서]에서 만들기·순서·숨기기·'한꺼번에 추가'
 /// 데이터·계산은 lib/services/stock_service.dart, 재고 앱은 lib/stock/stock_app.dart (main_stock.dart)
 /// 241차: 화면 모양 개선 — 공통 머리·알약 탭(admin_page.dart, '지금 재고'에 부족 품목 수 빨간 숫자), 카드 테두리·그림자, 빈 화면·꺼짐 안내 통일
 class AdminStockScreen extends StatefulWidget {
@@ -128,7 +128,7 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
         const AdminPageHeader(
           icon: Icons.inventory_2_rounded,
           title: '재고관리',
-          subtitle: '지금 수량·입출고 기록을 보고, 직원 재고 조사 결과와 부족 신고·유통기한을 확인해요.',
+          subtitle: '상품마다 소분 전·소분 재고와 유통기한을 보고, 직원 재고 조사 결과와 부족 신고를 확인해요.',
         ),
         const SizedBox(height: 18),
         // 239차: 토스 재고관리처럼 품목 목록 + 상세(입출고 기록) — 매장 패드 [재고] 탭과 같은 화면
@@ -137,14 +137,13 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
           alignment: Alignment.centerLeft,
           child: AdminTabs(
             tabs: [
-              AdminTab(Icons.inventory_outlined, '현재 재고', count: _lowCount, alert: (_lowCount ?? 0) > 0),
+              AdminTab(Icons.inventory_outlined, '재고', count: _lowCount, alert: (_lowCount ?? 0) > 0), // 446차: 현재 재고·재고 항목·유통기한을 합친 목록
               AdminTab(Icons.receipt_long_outlined, '조사 결과', count: _counts?.length),
-              AdminTab(Icons.inventory_2_outlined, '재고 항목', count: _items?.length),
               const AdminTab(Icons.link, '메뉴 연결'), // 292차: 패드 주문 → 재고 자동 차감
-              const AdminTab(Icons.report_outlined, '신고·유통기한'),
+              const AdminTab(Icons.report_outlined, '부족 신고'),
               const AdminTab(Icons.download_rounded, '기록'),
             ],
-            selected: _tabOrder.indexOf(_tab),
+            selected: _tab == 1 ? 0 : _tabOrder.indexOf(_tab), // 1(상품 추가·순서)은 '재고' 안의 화면
             onChanged: (i) => setState(() => _tab = _tabOrder[i]),
           ),
         ),
@@ -157,9 +156,9 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
                   : switch (_tab) {
                       0 => _resultsTab(narrow),
                       1 => _itemsTab(narrow),
-                      2 => const StockBoard(admin: true), // 239차
+                      2 => StockBoard(admin: true, onEdit: (_, it) => _editItem(it), onManage: () => setState(() => _tab = 1)), // 239차 · 446차
                       5 => StockMenuLinkPanel(items: _items!), // 292차
-                      3 => const StockReportsAndExpiries(), // 239차
+                      3 => const StockReportsPanel(), // 239차
                       _ => const StockCsvPanel(), // 239차
                     },
         ),
@@ -168,7 +167,9 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
   }
 
   // 241차: 탭 순서(화면에 보이는 순서 → _tab 값)와 부족 품목 수
-  static const _tabOrder = [2, 0, 1, 5, 3, 4]; // 292차: 재고 항목 다음에 '메뉴 연결'(5) // 256차: 직원 아이디 탭은 '직원 관리' 화면으로
+  static const _tabOrder = [2, 0, 5, 3, 4]; // 292차: 재고 항목 다음에 '메뉴 연결'(5) // 256차: 직원 아이디 탭은 '직원 관리' 화면으로
+  /// 446차: 조사에서 세는 줄 (소분 쓰는 상품은 소분 전·소분 두 줄)
+  List<StockItem> get _countItems => stockCountRows(_items ?? const []);
   int? get _lowCount => _items?.where((e) => e.active && e.low).length;
 
   Widget _notApplied() => const Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -191,7 +192,7 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
         Icons.receipt_long_outlined,
         '아직 재고 조사 기록이 없어요',
         (_items ?? []).isEmpty
-            ? '먼저 [재고 항목]에서 셀 항목을 만들고, 직원 휴대폰 재고 앱에서 [재고 조사 시작]을 눌러 주세요.'
+            ? '먼저 [재고]의 [상품 추가·순서]에서 셀 항목을 만들고, 직원 휴대폰 재고 앱에서 [재고 조사 시작]을 눌러 주세요.'
             : '직원 휴대폰 재고 앱에서 [재고 조사 시작]을 누르면 여기에 바로 보여요.',
         action: (_items ?? []).isEmpty ? TextButton(onPressed: () => setState(() => _tab = 1), child: const Text('재고 항목 만들기')) : null,
       );
@@ -238,7 +239,7 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
   }
 
   Widget _countTile(StockCount c, bool selected) {
-    final total = c.isOpen ? (_items ?? []).where((e) => e.active).length : (c.itemCount > 0 ? c.itemCount : c.counts.length);
+    final total = c.isOpen ? _countItems.where((e) => e.active).length : (c.itemCount > 0 ? c.itemCount : c.counts.length);
     return ListTile(
       selected: selected,
       selectedTileColor: kAdminAccentSoft,
@@ -261,7 +262,7 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
       );
 
   Widget _countDetail(StockCount c, StockCount? prev, bool narrow) {
-    final live = {for (final it in _items!) it.id: it};
+    final live = {for (final it in _countItems) it.id: it};
     // 보여 줄 항목: 진행 중이면 지금 쓰는 항목 전부, 끝났으면 그때 저장한 항목(+ 숫자가 있는 항목)
     final rows = <({String id, String name, String unit, String category, num? min})>[];
     final seen = <String>{};
@@ -279,11 +280,11 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
     }
 
     if (c.isOpen || c.items.isEmpty) {
-      for (final it in _items!) {
+      for (final it in _countItems) {
         if (it.active || c.counts.containsKey(it.id)) add(it.id);
       }
     } else {
-      for (final it in _items!) {
+      for (final it in _countItems) {
         if (c.items.containsKey(it.id)) add(it.id);
       }
       for (final id in c.items.keys) {
@@ -347,7 +348,7 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
                 icon: Icons.copy_all_outlined,
                 label: '엑셀용 복사',
                 onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: stockCountTable(c, _items!, previous: prev)));
+                  await Clipboard.setData(ClipboardData(text: stockCountTable(c, _countItems, previous: prev)));
                   _toast('복사했어요. 엑셀·구글 시트에 붙여넣기(Ctrl+V) 하세요.');
                 },
               ),
@@ -500,6 +501,15 @@ class _AdminStockScreenState extends State<AdminStockScreen> {
     return CustomScrollView(slivers: [
       SliverToBoxAdapter(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => setState(() => _tab = 2),
+              icon: const Icon(Icons.arrow_back),
+              label: const Text('재고 목록으로', style: TextStyle(fontWeight: FontWeight.w700)),
+            ),
+          ),
+          const SizedBox(height: 8),
           _appInfoCard(),
           const SizedBox(height: 12),
           Wrap(spacing: 8, runSpacing: 8, children: [
